@@ -209,9 +209,12 @@ class UpdateView(APIView):
                             customer=customer, reference=reference
                         ).exists():
                             raise OrderNotFound()
+                        if not version_separator:
+                            return Response(
+                                {"message": "درخواست شما دریافت شد."}
+                            )
                         if (
-                            not version_separator
-                            or not version_text.isascii()
+                            not version_text.isascii()
                             or not version_text.isdigit()
                         ):
                             raise InvalidTitleEdit("invalid_order_version")
