@@ -120,6 +120,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   const telegramCalls: Array<{ chatId: string; userId: string }> = [];
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
+  let restartDjango: (() => Promise<void>) | undefined;
 
   const teardown = async () => {
     await stopServer(server);
@@ -193,6 +194,15 @@ export default async function setup(): Promise<() => Promise<void>> {
             return;
           }
         }
+        if (url.pathname === "/__control/restart-server" && request.method === "POST") {
+          if (!restartDjango) {
+            send(503, { ok: false });
+            return;
+          }
+          await restartDjango();
+          send(200, { ok: true });
+          return;
+        }
         if (url.pathname.endsWith("/getChatMember")) {
           const body = request.method === "POST" ? await readRequestBody(request) : {};
           const userId = String(body.user_id ?? url.searchParams.get("user_id") ?? "");
@@ -252,15 +262,22 @@ export default async function setup(): Promise<() => Promise<void>> {
       throw new Error(`Django migrate failed:\n${migrate.stdout}\n${migrate.stderr}`);
     }
 
-    const logFd = openSync(logFile, "a");
-    server = spawn(
-      python,
-      ["manage.py", "runserver", new URL(serverBaseUrl).host, "--noreload"],
-      { cwd: root, env, stdio: ["ignore", logFd, logFd] },
-    );
-    closeSync(logFd);
-
-    await waitForServer(serverBaseUrl, server, logFile);
+    const startDjango = async () => {
+      const logFd = openSync(logFile, "a");
+      server = spawn(
+        python,
+        ["manage.py", "runserver", new URL(serverBaseUrl).host, "--noreload"],
+        { cwd: root, env, stdio: ["ignore", logFd, logFd] },
+      );
+      closeSync(logFd);
+      await waitForServer(serverBaseUrl, server, logFile);
+    };
+    restartDjango = async () => {
+      await stopServer(server);
+      server = undefined;
+      await startDjango();
+    };
+    await startDjango();
 
     const state: HarnessState = {
       baseUrl: serverBaseUrl,

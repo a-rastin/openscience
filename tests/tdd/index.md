@@ -44,3 +44,4 @@
 | `spec01-bug05-test02` | Configured bot username is validated |
 | `spec02-ticket01-test01` | Redelivering an update after a lost response returns the recorded title edit result without applying it twice |
 | `spec02-ticket01-test02` | A failed transaction leaves the durable update pending and redelivery commits the title edit once |
+| `spec02-ticket01-test03` | After a restart an interrupted update finishes before a later same-Customer update while another Customer can finish first |
