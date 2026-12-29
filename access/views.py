@@ -36,7 +36,16 @@ COMMAND_VIEWS = {
 }
 
 
-def view_response(destination):
+def view_response(destination, customer):
+    if destination == "order_history" and not Order.objects.filter(
+        customer=customer
+    ).exists():
+        return Response(
+            {
+                "view": "order_history",
+                "message": "سفارش‌های من\nشما هنوز سفارشی ثبت نکرده‌اید.",
+            }
+        )
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
         terms = configuration.terms if configuration else ""
@@ -87,7 +96,7 @@ class UpdateView(APIView):
                         if referenced == "statistics":
                             return Response(referrals.statistics(customer))
                         if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
-                            return view_response(referenced)
+                            return view_response(referenced, customer)
                         raise OrderNotFound()
                     if action == "file":
                         order_reference, file_separator, file_reference = (
@@ -134,5 +143,5 @@ class UpdateView(APIView):
                     }
                 )
             if text in COMMAND_VIEWS:
-                return view_response(COMMAND_VIEWS[text])
+                return view_response(COMMAND_VIEWS[text], customer)
         return Response({"message": "درخواست شما دریافت شد."})
