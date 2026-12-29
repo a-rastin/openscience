@@ -1,7 +1,7 @@
 import json
 import secrets
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
@@ -316,62 +316,77 @@ def _dispatch_update(data, sender_id, customer):
                     "version": int(version_text),
                     "title": title,
                 }
-                with transaction.atomic():
-                    order = (
-                        Order.objects.select_for_update()
-                        .filter(customer=customer, reference=reference)
-                        .first()
-                    )
-                    if order is None:
-                        raise OrderNotFound()
+                try:
+                    with transaction.atomic():
+                        order = (
+                            Order.objects.select_for_update()
+                            .filter(customer=customer, reference=reference)
+                            .first()
+                        )
+                        if order is None:
+                            raise OrderNotFound()
+                        existing = MutationRetry.objects.filter(
+                            customer=customer,
+                            action="edit_title",
+                            retry_key=retry_key,
+                        ).first()
+                        if existing is not None:
+                            if existing.input != mutation_input:
+                                raise RetryKeyConflict()
+                            return Response(
+                                existing.result,
+                                status=existing.result_status,
+                            )
+                        if not title_is_editable(order):
+                            return Response(
+                                {
+                                    "reason": "title_locked",
+                                    "action": "open_order_detail",
+                                    "order": _order_version_body(order),
+                                },
+                                status=409,
+                            )
+                        if order.version != int(version_text):
+                            return Response(
+                                {
+                                    "reason": "order_version_conflict",
+                                    "action": "open_order_detail",
+                                    "order": _order_version_body(order),
+                                },
+                                status=409,
+                            )
+                        order.title = title
+                        order.version += 1
+                        order.save(update_fields=["title", "version"])
+                        pending_work_ids = []
+                        result = {
+                            **order_detail(customer, reference),
+                            "pending_work_ids": pending_work_ids,
+                        }
+                        MutationRetry.objects.create(
+                            customer=customer,
+                            action="edit_title",
+                            retry_key=retry_key,
+                            input=mutation_input,
+                            result=result,
+                            result_status=200,
+                            pending_work_ids=pending_work_ids,
+                        )
+                    return Response(result)
+                except IntegrityError:
                     existing = MutationRetry.objects.filter(
                         customer=customer,
                         action="edit_title",
                         retry_key=retry_key,
                     ).first()
-                    if existing is not None:
-                        if existing.input != mutation_input:
-                            raise RetryKeyConflict()
-                        return Response(
-                            existing.result,
-                            status=existing.result_status,
-                        )
-                    if not title_is_editable(order):
-                        return Response(
-                            {
-                                "reason": "title_locked",
-                                "action": "open_order_detail",
-                                "order": _order_version_body(order),
-                            },
-                            status=409,
-                        )
-                    if order.version != int(version_text):
-                        return Response(
-                            {
-                                "reason": "order_version_conflict",
-                                "action": "open_order_detail",
-                                "order": _order_version_body(order),
-                            },
-                            status=409,
-                        )
-                    order.title = title
-                    order.version += 1
-                    order.save(update_fields=["title", "version"])
-                    pending_work_ids = []
-                    result = {
-                        **order_detail(customer, reference),
-                        "pending_work_ids": pending_work_ids,
-                    }
-                    MutationRetry.objects.create(
-                        customer=customer,
-                        action="edit_title",
-                        retry_key=retry_key,
-                        input=mutation_input,
-                        result=result,
-                        result_status=200,
-                        pending_work_ids=pending_work_ids,
+                    if existing is None:
+                        raise
+                    if existing.input != mutation_input:
+                        raise RetryKeyConflict()
+                    return Response(
+                        existing.result,
+                        status=existing.result_status,
                     )
-                return Response(result)
             if not Order.objects.filter(
                 customer=customer, reference=referenced
             ).exists():
