@@ -34,15 +34,17 @@ class HttpBackend:
         update_id: int | None = None,
     ) -> str | dict:
         body = {"kind": kind, "text": text, **(evidence or {})}
+        headers = {
+            "Authorization": f"Bearer {self._token}",
+            "X-Telegram-Sender-Id": str(sender_id),
+        }
         if update_id is not None:
             body["update_id"] = update_id
+            headers["X-Telegram-Update-Id"] = str(update_id)
         async with aiohttp.ClientSession() as session:
             async with session.post(
                 f"{self._base_url}/private/v1/updates/",
-                headers={
-                    "Authorization": f"Bearer {self._token}",
-                    "X-Telegram-Sender-Id": str(sender_id),
-                },
+                headers=headers,
                 json=body,
             ) as response:
                 update_status = response.headers.get(
