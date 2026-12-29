@@ -59,3 +59,4 @@
 | `spec02-ticket02-test09` | Django transaction rolls back title edit and retry record together before allowing retry |
 | `spec02-ticket02-test10` | Simultaneous changed-input requests under one retry key return one success and one 409 without a second write |
 | `spec02-ticket03-test01` | An attempted title change without a valid last seen version returns 400 and leaves the Order untouched while opening the edit prompt still works |
+| `spec02-ticket03-test02` | Concurrent title edits for version 4 with distinct keys let one succeed and return 409 with the latest authorized version 5 |
