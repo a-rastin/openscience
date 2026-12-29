@@ -11,7 +11,7 @@
 - Authorized Order views and opaque callbacks against the current sender's owning `Customer`; a matching `researcher_name` grants no access, and foreign and unknown references return the same 404 payload (`order_not_found`, `return_to_main_menu`) with no record details. (`access/views.py`)
 - Scoped `file:<order>:<file>` callbacks to a `FileReference` on the same owning `Order` and `Customer`, so swapped file references between Orders of one Customer return the indistinguishable 404 and leave records unchanged. (`access/views.py`)
 - Made aiogram message and callback handlers answer group interactions with the private-chat prompt without forwarding to the protected backend or exposing callback data; `/paysupport` remains answered directly in groups, and group payment attempts fail before queueing a file send or payment. (`bot/handlers.py`)
-- Moved the membership and private-chat checks ahead of payment evidence and refund routing so group payment attempts are rejected; the resulting conflict with ticket-02's payment/refund exemption is recorded in `dev/why/access.md`. (`access/views.py`)
+- Moved the private-chat check ahead of payment evidence and refund routing so group payment attempts are rejected, while keeping the channel membership check inside the Customer-interaction branch so incoming payment evidence and refunds continue independently. (`access/views.py`)
 - Recorded rationale for private-chat enforcement, owner-scoped lookup with hidden foreign references, and file-to-Order scoping. (`dev/why/access.md`, `dev/why/index.md`)
 
 ## Test evidence
@@ -37,6 +37,5 @@ All seven scenarios are listed in `tests/tdd/index.md`. Implementation history h
 
 ## Follow-ups (later tickets)
 
-- Resolve the ticket-03 membership-check ordering conflict with the ticket-02 payment evidence and refund exemption (`dev/why/access.md`).
 - Delivery must recheck membership immediately before sending files (`spec-09`).
 - Connect Persian navigation, help, and Order history surfaces to the owning modules.

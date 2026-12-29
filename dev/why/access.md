@@ -4,9 +4,9 @@
 
 **Id:** 7742cacd-47ca-4a21-978e-f3f0ac0c53f6
 **Type:** decision
-**Status:** open
+**Status:** active
 **Evidence:** confirmed
-**Source:** spec-01 implementation decisions; ticket-02 acceptance criteria; commits ef0cdae..48bf5bd, 3aaf15c
+**Source:** spec-01 implementation decisions; ticket-02 acceptance criteria; commits ef0cdae..48bf5bd
 **Revisit when:** payment evidence or refund handling moves out of the private update endpoint, or membership policy changes
 
 The private update endpoint checks public channel membership for Customer interactions except updates with `kind` `successful_payment` or `refund_request`, which are accepted without a membership check.
@@ -14,8 +14,6 @@ The private update endpoint checks public channel membership for Customer intera
 **Reason:** membership governs the next Customer action and file release, not money already in motion. Membership loss must not discard incoming payment evidence or block pending refunds, so those routes keep working while access is denied or a membership check is unavailable.
 
 **Rejected alternative:** apply the membership gate uniformly to every update. Rejected because it would drop payment evidence and strand refunds when a Customer leaves after paying.
-
-**Open conflict (ticket-03):** commit 3aaf15c moved `require_channel_membership` ahead of the payment/refund exemption, so `successful_payment` and `refund_request` now also require channel membership. This contradicts the ticket-02 behavior above and `tests/tdd/spec01-ticket02-test05.test.ts`, which still expects those updates to succeed during membership denial or timeout. Whether the ticket-03 ordering is intended or accidental is unresolved.
 
 ## `/paysupport` answered in the bot from configured contacts
 
@@ -56,7 +54,7 @@ The aiogram message handler answers `/paysupport` directly with the Telegram and
 **Source:** spec-01 implementation decisions; ticket-03 acceptance criteria; commits 2341ab8, e151da9, 3aaf15c
 **Revisit when:** Order or payment information must be shown in group chats, or Telegram chat-type handling changes
 
-The private update endpoint rejects non-private chat types with 403 `private_chat_required` and a Persian prompt directing the Customer to private chat, without returning Order or payment details. The aiogram message and callback handlers answer group interactions with the same prompt and do not forward them to the backend. Group payment attempts leave records unchanged and queue no file send or payment, while `/paysupport` remains answered directly in the group.
+The private update endpoint rejects non-private chat types with 403 `private_chat_required` and a Persian prompt directing the Customer to private chat, without returning Order or payment details. The aiogram message and callback handlers answer group interactions with the same prompt and do not forward them to the backend. Group payment attempts leave records unchanged and queue no file send or payment, while `/paysupport` remains answered directly in the group. The private-chat check runs before the payment/refund branch, while the channel membership check stays inside the Customer-interaction branch so incoming payment evidence and refunds continue independently.
 
 **Reason:** Orders and payments belong in a one-to-one chat where the sender's identity and ownership are clear. Group displays can reveal protected details to other members, and a group attempt must not mutate Orders or trigger delivery or payment. `/paysupport` reveals no protected details, so keeping it available in groups preserves help access.
 

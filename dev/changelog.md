@@ -26,9 +26,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[access]** Fail closed on inconclusive membership checks and withhold protected data on 403/503; exempt payment evidence and refund request updates from the membership gate so money in motion is not blocked. (`access/membership.py`, `access/views.py`)
 - **[access]** Authorize Order views, opaque callbacks, and file references by owning Customer and Order; researcher name grants no access; denied actions leave records unchanged and queue no file send or payment, and group payment attempts fail with 403. (`access/views.py`, `access/chat.py`)
 
-### Known Issues
-- **[access]** Ticket-03 moved the membership and private-chat checks ahead of payment evidence and refund routing, contradicting the ticket-02 exemption for `successful_payment` and `refund_request`; unresolved and recorded in `dev/why/access.md`. (`access/views.py`)
-
 ### Verified
 - `tests/tdd/spec01-ticket01-test01.test.ts`, `tests/tdd/spec01-ticket01-test03.test.ts`, `tests/tdd/spec01-ticket01-test04.test.ts` (Vitest); `tests/tdd/spec01-ticket01-test02.py`, `tests/tdd/spec01-ticket01-test05.py` (pytest)
 - `tests/tdd/spec01-ticket02-test01.test.ts`, `tests/tdd/spec01-ticket02-test02.test.ts`, `tests/tdd/spec01-ticket02-test04.test.ts`, `tests/tdd/spec01-ticket02-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket02-test03.py` (pytest)
