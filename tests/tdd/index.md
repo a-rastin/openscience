@@ -54,3 +54,4 @@
 | `spec02-ticket02-test04` | Rolling back a failed title edit leaves no successful retry result and permits a retry |
 | `spec02-ticket02-test05` | Changing the title, target or submitted version under the same key returns 409 without a write |
 | `spec02-ticket02-test06` | Another actor or action cannot replay the original retry result |
+| `spec02-ticket02-test07` | A Customer who loses access cannot retrieve an earlier Order response by replaying its retry key |
