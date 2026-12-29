@@ -112,6 +112,16 @@ def _order_history_response(customer, cursor):
     )
 
 
+def _menu_response():
+    return Response(
+        {
+            "view": "menu",
+            "message": "منوی اصلی",
+            "buttons": MENU_BUTTONS,
+        }
+    )
+
+
 def view_response(destination, customer, cursor=None):
     if destination == "order_history":
         return _order_history_response(customer, cursor)
@@ -176,6 +186,8 @@ class UpdateView(APIView):
         require_channel_membership(sender_id)
         if kind == "callback":
             text = request.data.get("text", "")
+            if text == "return_to_main_menu":
+                return _menu_response()
             action, separator, referenced = text.partition(":")
             if separator:
                 if action == "view":
@@ -289,13 +301,7 @@ class UpdateView(APIView):
                 token = text[len("/start "):].strip() if text.startswith("/start ") else ""
                 if token:
                     referrals.attribute_invitation(token, customer)
-                return Response(
-                    {
-                        "view": "menu",
-                        "message": "منوی اصلی",
-                        "buttons": MENU_BUTTONS,
-                    }
-                )
+                return _menu_response()
             if text in COMMAND_VIEWS:
                 return view_response(COMMAND_VIEWS[text], customer)
         return Response({"message": "درخواست شما دریافت شد."})

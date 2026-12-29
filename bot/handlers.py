@@ -24,6 +24,44 @@ _MENU_ACTIONS = {
     "پشتیبانی": "view:support",
 }
 
+_ERROR_MESSAGES = {
+    "order_not_found": "سفارش مورد نظر پیدا نشد.",
+    "title_locked": "امکان ویرایش عنوان این سفارش وجود ندارد.",
+    "order_version_conflict": "عنوان سفارش تغییر کرده است. لطفاً نسخه به‌روز را باز کنید.",
+    "invalid_title_edit": "عنوان سفارش معتبر نیست.",
+    "invalid_order_version": "نسخه سفارش معتبر نیست.",
+    "temporary_failure": "خطای موقت در سرور رخ داد. لطفاً دوباره تلاش کنید.",
+    "invalid_request_body": "درخواست نامعتبر است.",
+    "channel_membership_required": "برای استفاده از ربات ابتدا عضو کانال عمومی شوید.",
+    "membership_check_unavailable": "امکان بررسی عضویت کانال وجود ندارد. لطفاً دوباره تلاش کنید.",
+    "private_chat_required": PRIVATE_CHAT_PROMPT,
+}
+_DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
+
+_ACTION_BUTTON_LABELS = {
+    "return_to_main_menu": "بازگشت به منوی اصلی",
+    "open_order_detail": "مشاهده سفارش",
+    "retry_with_same_request": "تلاش دوباره",
+    "check_membership": "بررسی عضویت",
+}
+
+
+def _error_button(result: dict) -> dict | None:
+    action = result.get("action")
+    label = _ACTION_BUTTON_LABELS.get(action)
+    if label is None:
+        return None
+    callback = action
+    if action == "open_order_detail":
+        order = result.get("order")
+        reference = order.get("reference") if isinstance(order, dict) else None
+        if reference:
+            callback = f"order:{reference}"
+        else:
+            label = "سفارش‌های من"
+            callback = "view:order_history"
+    return {"text": label, "action": callback}
+
 
 def _support_message() -> str:
     contacts = [
@@ -42,20 +80,27 @@ def _render(
 ) -> tuple[str, InlineKeyboardMarkup | None]:
     if isinstance(result, str):
         return result, None
+    is_error = "reason" in result
     if result.get("view") == "order_detail":
         order = result["order"]
         message = result.get("message") or (
             f"جزئیات سفارش\nعنوان: {order['title']}\n"
             f"پژوهشگر: {order.get('researcher_name', '')}"
         )
+    elif is_error:
+        message = result.get("message") or _ERROR_MESSAGES.get(
+            result.get("reason"), _DEFAULT_ERROR_MESSAGE
+        )
     else:
-        message = result["message"]
+        message = result.get("message") or _DEFAULT_ERROR_MESSAGE
     rows: list[list[InlineKeyboardButton]] = []
-    if any(
+    if is_error or any(
         key in result
-        for key in ("reason", "join_url", "button", "support_command")
+        for key in ("join_url", "button", "support_command")
     ):
         button = result.get("button")
+        if not isinstance(button, dict):
+            button = _error_button(result)
         if isinstance(button, dict):
             rows.append(
                 [
