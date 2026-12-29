@@ -147,6 +147,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   let queueUnavailable = false;
   let telegramSendDelayMs = 0;
   let telegramResponseMode = "success";
+  let telegramRetryAfter = 30;
   let telegramInFlight = 0;
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
@@ -223,6 +224,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             queueUnavailable = false;
             telegramSendDelayMs = 0;
             telegramResponseMode = "success";
+            telegramRetryAfter = 30;
             telegramInFlight = 0;
             try {
               unlinkSync(clockFile);
@@ -269,6 +271,9 @@ export default async function setup(): Promise<() => Promise<void>> {
           if (typeof payload.mode === "string") {
             telegramResponseMode = payload.mode;
           }
+          if (typeof payload.retryAfter === "number") {
+            telegramRetryAfter = payload.retryAfter;
+          }
           if (payload.clearMessages === true) telegramMessages.length = 0;
           send(200, { ok: true });
           return;
@@ -288,6 +293,15 @@ export default async function setup(): Promise<() => Promise<void>> {
           telegramInFlight += 1;
           try {
             if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
+            if (telegramResponseMode === "rate_limit") {
+              send(429, {
+                ok: false,
+                error_code: 429,
+                description: "Too Many Requests",
+                parameters: { retry_after: telegramRetryAfter },
+              });
+              return;
+            }
             const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
             const text = String(body.text ?? url.searchParams.get("text") ?? "");
             telegramMessages.push({ chatId, text });
@@ -313,6 +327,15 @@ export default async function setup(): Promise<() => Promise<void>> {
           telegramInFlight += 1;
           try {
             if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
+            if (telegramResponseMode === "rate_limit") {
+              send(429, {
+                ok: false,
+                error_code: 429,
+                description: "Too Many Requests",
+                parameters: { retry_after: telegramRetryAfter },
+              });
+              return;
+            }
             const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
             const document = String(body.document ?? url.searchParams.get("document") ?? "");
             telegramDocuments.push({ chatId, document });
@@ -338,6 +361,15 @@ export default async function setup(): Promise<() => Promise<void>> {
           telegramInFlight += 1;
           try {
             if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
+            if (telegramResponseMode === "rate_limit") {
+              send(429, {
+                ok: false,
+                error_code: 429,
+                description: "Too Many Requests",
+                parameters: { retry_after: telegramRetryAfter },
+              });
+              return;
+            }
             const userId = String(body.user_id ?? url.searchParams.get("user_id") ?? "");
             const telegramPaymentChargeId = String(
               body.telegram_payment_charge_id ??

@@ -11,7 +11,7 @@ from access.membership import (
 from orders.models import Order
 from outbox import clock
 from outbox.models import OutboxWork
-from outbox.telegram import TelegramAdapter
+from outbox.telegram import TelegramAdapter, TelegramError
 
 RELEASE_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
 
@@ -157,6 +157,31 @@ def _record_uncertain(work_id, *, token):
         return work
 
 
+def _record_retry(work_id, *, token, now, retry_after=None):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return work
+        work.attempt_count += 1
+        delay_seconds = retry_after if retry_after is not None else 5
+        work.next_retry_at = now + timedelta(seconds=delay_seconds)
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "attempt_count",
+                "next_retry_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        return work
+
+
 def _prepare_action(work, telegram):
     if work.work_type not in {"notification", "file_release", "refund"}:
         raise ValueError(f"unsupported work type: {work.work_type}")
@@ -204,6 +229,15 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
     action, perform = _prepare_action(work, telegram or TelegramAdapter())
     try:
         response = perform()
+    except TelegramError as error:
+        if error.ambiguous:
+            return _record_uncertain(work_id, token=token)
+        return _record_retry(
+            work_id,
+            token=token,
+            now=now,
+            retry_after=error.retry_after,
+        )
     except Exception:
         return _record_uncertain(work_id, token=token)
 
