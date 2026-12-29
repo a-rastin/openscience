@@ -40,22 +40,43 @@ def _render(
 ) -> tuple[str, InlineKeyboardMarkup | None]:
     if isinstance(result, str):
         return result, None
-    buttons = result.get("buttons") or []
-    markup = (
-        InlineKeyboardMarkup(
-            inline_keyboard=[
+    message = result["message"]
+    rows: list[list[InlineKeyboardButton]] = []
+    if any(
+        key in result
+        for key in ("reason", "join_url", "button", "support_command")
+    ):
+        button = result.get("button")
+        if isinstance(button, dict):
+            rows.append(
                 [
                     InlineKeyboardButton(
-                        text=button["text"], callback_data=button["action"]
+                        text=button["text"],
+                        callback_data=button["action"],
                     )
                 ]
-                for button in buttons
+            )
+        if result.get("join_url"):
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text="عضویت در کانال", url=result["join_url"]
+                    )
+                ]
+            )
+        if result.get("support_command"):
+            message = f"{message}\nپشتیبانی: {result['support_command']}"
+    else:
+        rows = [
+            [
+                InlineKeyboardButton(
+                    text=button["text"], callback_data=button["action"]
+                )
             ]
-        )
-        if buttons
-        else None
-    )
-    return result["message"], markup
+            for button in result.get("buttons") or []
+        ]
+    markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+    return message, markup
 
 
 async def handle_message(message: Message, backend: Backend) -> None:

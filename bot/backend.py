@@ -24,6 +24,11 @@ class HttpBackend:
                 },
                 json={"kind": kind, "text": text},
             ) as response:
-                response.raise_for_status()
-                payload = await response.json()
+                try:
+                    payload = await response.json()
+                except (aiohttp.ContentTypeError, ValueError):
+                    response.raise_for_status()
+                    raise
+                if response.status >= 400 and not isinstance(payload, dict):
+                    response.raise_for_status()
                 return payload
