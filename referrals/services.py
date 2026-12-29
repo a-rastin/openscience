@@ -1,10 +1,9 @@
 import secrets
 
+from django.conf import settings
 from django.db.models import Sum
 
 from referrals.models import Invitation, InvitationLink, Reward
-
-BOT_USERNAME = "openscience_bot"
 
 
 def invitation_link(customer):
@@ -16,7 +15,7 @@ def invitation_link(customer):
 
 def personal_invitations(customer):
     link = invitation_link(customer)
-    url = f"https://t.me/{BOT_USERNAME}?start={link.token}"
+    url = f"https://t.me/{settings.TELEGRAM_BOT_USERNAME}?start={link.token}"
     return {
         "view": "invitations",
         "message": f"لینک دعوت شما:\n{url}",

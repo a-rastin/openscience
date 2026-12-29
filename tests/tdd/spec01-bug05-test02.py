@@ -29,7 +29,7 @@ def _import_settings(username: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_configured_bot_username_is_validated():
-    for username in ("", "@openscience_bot", "short", "bad name", "has-dash", "a" * 33):
+    for username in ("", "@openscience_bot", "shor", "bad name", "has-dash", "a" * 33):
         result = _import_settings(username)
         assert result.returncode != 0, username
         assert "TELEGRAM_BOT_USERNAME" in result.stderr

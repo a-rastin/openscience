@@ -1,5 +1,8 @@
 import os
+import re
 from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -9,6 +12,20 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").sp
 
 BOT_API_TOKEN = os.environ["BOT_API_TOKEN"]
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+
+_TELEGRAM_BOT_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]")
+
+
+def _validated_telegram_bot_username():
+    username = os.environ["TELEGRAM_BOT_USERNAME"]
+    if not _TELEGRAM_BOT_USERNAME_RE.fullmatch(username):
+        raise ImproperlyConfigured(
+            "TELEGRAM_BOT_USERNAME must be a valid Telegram bot username"
+        )
+    return username
+
+
+TELEGRAM_BOT_USERNAME = _validated_telegram_bot_username()
 TELEGRAM_API_BASE_URL = os.environ.get(
     "TELEGRAM_API_BASE_URL", "https://api.telegram.org"
 )
