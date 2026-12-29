@@ -23,7 +23,7 @@ One line per topic file; load only the topics needed.
 ## 9
 
 ## A
-- [access.md](access.md): membership gating, payment and refund bypass, `/paysupport` reachability, and fail-closed membership checks.
+- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, and Customer/Order ownership checks.
 
 ## B
 

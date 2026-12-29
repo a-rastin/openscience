@@ -4,9 +4,9 @@
 
 **Id:** 7742cacd-47ca-4a21-978e-f3f0ac0c53f6
 **Type:** decision
-**Status:** active
+**Status:** open
 **Evidence:** confirmed
-**Source:** spec-01 implementation decisions; ticket-02 acceptance criteria; commits ef0cdae..48bf5bd
+**Source:** spec-01 implementation decisions; ticket-02 acceptance criteria; commits ef0cdae..48bf5bd, 3aaf15c
 **Revisit when:** payment evidence or refund handling moves out of the private update endpoint, or membership policy changes
 
 The private update endpoint checks public channel membership for Customer interactions except updates with `kind` `successful_payment` or `refund_request`, which are accepted without a membership check.
@@ -14,6 +14,8 @@ The private update endpoint checks public channel membership for Customer intera
 **Reason:** membership governs the next Customer action and file release, not money already in motion. Membership loss must not discard incoming payment evidence or block pending refunds, so those routes keep working while access is denied or a membership check is unavailable.
 
 **Rejected alternative:** apply the membership gate uniformly to every update. Rejected because it would drop payment evidence and strand refunds when a Customer leaves after paying.
+
+**Open conflict (ticket-03):** commit 3aaf15c moved `require_channel_membership` ahead of the payment/refund exemption, so `successful_payment` and `refund_request` now also require channel membership. This contradicts the ticket-02 behavior above and `tests/tdd/spec01-ticket02-test05.test.ts`, which still expects those updates to succeed during membership denial or timeout. Whether the ticket-03 ordering is intended or accidental is unresolved.
 
 ## `/paysupport` answered in the bot from configured contacts
 
@@ -44,3 +46,48 @@ The aiogram message handler answers `/paysupport` directly with the Telegram and
 **Reason:** owners, administrators, members, and still-member restricted participants must proceed, while uncertainty must withhold access without misclassifying a member as departed. Separating 403 from 503 lets the prompt tell a confirmed nonmember to join and a member with a failed check to retry.
 
 **Rejected alternative:** allow access when the check is inconclusive, or collapse every nonmember and unknown result into one denial. Fail-open was rejected because it exposes protected views when membership cannot be verified; collapsing was rejected because a transient Telegram or network failure would incorrectly push a member to rejoin.
+
+## Private chat required for Orders and payments, with `/paysupport` still reachable
+
+**Id:** 2404695b-a41c-42d4-b733-9c0470e188db
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 implementation decisions; ticket-03 acceptance criteria; commits 2341ab8, e151da9, 3aaf15c
+**Revisit when:** Order or payment information must be shown in group chats, or Telegram chat-type handling changes
+
+The private update endpoint rejects non-private chat types with 403 `private_chat_required` and a Persian prompt directing the Customer to private chat, without returning Order or payment details. The aiogram message and callback handlers answer group interactions with the same prompt and do not forward them to the backend. Group payment attempts leave records unchanged and queue no file send or payment, while `/paysupport` remains answered directly in the group.
+
+**Reason:** Orders and payments belong in a one-to-one chat where the sender's identity and ownership are clear. Group displays can reveal protected details to other members, and a group attempt must not mutate Orders or trigger delivery or payment. `/paysupport` reveals no protected details, so keeping it available in groups preserves help access.
+
+**Rejected alternative:** serve Orders and payments in group chats, or reply in the group with an error naming the reference. Rejected because group responses and callbacks can expose Order or payment information and weaken ownership checks. Gating `/paysupport` behind private chat was rejected because payment help must stay reachable from denial and timeout prompts.
+
+## Authorize Order access by owning Customer and hide foreign references behind 404
+
+**Id:** 3a24d674-b2a5-4f4d-8208-cf11b1988e4b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 risks and proof; ticket-03 acceptance criteria; commits 1769e56, 7dd0169, 2341ab8
+**Revisit when:** shared Order access or another Customer role is introduced
+
+Order views and opaque callbacks resolve the reference only against Orders owned by the current sender's Customer. A matching `researcher_name` grants no access. Foreign and unknown references return the same 404 payload (`order_not_found`, `return_to_main_menu`) with no Order details, and denied callbacks leave records unchanged and queue no file send or payment.
+
+**Reason:** a forwarded button or the researcher's name on an Order is not proof of ownership. Indistinguishable 404 responses prevent another Customer from learning whether a reference exists, while authorizing against the resolved Customer blocks forwarded actions before they reach owning modules.
+
+**Rejected alternative:** distinguish 403 forbidden from 404 not found, or grant access by matching the researcher name. Rejected because distinct responses leak reference existence and a name is not an identity credential.
+
+## File references scoped to the owning Order and Customer
+
+**Id:** a2db4229-1fb7-4391-92eb-07353d06a426
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-03 acceptance criteria; commit 24a75b8
+**Revisit when:** files can belong to multiple Orders or Order ownership can be shared
+
+A file callback must match both the Order reference and the file reference to the current Customer and to the same Order. Swapping file references between two Orders owned by the same Customer fails with the same indistinguishable 404 as an unknown file.
+
+**Reason:** checking only that the Customer owns both Orders would accept a valid file reference attached to the wrong Order. Matching the file to its owning Order keeps opaque callback pairs consistent.
+
+**Rejected alternative:** authorize file callbacks only by the Customer's ownership of all referenced Orders. Rejected because swapped file references between the same Customer's Orders would pass authorization.
