@@ -6,7 +6,7 @@ from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.membership import require_channel_membership
-from orders.models import Order
+from orders.models import FileReference, Order
 
 
 class OrderNotFound(APIException):
@@ -34,6 +34,17 @@ class UpdateView(APIView):
                 text = request.data.get("text", "")
                 action, separator, referenced = text.partition(":")
                 if separator:
+                    if action == "file":
+                        order_reference, file_separator, file_reference = (
+                            referenced.partition(":")
+                        )
+                        if not file_separator or not FileReference.objects.filter(
+                            order__customer=customer,
+                            order__reference=order_reference,
+                            reference=file_reference,
+                        ).exists():
+                            raise OrderNotFound()
+                        return Response({"message": "درخواست شما دریافت شد."})
                     if not Order.objects.filter(
                         customer=customer, reference=referenced
                     ).exists():
