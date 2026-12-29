@@ -66,3 +66,4 @@
 | `spec02-ticket03-test06` | Payment event Telegram charge IDs are unique per kind while empty identifiers do not collapse |
 | `spec02-ticket04-test01` | Private HTTP failures return stable reasons and allowed next actions for each error class |
 | `spec02-ticket04-test02` | Unknown and foreign Order references are indistinguishable while a stale edit offers the latest version without overwriting |
+| `spec02-ticket04-test03` | Stale edit prompt offers the latest version and the next request reviews it |
