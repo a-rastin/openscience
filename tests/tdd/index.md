@@ -16,3 +16,4 @@
 | `spec01-ticket03-test02` | Second Customer named as researcher cannot read Order and foreign and unknown references give indistinguishable 404 |
 | `spec01-ticket03-test03` | Forwarded opaque Order action button cannot authorize an action for another Customer |
 | `spec01-ticket03-test04` | Group payment attempt returns 403 without changing Order records |
+| `spec01-ticket03-test05` | Swapping file references between Orders of the same Customer returns indistinguishable 404 without changing records |
