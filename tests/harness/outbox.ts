@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { join } from "node:path";
 import { readHarnessState } from "./state";
@@ -13,7 +13,12 @@ export interface RunnerResult {
   stderr: string;
 }
 
-export function runOutbox(args: string[]): Promise<RunnerResult> {
+export interface RunningOutbox {
+  child: ChildProcess;
+  done: Promise<RunnerResult>;
+}
+
+export function startOutbox(args: string[]): RunningOutbox {
   const state = readHarnessState();
   const env = {
     ...process.env,
@@ -34,17 +39,22 @@ export function runOutbox(args: string[]): Promise<RunnerResult> {
     OPENSCIENCE_CLOCK_FILE: state.clockFile,
     PYTHONUNBUFFERED: "1",
   };
-  return new Promise((resolve, reject) => {
-    const child = spawn(python, [runner, ...args], { cwd: root, env });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += chunk.toString();
-    });
+  const child = spawn(python, [runner, ...args], { cwd: root, env });
+  let stdout = "";
+  let stderr = "";
+  child.stdout.on("data", (chunk) => {
+    stdout += chunk.toString();
+  });
+  child.stderr.on("data", (chunk) => {
+    stderr += chunk.toString();
+  });
+  const done = new Promise<RunnerResult>((resolve, reject) => {
     child.on("error", reject);
     child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
   });
+  return { child, done };
+}
+
+export function runOutbox(args: string[]): Promise<RunnerResult> {
+  return startOutbox(args).done;
 }

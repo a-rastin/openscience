@@ -78,3 +78,4 @@
 | `spec02-ticket05-test04` | Two dispatchers lease one due row while future, completed and leased rows stay out and only the row ID is queued |
 | `spec02-ticket05-test05` | A worker loads the committed notification and sends it through Telegram while the caller returns without waiting |
 | `spec02-ticket06-test01` | A lost Valkey job waits for lease expiry then a new job resumes the same file release without a new business request |
+| `spec02-ticket06-test02` | A stopped worker recovers after lease expiry while competing deliveries cannot both claim the same due ID |

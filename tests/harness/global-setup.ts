@@ -95,6 +95,24 @@ async function readRequestBody(request: IncomingMessage): Promise<Record<string,
   return Object.fromEntries(new URLSearchParams(raw));
 }
 
+function waitBeforeActing(request: IncomingMessage, delayMs: number): Promise<boolean> {
+  if (delayMs <= 0) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const socket = request.socket;
+    let settled = false;
+    const finish = (acted: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      socket.off("close", onClose);
+      resolve(acted);
+    };
+    const onClose = () => finish(false);
+    const timer = setTimeout(() => finish(true), delayMs);
+    socket.once("close", onClose);
+  });
+}
+
 export default async function setup(): Promise<() => Promise<void>> {
   if (!existsSync(python)) {
     throw new Error(`Missing ${python}; run uv sync first`);
@@ -124,6 +142,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   const celeryQueue: Array<Record<string, unknown>> = [];
   let queueUnavailable = false;
   let telegramSendDelayMs = 0;
+  let telegramInFlight = 0;
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
   let restartDjango: (() => Promise<void>) | undefined;
@@ -197,6 +216,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             celeryQueue.length = 0;
             queueUnavailable = false;
             telegramSendDelayMs = 0;
+            telegramInFlight = 0;
             try {
               unlinkSync(clockFile);
             } catch {}
@@ -209,6 +229,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               messages: telegramMessages,
               documents: telegramDocuments,
               queue: celeryQueue,
+              inFlight: telegramInFlight,
             });
             return;
           }
@@ -253,38 +274,44 @@ export default async function setup(): Promise<() => Promise<void>> {
         }
         if (url.pathname.endsWith("/sendMessage")) {
           const body = request.method === "POST" ? await readRequestBody(request) : {};
-          if (telegramSendDelayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, telegramSendDelayMs));
+          telegramInFlight += 1;
+          try {
+            if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
+            const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
+            const text = String(body.text ?? url.searchParams.get("text") ?? "");
+            telegramMessages.push({ chatId, text });
+            send(200, {
+              ok: true,
+              result: {
+                message_id: telegramMessages.length,
+                chat: { id: Number(chatId) },
+                text,
+              },
+            });
+          } finally {
+            telegramInFlight -= 1;
           }
-          const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
-          const text = String(body.text ?? url.searchParams.get("text") ?? "");
-          telegramMessages.push({ chatId, text });
-          send(200, {
-            ok: true,
-            result: {
-              message_id: telegramMessages.length,
-              chat: { id: Number(chatId) },
-              text,
-            },
-          });
           return;
         }
         if (url.pathname.endsWith("/sendDocument")) {
           const body = request.method === "POST" ? await readRequestBody(request) : {};
-          if (telegramSendDelayMs > 0) {
-            await new Promise((resolve) => setTimeout(resolve, telegramSendDelayMs));
+          telegramInFlight += 1;
+          try {
+            if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
+            const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
+            const document = String(body.document ?? url.searchParams.get("document") ?? "");
+            telegramDocuments.push({ chatId, document });
+            send(200, {
+              ok: true,
+              result: {
+                message_id: telegramMessages.length + telegramDocuments.length,
+                chat: { id: Number(chatId) },
+                document,
+              },
+            });
+          } finally {
+            telegramInFlight -= 1;
           }
-          const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
-          const document = String(body.document ?? url.searchParams.get("document") ?? "");
-          telegramDocuments.push({ chatId, document });
-          send(200, {
-            ok: true,
-            result: {
-              message_id: telegramMessages.length + telegramDocuments.length,
-              chat: { id: Number(chatId) },
-              document,
-            },
-          });
           return;
         }
         if (url.pathname === "/__control/restart-server" && request.method === "POST") {
