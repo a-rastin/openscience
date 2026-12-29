@@ -14,5 +14,6 @@ class UpdateView(APIView):
             request.headers.get("X-Telegram-Sender-Id")
         )
         resolve_customer(sender_id, request.data.get("display_name", ""))
-        require_channel_membership(sender_id)
+        if request.data.get("kind") != "successful_payment":
+            require_channel_membership(sender_id)
         return Response({"message": "درخواست شما دریافت شد."})
