@@ -2,15 +2,15 @@ from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from access.authentication import BotCredentialsAuthentication
-from access.customers import resolve_customer
+from access.customers import parse_telegram_sender_id, resolve_customer
 
 
 class UpdateView(APIView):
     authentication_classes = [BotCredentialsAuthentication]
 
     def post(self, request):
-        resolve_customer(
-            int(request.headers["X-Telegram-Sender-Id"]),
-            request.data.get("display_name", ""),
+        sender_id = parse_telegram_sender_id(
+            request.headers.get("X-Telegram-Sender-Id")
         )
+        resolve_customer(sender_id, request.data.get("display_name", ""))
         return Response({"message": "درخواست شما دریافت شد."})
