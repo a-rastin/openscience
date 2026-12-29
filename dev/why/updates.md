@@ -60,3 +60,18 @@ The aiogram `UpdatePoller` tracks each received update as running, retry or comp
 **Reason:** Telegram treats an offset as acknowledging every lower update ID, so advancing past an unfinished update would stop redelivery and lose work on restart. Fanning updates out while holding the offset lets new updates for other Customers and synchronous pre-checkout proceed during a stalled transfer without acknowledging the stalled update.
 
 **Rejected alternative:** advance the offset immediately after receipt or process updates one at a time. Advancing on receipt risks losing an interrupted update; sequential processing lets one stalled file transfer block every new update and pre-checkout.
+
+## Temporary 5xx update results stay pending and are marked failed
+
+**Id:** d4c54379-3a11-4f30-9ab7-ca64bc3d6d15
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-04 acceptance criteria; commits 2585669, 22e737b
+**Revisit when:** the poller distinguishes retryable failures without an update-status header, or mutations move to an asynchronous worker whose retries are persisted elsewhere
+
+A processed update whose result status is 5xx is not saved as completed in `UpdateInbox`: its row remains pending with no stored result, and the response carries `X-Telegram-Update-Status: failed`. Replaying a stored result with a 5xx status also carries the `failed` header. When the private response omits the status header, the bot HTTP adapter defaults a 5xx response to `failed` and any other response to `completed`, so the poller retries the update with the same `Idempotency-Key` and body.
+
+**Reason:** a 5xx can arrive after a mutation committed or before it ran. Leaving the update pending forces redelivery through the same retry key, which returns the committed result or commits the change once instead of accepting a temporary failure as a terminal outcome. Defaulting headerless 5xx responses to failed keeps the retry contract intact against older or alternate backends that do not send the header.
+
+**Rejected alternative:** store every processed result, including 5xx, as completed, or treat a missing status header as completed. Storing or acknowledging a temporary failure stops redelivery and can lose a mutation; headerless backends still need the same retry behavior so the bot does not rely on a header that may be absent.

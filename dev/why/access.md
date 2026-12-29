@@ -226,3 +226,18 @@ Order history pages newest-first by `created_at` then `pk`. The next-page button
 **Reason:** a button replayed after another edit or Manager Acceptance must not overwrite a newer title, and embedding the last-seen version in callback data carries it without server-side conversation state. Locking the row serializes a title edit against concurrent edits and acceptance, including edits submitted under distinct retry keys, while 409 responses carry the latest version so the bot can refresh from detail. A versionless prompt callback is not a mutation, so acknowledging it preserves older keyboards already delivered; accepting a title edit without a version would allow an unversioned mutation to bypass conflict detection.
 
 **Rejected alternative:** let the latest edit win, keep the last-seen version in server-side session state, reject the versionless prompt callback too, or accept versionless edits. Last-write-wins would silently replace a title changed since the button was shown; session state would not travel with forwarded buttons or survive restarts; rejecting prompt-only legacy callbacks would turn older delivered keyboards into validation errors, while accepting title edits without a version leaves edits unprotected against stale views.
+
+## Error prompts render only known reasons and whitelisted fields
+
+**Id:** a18a6663-6926-48e2-93c6-e6a316941976
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-04 acceptance criteria; commits d665a4d, 507fbf6, 42bc4d7
+**Revisit when:** private HTTP error payloads gain another Customer-visible field or a shared message catalogue replaces the bot's prompt table
+
+The aiogram error renderer ignores any backend-supplied `message` text and renders only a fixed Persian message chosen from the response `reason`, with action buttons derived from known `action` values. The stale-edit `order_version_conflict` prompt additionally interpolates only the latest Order title and Persian-digit version from the response and offers an `order:<reference>` review button; `retry_key_conflict` maps its `use_new_retry_key` action to return to the main menu.
+
+**Reason:** backend error payloads can carry exception details if a handler or dependency includes them, so the bot must not treat arbitrary response text as Customer-safe. Whitelisting reasons, actions and the stale-edit Order fields keeps every failure prompt stable and Persian while still giving the Customer the latest title and version to review; `use_new_retry_key` has no direct Customer gesture, so it becomes a main-menu return.
+
+**Rejected alternative:** render the backend `message` field when present, or display raw reason and action strings. Rendering backend text could expose injected tokens, payment secrets, private paths or tracebacks in Telegram; displaying internal codes would not be a safe Persian prompt or an actionable control.

@@ -23,7 +23,7 @@ One line per topic file; load only the topics needed.
 ## 9
 
 ## A
-- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, Customer/Order ownership checks, Order history keyset cursors, Order detail state projection, Tehran Solar Hijri dates, versioned title-edit conflicts, Persian navigation, terms/support configuration, denial controls and Referrals routing.
+- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, Customer/Order ownership checks, Order history keyset cursors, Order detail state projection, Tehran Solar Hijri dates, versioned title-edit conflicts, safe Persian error prompts, Persian navigation, terms/support configuration, denial controls and Referrals routing.
 
 ## B
 
@@ -66,7 +66,7 @@ One line per topic file; load only the topics needed.
 ## T
 
 ## U
-- [updates.md](updates.md): durable Telegram update inbox, per-Customer ordering, synchronous pre-checkout bypass, and poll-offset gating.
+- [updates.md](updates.md): durable Telegram update inbox, per-Customer ordering, synchronous pre-checkout bypass, poll-offset gating, and pending retries for temporary 5xx results.
 
 ## V
 
