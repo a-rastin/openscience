@@ -58,6 +58,7 @@ One line per topic file; load only the topics needed.
 ## Q
 
 ## R
+- [retries.md](retries.md): mutation retry record binding and replay, access rechecks on stored results, and stable bot retry keys.
 
 ## S
 
