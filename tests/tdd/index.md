@@ -13,3 +13,4 @@
 | `spec01-ticket02-test04` | Departed Customer cannot reopen an old protected button, rejoining restores access, and payment evidence continues |
 | `spec01-ticket02-test05` | Membership denial and timeout still route incoming payment evidence and pending refund requests |
 | `spec01-ticket03-test01` | Member accesses own Order in private chat while group request returns 403 without details |
+| `spec01-ticket03-test02` | Second Customer named as researcher cannot read Order and foreign and unknown references give indistinguishable 404 |
