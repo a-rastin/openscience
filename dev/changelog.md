@@ -33,6 +33,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[access]** Order detail and versioned title-edit actions with row-locked transactions, edit lock after Manager Acceptance, and 409 version-conflict responses carrying the latest authorized Order version. (`access/views.py`)
 - **[bot]** `order_detail` rendering uses the backend Persian Order detail message including deadlines and installment status. (`bot/handlers.py`)
 - **[test]** Five ticket-06 scenarios covering awaiting-review detail and accepted deadline, title edit lock and version conflicts, payment action availability and Revision deadline, aiogram Tehran Solar Hijri formatting, and membership/ownership rechecks. (`tests/tdd/`)
+- **[payments]** Payments module with durable incoming `successful_payment` and `refund_request` event records, recorded before acknowledgement and independently of channel membership while preserving complete evidence. (`payments/models.py`, `payments/services.py`, `payments/migrations/0001_initial.py`, `access/views.py`, `openscience/settings.py`)
+- **[bot]** Explicit Telegram `successful_payment` forwarding as kind `successful_payment` and `refunded_payment` as `refund_request` without exposing evidence in replies. (`bot/handlers.py`, `bot/backend.py`)
+
+### Fixed
+- **[payments]** Incoming payment evidence was discarded by generic private-message handling and ignored payment/refund updates → bot now forwards complete payment evidence explicitly and the backend durably records it before acknowledging. (`bot/handlers.py`, `bot/backend.py`, `access/views.py`, `payments/services.py`)
 
 ### Security
 - **[access]** Reject missing, incorrect, and Telegram-only bot credentials with 401 before Customer creation; ignore form identity claims; sanitize errors and logs to exclude credentials, exceptions, and private paths. (`access/authentication.py`, `access/customers.py`, `openscience/exceptions.py`)
@@ -49,3 +54,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec01-ticket04-test01.test.ts`, `tests/tdd/spec01-ticket04-test02.test.ts`, `tests/tdd/spec01-ticket04-test03.test.ts`, `tests/tdd/spec01-ticket04-test04.test.ts` (Vitest); `tests/tdd/spec01-ticket04-test05.py`, `tests/tdd/spec01-ticket04-test06.py` (pytest)
 - `tests/tdd/spec01-ticket05-test01.test.ts`, `tests/tdd/spec01-ticket05-test02.test.ts`, `tests/tdd/spec01-ticket05-test03.test.ts`, `tests/tdd/spec01-ticket05-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket05-test04.py` (pytest)
 - `tests/tdd/spec01-ticket06-test01.test.ts`, `tests/tdd/spec01-ticket06-test02.test.ts`, `tests/tdd/spec01-ticket06-test03.test.ts`, `tests/tdd/spec01-ticket06-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket06-test04.py` (pytest)
+- `tests/tdd/spec01-bug01-test02.test.ts` (Vitest, 25 files pass with `npx vitest run --no-file-parallelism`); `tests/tdd/spec01-bug01-test01.py` (pytest)
