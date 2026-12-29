@@ -49,3 +49,4 @@
 | `spec02-ticket01-test05` | Stalled file transfer does not block new updates or synchronous pre-checkout |
 | `spec02-ticket01-test06` | Pre-checkout is routed synchronously while an earlier update for the same Customer is stalled |
 | `spec02-ticket02-test01` | A title edit mutation without a retry key returns 400 and leaves the Order unchanged |
+| `spec02-ticket02-test02` | Retrying a committed title edit after a dropped response returns the version 5 result with the same pending work identifiers |
