@@ -8,6 +8,9 @@ class Order(models.Model):
     reference = models.CharField(max_length=255, unique=True)
     title = models.CharField(max_length=255)
     researcher_name = models.CharField(max_length=255, blank=True)
+    state = models.CharField(max_length=32, default="intake", db_default="intake")
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    due_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, db_default=Now())
 
     class Meta:

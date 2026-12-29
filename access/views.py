@@ -12,6 +12,7 @@ from access.customers import parse_telegram_sender_id, resolve_customer
 from access.membership import require_channel_membership
 from access.models import Configuration
 from orders.models import FileReference, Order
+from orders.services import order_detail
 from referrals import services as referrals
 
 MENU_BUTTONS = [
@@ -177,6 +178,11 @@ class UpdateView(APIView):
                         ).exists():
                             raise OrderNotFound()
                         return Response({"message": "درخواست شما دریافت شد."})
+                    if action == "order":
+                        detail = order_detail(customer, referenced)
+                        if detail is None:
+                            raise OrderNotFound()
+                        return Response(detail)
                     if not Order.objects.filter(
                         customer=customer, reference=referenced
                     ).exists():
