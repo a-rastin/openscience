@@ -56,3 +56,4 @@
 | `spec02-ticket02-test06` | Another actor or action cannot replay the original retry result |
 | `spec02-ticket02-test07` | A Customer who loses access cannot retrieve an earlier Order response by replaying its retry key |
 | `spec02-ticket02-test08` | Bot retains the same retry key and input across retries of one action |
+| `spec02-ticket02-test09` | Django transaction rolls back title edit and retry record together before allowing retry |
