@@ -20,3 +20,4 @@
 | `spec01-ticket03-test06` | Group callback directs to private chat without forwarding or exposing callback data |
 | `spec01-ticket03-test07` | Group payment attempt fails without queueing send or payment while `/paysupport` remains available |
 | `spec01-ticket04-test01` | Persian menu labels route shop, Order history, Wallet and prices to distinct destinations |
+| `spec01-ticket04-test02` | Configured terms and support contacts update Persian views and start menu |
