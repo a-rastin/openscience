@@ -16,6 +16,7 @@ from access.membership import require_channel_membership
 from access.models import Configuration, MutationRetry, OrderHistoryCursor
 from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
+from outbox.services import commit_obligation
 from payments import services as payments
 from referrals import services as referrals
 
@@ -362,7 +363,23 @@ def _dispatch_update(data, sender_id, customer):
                         order.title = title
                         order.version += 1
                         order.save(update_fields=["title", "version"])
-                        pending_work_ids = []
+                        work = commit_obligation(
+                            work_type="notification",
+                            effect_key=(
+                                f"notification:title_edit:"
+                                f"{order.reference}:v{order.version}"
+                            ),
+                            target_version=order.version,
+                            payload={
+                                "customer_id": customer.id,
+                                "telegram_id": customer.telegram_id,
+                                "text": (
+                                    f"عنوان سفارش شما به «{order.title}» "
+                                    "به‌روزرسانی شد."
+                                ),
+                            },
+                        )
+                        pending_work_ids = [work.id]
                         result = {
                             **order_detail(customer, reference),
                             "pending_work_ids": pending_work_ids,

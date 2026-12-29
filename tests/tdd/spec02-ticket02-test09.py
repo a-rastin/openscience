@@ -71,7 +71,7 @@ def test_transaction_rolls_back_title_edit_and_retry_record_together(monkeypatch
     committed = view(edit_request())
     assert committed.status_code == 200
     assert committed.data["order"]["version"] == 5
-    assert committed.data["pending_work_ids"] == []
+    assert len(committed.data["pending_work_ids"]) == 1
 
     order.refresh_from_db()
     assert order.title == EDITED_TITLE
@@ -83,7 +83,7 @@ def test_transaction_rolls_back_title_edit_and_retry_record_together(monkeypatch
         "version": 4,
         "title": EDITED_TITLE,
     }
-    assert record.pending_work_ids == []
+    assert record.pending_work_ids == committed.data["pending_work_ids"]
     assert record.result == committed.data
 
     replayed = view(edit_request())

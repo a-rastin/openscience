@@ -47,7 +47,7 @@ test("A title edit commits a notification obligation and retry returns the same 
   await client.connect();
   try {
     const customer = await client.query(
-      "SELECT id FROM access_customer WHERE telegram_id = $1",
+      "SELECT id::int AS id FROM access_customer WHERE telegram_id = $1",
       [customerId],
     );
     expect(customer.rows).toHaveLength(1);
