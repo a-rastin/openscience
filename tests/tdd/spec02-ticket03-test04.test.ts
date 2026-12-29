@@ -112,9 +112,12 @@ test("Concurrent and repeated successful payment evidence with one Telegram char
         invoice_payload: "deposit-order-830304",
         telegram_payment_charge_id: chargeId,
         provider_payment_charge_id: "provider-charge-830304",
-        payload: payment,
+        payload: expect.objectContaining(payment),
       },
     ]);
+    expect(events.rows[0].payload.retry_key).toMatch(
+      /^retry-830304-payment-[ab]$/,
+    );
   } finally {
     await client.end();
   }

@@ -15,18 +15,27 @@ def _amount(payload):
 
 def record_event(customer, kind, evidence):
     payload = dict(evidence)
-    return PaymentEvent.objects.create(
-        customer=customer,
-        kind=kind,
-        currency=_text(payload, "currency"),
-        total_amount=_amount(payload),
-        invoice_payload=_text(payload, "invoice_payload"),
-        telegram_payment_charge_id=_text(
+    fields = {
+        "currency": _text(payload, "currency"),
+        "total_amount": _amount(payload),
+        "invoice_payload": _text(payload, "invoice_payload"),
+        "telegram_payment_charge_id": _text(
             payload, "telegram_payment_charge_id"
         ),
-        provider_payment_charge_id=_text(
+        "provider_payment_charge_id": _text(
             payload, "provider_payment_charge_id"
         ),
-        refund_id=_text(payload, "refund_id"),
-        payload=payload,
+        "refund_id": _text(payload, "refund_id"),
+        "payload": payload,
+    }
+    charge_id = fields["telegram_payment_charge_id"]
+    if not charge_id:
+        return PaymentEvent.objects.create(
+            customer=customer, kind=kind, **fields
+        )
+    event, _ = PaymentEvent.objects.get_or_create(
+        kind=kind,
+        telegram_payment_charge_id=charge_id,
+        defaults={"customer": customer, **fields},
     )
+    return event
