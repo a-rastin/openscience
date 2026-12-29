@@ -1,3 +1,4 @@
+import json
 import secrets
 
 from django.db import transaction
@@ -9,6 +10,7 @@ from rest_framework.views import APIView
 from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
 from access.customers import parse_telegram_sender_id, resolve_customer
+from access.inbox import receive_and_process
 from access.membership import require_channel_membership
 from access.models import Configuration, OrderHistoryCursor
 from orders.models import FileReference, Order
@@ -170,6 +172,167 @@ class InvalidTitleEdit(APIException):
         )
 
 
+class InvalidUpdateId(APIException):
+    status_code = 400
+
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "invalid_update_id",
+                "action": "provide_numeric_update_id",
+            }
+        )
+
+
+def _parse_update_id(request):
+    raw = request.data.get("update_id")
+    if raw is None:
+        raw = request.headers.get("X-Telegram-Update-Id")
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise InvalidUpdateId()
+    if isinstance(raw, int):
+        if raw < 0:
+            raise InvalidUpdateId()
+        return raw
+    if isinstance(raw, str) and raw.isascii() and raw.isdigit():
+        return int(raw)
+    raise InvalidUpdateId()
+
+
+def _dispatch_update(data, sender_id, customer):
+    require_private_chat(data.get("chat_type"))
+    kind = data.get("kind")
+    if kind in {"successful_payment", "refund_request"}:
+        payments.record_event(customer, kind, dict(data))
+        return Response({"message": "درخواست شما دریافت شد."})
+    if kind == "pre_checkout_query":
+        return Response({"ok": True})
+    require_channel_membership(sender_id)
+    if kind == "callback":
+        text = data.get("text", "")
+        if text == "return_to_main_menu":
+            return _menu_response()
+        action, separator, referenced = text.partition(":")
+        if separator:
+            if action == "view":
+                if referenced == "invitations":
+                    return Response(referrals.personal_invitations(customer))
+                if referenced == "statistics":
+                    return Response(referrals.statistics(customer))
+                if referenced == "order_history" or referenced.startswith(
+                    "order_history:"
+                ):
+                    cursor = None
+                    if referenced.startswith("order_history:"):
+                        cursor = referenced.partition(":")[2]
+                    return view_response("order_history", customer, cursor)
+                if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
+                    return view_response(referenced, customer)
+                raise OrderNotFound()
+            if action == "file":
+                order_reference, file_separator, file_reference = (
+                    referenced.partition(":")
+                )
+                if not file_separator or not FileReference.objects.filter(
+                    order__customer=customer,
+                    order__reference=order_reference,
+                    reference=file_reference,
+                ).exists():
+                    raise OrderNotFound()
+                return Response({"message": "درخواست شما دریافت شد."})
+            if action == "order":
+                detail = order_detail(customer, referenced)
+                if detail is None:
+                    raise OrderNotFound()
+                return Response(detail)
+            if action == "edit_title":
+                reference, version_separator, version_text = (
+                    referenced.partition(":")
+                )
+                if not Order.objects.filter(
+                    customer=customer, reference=reference
+                ).exists():
+                    raise OrderNotFound()
+                if not version_separator:
+                    return Response(
+                        {"message": "درخواست شما دریافت شد."}
+                    )
+                if (
+                    not version_text.isascii()
+                    or not version_text.isdigit()
+                ):
+                    raise InvalidTitleEdit("invalid_order_version")
+                title = data.get("title")
+                if (
+                    not isinstance(title, str)
+                    or not title.strip()
+                    or len(title) > 255
+                ):
+                    raise InvalidTitleEdit()
+                with transaction.atomic():
+                    order = (
+                        Order.objects.select_for_update()
+                        .filter(customer=customer, reference=reference)
+                        .first()
+                    )
+                    if order is None:
+                        raise OrderNotFound()
+                    if not title_is_editable(order):
+                        return Response(
+                            {
+                                "reason": "title_locked",
+                                "action": "open_order_detail",
+                                "order": _order_version_body(order),
+                            },
+                            status=409,
+                        )
+                    if order.version != int(version_text):
+                        return Response(
+                            {
+                                "reason": "order_version_conflict",
+                                "action": "open_order_detail",
+                                "order": _order_version_body(order),
+                            },
+                            status=409,
+                        )
+                    order.title = title
+                    order.version += 1
+                    order.save(update_fields=["title", "version"])
+                return Response(order_detail(customer, reference))
+            if not Order.objects.filter(
+                customer=customer, reference=referenced
+            ).exists():
+                raise OrderNotFound()
+            return Response({"message": "درخواست شما دریافت شد."})
+        order = Order.objects.filter(
+            customer=customer, reference=text
+        ).first()
+        if order is not None:
+            return Response(
+                {
+                    "order": {
+                        "reference": order.reference,
+                        "title": order.title,
+                        "researcher_name": order.researcher_name,
+                    }
+                }
+            )
+        if text and not any(separator in text for separator in "_: "):
+            raise OrderNotFound()
+    if kind == "message":
+        text = data.get("text", "")
+        if text == "/start" or text.startswith("/start "):
+            token = text[len("/start "):].strip() if text.startswith("/start ") else ""
+            if token:
+                referrals.attribute_invitation(token, customer)
+            return _menu_response()
+        if text in COMMAND_VIEWS:
+            return view_response(COMMAND_VIEWS[text], customer)
+    return Response({"message": "درخواست شما دریافت شد."})
+
+
 class UpdateView(APIView):
     authentication_classes = [BotCredentialsAuthentication]
 
@@ -177,131 +340,12 @@ class UpdateView(APIView):
         sender_id = parse_telegram_sender_id(
             request.headers.get("X-Telegram-Sender-Id")
         )
-        customer = resolve_customer(sender_id, request.data.get("display_name", ""))
-        require_private_chat(request.data.get("chat_type"))
-        kind = request.data.get("kind")
-        if kind in {"successful_payment", "refund_request"}:
-            payments.record_event(customer, kind, dict(request.data))
-            return Response({"message": "درخواست شما دریافت شد."})
-        require_channel_membership(sender_id)
-        if kind == "callback":
-            text = request.data.get("text", "")
-            if text == "return_to_main_menu":
-                return _menu_response()
-            action, separator, referenced = text.partition(":")
-            if separator:
-                if action == "view":
-                    if referenced == "invitations":
-                        return Response(referrals.personal_invitations(customer))
-                    if referenced == "statistics":
-                        return Response(referrals.statistics(customer))
-                    if referenced == "order_history" or referenced.startswith(
-                        "order_history:"
-                    ):
-                        cursor = None
-                        if referenced.startswith("order_history:"):
-                            cursor = referenced.partition(":")[2]
-                        return view_response("order_history", customer, cursor)
-                    if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
-                        return view_response(referenced, customer)
-                    raise OrderNotFound()
-                if action == "file":
-                    order_reference, file_separator, file_reference = (
-                        referenced.partition(":")
-                    )
-                    if not file_separator or not FileReference.objects.filter(
-                        order__customer=customer,
-                        order__reference=order_reference,
-                        reference=file_reference,
-                    ).exists():
-                        raise OrderNotFound()
-                    return Response({"message": "درخواست شما دریافت شد."})
-                if action == "order":
-                    detail = order_detail(customer, referenced)
-                    if detail is None:
-                        raise OrderNotFound()
-                    return Response(detail)
-                if action == "edit_title":
-                    reference, version_separator, version_text = (
-                        referenced.partition(":")
-                    )
-                    if not Order.objects.filter(
-                        customer=customer, reference=reference
-                    ).exists():
-                        raise OrderNotFound()
-                    if not version_separator:
-                        return Response(
-                            {"message": "درخواست شما دریافت شد."}
-                        )
-                    if (
-                        not version_text.isascii()
-                        or not version_text.isdigit()
-                    ):
-                        raise InvalidTitleEdit("invalid_order_version")
-                    title = request.data.get("title")
-                    if (
-                        not isinstance(title, str)
-                        or not title.strip()
-                        or len(title) > 255
-                    ):
-                        raise InvalidTitleEdit()
-                    with transaction.atomic():
-                        order = (
-                            Order.objects.select_for_update()
-                            .filter(customer=customer, reference=reference)
-                            .first()
-                        )
-                        if order is None:
-                            raise OrderNotFound()
-                        if not title_is_editable(order):
-                            return Response(
-                                {
-                                    "reason": "title_locked",
-                                    "action": "open_order_detail",
-                                    "order": _order_version_body(order),
-                                },
-                                status=409,
-                            )
-                        if order.version != int(version_text):
-                            return Response(
-                                {
-                                    "reason": "order_version_conflict",
-                                    "action": "open_order_detail",
-                                    "order": _order_version_body(order),
-                                },
-                                status=409,
-                            )
-                        order.title = title
-                        order.version += 1
-                        order.save(update_fields=["title", "version"])
-                    return Response(order_detail(customer, reference))
-                if not Order.objects.filter(
-                    customer=customer, reference=referenced
-                ).exists():
-                    raise OrderNotFound()
-                return Response({"message": "درخواست شما دریافت شد."})
-            order = Order.objects.filter(
-                customer=customer, reference=text
-            ).first()
-            if order is not None:
-                return Response(
-                    {
-                        "order": {
-                            "reference": order.reference,
-                            "title": order.title,
-                            "researcher_name": order.researcher_name,
-                        }
-                    }
-                )
-            if text and not any(separator in text for separator in "_: "):
-                raise OrderNotFound()
-        if kind == "message":
-            text = request.data.get("text", "")
-            if text == "/start" or text.startswith("/start "):
-                token = text[len("/start "):].strip() if text.startswith("/start ") else ""
-                if token:
-                    referrals.attribute_invitation(token, customer)
-                return _menu_response()
-            if text in COMMAND_VIEWS:
-                return view_response(COMMAND_VIEWS[text], customer)
-        return Response({"message": "درخواست شما دریافت شد."})
+        display_name = request.data.get("display_name", "")
+        update_id = _parse_update_id(request)
+        customer = resolve_customer(sender_id, display_name)
+        if update_id is None:
+            return _dispatch_update(request.data, sender_id, customer)
+        payload = json.loads(json.dumps(dict(request.data)))
+        return receive_and_process(
+            update_id, sender_id, customer, payload, _dispatch_update
+        )
