@@ -57,3 +57,4 @@
 | `spec02-ticket02-test07` | A Customer who loses access cannot retrieve an earlier Order response by replaying its retry key |
 | `spec02-ticket02-test08` | Bot retains the same retry key and input across retries of one action |
 | `spec02-ticket02-test09` | Django transaction rolls back title edit and retry record together before allowing retry |
+| `spec02-ticket02-test10` | Simultaneous changed-input requests under one retry key return one success and one 409 without a second write |
