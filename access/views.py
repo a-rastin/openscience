@@ -69,7 +69,7 @@ def _decode_order_history_cursor(customer, cursor):
 
 def _order_history_response(customer, cursor):
     orders = Order.objects.filter(customer=customer)
-    if cursor:
+    if cursor is not None:
         created_at, order_id = _decode_order_history_cursor(customer, cursor)
         orders = orders.filter(
             Q(created_at__lt=created_at)
@@ -159,7 +159,9 @@ class UpdateView(APIView):
                         if referenced == "order_history" or referenced.startswith(
                             "order_history:"
                         ):
-                            cursor = referenced.partition(":")[2] or None
+                            cursor = None
+                            if referenced.startswith("order_history:"):
+                                cursor = referenced.partition(":")[2]
                             return view_response("order_history", customer, cursor)
                         if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
                             return view_response(referenced, customer)
