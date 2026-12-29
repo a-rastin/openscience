@@ -302,6 +302,14 @@ export default async function setup(): Promise<() => Promise<void>> {
               });
               return;
             }
+            if (telegramResponseMode === "server_error") {
+              send(500, {
+                ok: false,
+                error_code: 500,
+                description: "Internal Server Error",
+              });
+              return;
+            }
             const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
             const text = String(body.text ?? url.searchParams.get("text") ?? "");
             telegramMessages.push({ chatId, text });
@@ -336,6 +344,14 @@ export default async function setup(): Promise<() => Promise<void>> {
               });
               return;
             }
+            if (telegramResponseMode === "server_error") {
+              send(500, {
+                ok: false,
+                error_code: 500,
+                description: "Internal Server Error",
+              });
+              return;
+            }
             const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
             const document = String(body.document ?? url.searchParams.get("document") ?? "");
             telegramDocuments.push({ chatId, document });
@@ -367,6 +383,14 @@ export default async function setup(): Promise<() => Promise<void>> {
                 error_code: 429,
                 description: "Too Many Requests",
                 parameters: { retry_after: telegramRetryAfter },
+              });
+              return;
+            }
+            if (telegramResponseMode === "server_error") {
+              send(500, {
+                ok: false,
+                error_code: 500,
+                description: "Internal Server Error",
               });
               return;
             }

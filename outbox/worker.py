@@ -167,7 +167,14 @@ def _record_retry(work_id, *, token, now, retry_after=None):
         ):
             return work
         work.attempt_count += 1
-        delay_seconds = retry_after if retry_after is not None else 5
+        if retry_after is not None:
+            delay_seconds = retry_after
+        else:
+            delay_seconds = min(
+                settings.OUTBOX_RETRY_BACKOFF_SECONDS
+                * (2 ** (work.attempt_count - 1)),
+                3600,
+            )
         work.next_retry_at = now + timedelta(seconds=delay_seconds)
         work.lease_expires_at = None
         work.claim_token = None
