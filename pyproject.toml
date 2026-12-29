@@ -1,0 +1,17 @@
+[project]
+name = "openscience"
+version = "0.1.0"
+requires-python = ">=3.14"
+dependencies = [
+    "django",
+    "djangorestframework",
+    "psycopg[binary]",
+]
+
+[dependency-groups]
+dev = [
+    "aiogram",
+    "pytest",
+    "pytest-asyncio",
+    "pytest-django",
+]
