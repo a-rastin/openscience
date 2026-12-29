@@ -106,9 +106,9 @@ def _render(
         )
     elif is_error:
         reason = result.get("reason")
-        message = result.get("message") or _ERROR_MESSAGES.get(
-            reason, _DEFAULT_ERROR_MESSAGE
-        )
+        if not isinstance(reason, str):
+            reason = None
+        message = _ERROR_MESSAGES.get(reason, _DEFAULT_ERROR_MESSAGE)
         order = result.get("order")
         if (
             reason == "order_version_conflict"
