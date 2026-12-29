@@ -52,7 +52,7 @@ One line per topic file; load only the topics needed.
 ## N
 
 ## O
-- [outbox.md](outbox.md): transactional obligation commit with unique effect keys, skip-locked due-work leasing, queue-failure lease release, ID-only dispatch, worker-side Telegram delivery, claim-token fencing with outcome-before-completion, eligibility rechecks and uncertain-outcome handling.
+- [outbox.md](outbox.md): transactional obligation commit with unique effect keys, skip-locked due-work leasing, queue-failure lease release, ID-only dispatch, worker-side Telegram delivery, claim-token fencing with outcome-before-completion, eligibility rechecks, uncertain-outcome handling, persisted retry backoff and exhaustion, read-only Manager work visibility and per-portion refund reconciliation.
 
 ## P
 - [payments.md](payments.md): charge-ID payment evidence deduplication per kind, conflict preservation and empty-identifier handling.

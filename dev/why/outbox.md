@@ -75,3 +75,49 @@ When a Telegram call raises, the worker records `status="uncertain"` and `outcom
 **Reason:** a transport error does not reveal whether Telegram already acted. Treating it as failure and replaying automatically can deliver a file or issue a refund twice, while marking it complete hides a possibly real effect. Preserving uncertainty keeps the effect available for explicit reconciliation instead of guessing.
 
 **Rejected alternative:** retry automatically on any Telegram exception, mark the row failed as if no action occurred, or mark it complete so dispatch stops. Automatic retry risks duplicate file sends and duplicate refunds; assuming no action happened can repeat an external effect; marking complete loses the unresolved financial or delivery outcome.
+
+## Retryable failures persist retry state on the effect and exhaust at an attempt limit
+
+**Id:** a7134b73-60ec-4f8f-9d50-61bc85e948ff
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-07 acceptance criteria; commits cde36bc, 97af01c, e34b25e
+**Revisit when:** retry policy moves into Celery or Valkey, or retry limits vary by work type
+
+Non-ambiguous Telegram failures leave the work `pending`, increment the persisted `attempt_count`, store a stable `failure_reason`, clear the lease and claim token, and set `next_retry_at` to `now + retry_after` when Telegram returns a positive 429 delay or otherwise to `now + OUTBOX_RETRY_BACKOFF_SECONDS * 2^(attempt_count - 1)` capped at one hour. At `OUTBOX_MAX_ATTEMPTS`, the status becomes `exhausted` and dispatch ignores the row. Retry history stays on the row keyed by `effect_key`, so restarting the worker or receiving a new Celery job ID does not reset it.
+
+**Reason:** temporary Telegram failures should retry without losing attempt history across restarts or job IDs. Honoring Telegram's requested delay avoids immediate rejection, exponential backoff reduces pressure during outages, and an attempt limit stops poison work while leaving it visible to Managers. Ambiguous outcomes remain outside this path because they may already have acted.
+
+**Rejected alternative:** rely on Celery retry counts or job metadata, retry forever, or mark every Telegram failure uncertain. Celery job IDs carry no durable history across new jobs, infinite retries leave stuck work active, and marking retryable outages uncertain hides work that can safely succeed.
+
+## Refund portions reconcile independently with evidence
+
+**Id:** b8736de7-7c0f-424e-b294-40411182062b
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-07 acceptance criteria; commits 7874594, ae5e09b
+**Revisit when:** refunds always target a single charge atomically, or Telegram exposes a status lookup for individual refunds
+
+A refund obligation materializes one `RefundPortion` per portion key and charge ID. The worker calls Telegram only for portions whose status is not `completed`; an ambiguous timeout marks just that portion and the work `uncertain` without automatic replay, while already completed portions keep their evidence. `record_refund_evidence` closes a portion as `completed` without another Telegram call, keeps the work `uncertain` while any other portion remains uncertain, completes the work once nothing is unfinished, and reopens the work as `pending` with `refund_unsuccessful` only when evidence confirms that a portion failed.
+
+**Reason:** a timeout after some refund calls succeeded does not prove whether the in-flight charge was refunded, and replaying the whole obligation would duplicate refunds for already completed portions. Per-portion evidence keeps completed financial effects immutable and limits any retry to the unresolved part under the same effect key.
+
+**Rejected alternative:** treat the refund obligation as all-or-nothing, replay the full refund payload after a timeout, or reopen uncertain portions automatically. Each can refund a charge that already completed; keeping the uncertain portion open until evidence arrives avoids guessing while still allowing a confirmed failure to retry.
+
+## Managers view outbox work and unresolved refunds through a read-only Unfold list
+
+**Id:** 691ef043-9270-4747-835d-fd8088653fc5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-07 acceptance criteria; commits e34b25e, 7874594
+**Revisit when:** Managers can record reconciliation evidence from the admin, or role-based access beyond staff/superuser is required
+
+`OutboxWorkAdmin` and `RefundPortionAdmin` are registered with Unfold with add, change and delete disabled. The work list shows `effect_key`, `work_type`, `status`, target reference from the payload, `target_version`, `attempt_count`, `failure_reason`, unresolved portion keys and statuses, and `next_retry_at`, with filters for work type and status and search by effect key. The failure reason is a stable reason code rather than exception text.
+
+**Reason:** Managers need to identify exhausted effects and uncertain refunds without opening private payloads or editing financial state by hand. A read-only projection keeps invariants enforced by the worker and `record_refund_evidence` seam while safely exposing operational state.
+
+**Rejected alternative:** expose raw payloads or exception messages in the admin, or allow hand editing of work status. Raw payloads and exception text can leak private document data, payment identifiers or secrets; direct edits bypass claim fencing and refund-portion evidence and can trigger duplicate external effects.
