@@ -15,3 +15,4 @@
 | `spec01-ticket03-test01` | Member accesses own Order in private chat while group request returns 403 without details |
 | `spec01-ticket03-test02` | Second Customer named as researcher cannot read Order and foreign and unknown references give indistinguishable 404 |
 | `spec01-ticket03-test03` | Forwarded opaque Order action button cannot authorize an action for another Customer |
+| `spec01-ticket03-test04` | Group payment attempt returns 403 without changing Order records |
