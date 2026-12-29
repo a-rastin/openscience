@@ -104,10 +104,23 @@ def _dispatch(args):
 
 
 def _worker(args):
-    from outbox.worker import process_outbox_work
+    import outbox.worker as worker_module
 
-    work = process_outbox_work(args.work_id)
-    print(json.dumps({"work_id": work.id, "completed": work.completed_at is not None}))
+    if args.interrupt_after_outcome:
+        def interrupt(*_args, **_kwargs):
+            raise SystemExit("interrupted after outcome")
+
+        worker_module.complete_work = interrupt
+    work = worker_module.process_outbox_work(args.work_id)
+    print(
+        json.dumps(
+            {
+                "work_id": work.id,
+                "completed": work.completed_at is not None,
+                "status": work.status,
+            }
+        )
+    )
     return 0
 
 
@@ -136,6 +149,7 @@ def main():
 
     worker = subparsers.add_parser("worker")
     worker.add_argument("--work-id", type=int, required=True)
+    worker.add_argument("--interrupt-after-outcome", action="store_true")
     worker.set_defaults(handler=_worker)
 
     args = parser.parse_args()

@@ -81,3 +81,4 @@
 | `spec02-ticket06-test02` | A stopped worker recovers after lease expiry while competing deliveries cannot both claim the same due ID |
 | `spec02-ticket06-test03` | An expired worker cannot overwrite a newer completed outcome |
 | `spec02-ticket06-test04` | The worker skips obsolete versions, revoked release eligibility and completed effects without sending a file |
+| `spec02-ticket06-test05` | Recovery after a recorded outcome finishes without another external call |
