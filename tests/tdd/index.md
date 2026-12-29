@@ -73,3 +73,4 @@
 | `spec02-ticket04-test07` | Each private HTTP failure renders its stable safe Persian prompt |
 | `spec02-ticket04-test08` | Injected exception secrets never appear in the Persian prompt |
 | `spec02-ticket05-test01` | Each work type commits one durable obligation and rollback leaves neither change nor work |
+| `spec02-ticket05-test02` | A title edit commits a notification obligation and retry returns the same pending work ID |
