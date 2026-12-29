@@ -83,7 +83,7 @@ test("Incoming payment evidence and refund requests are durably recorded indepen
     const customerId = customer.rows[0].id;
 
     const events = await client.query(
-      `SELECT kind, currency, total_amount, invoice_payload,
+      `SELECT kind, currency, total_amount::int AS total_amount, invoice_payload,
               telegram_payment_charge_id, provider_payment_charge_id,
               refund_id, payload
        FROM payments_paymentevent

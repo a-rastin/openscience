@@ -14,6 +14,7 @@ from access.membership import require_channel_membership
 from access.models import Configuration
 from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
+from payments import services as payments
 from referrals import services as referrals
 
 MENU_BUTTONS = [
@@ -164,117 +165,119 @@ class UpdateView(APIView):
         customer = resolve_customer(sender_id, request.data.get("display_name", ""))
         require_private_chat(request.data.get("chat_type"))
         kind = request.data.get("kind")
-        if kind not in {"successful_payment", "refund_request"}:
-            require_channel_membership(sender_id)
-            if kind == "callback":
-                text = request.data.get("text", "")
-                action, separator, referenced = text.partition(":")
-                if separator:
-                    if action == "view":
-                        if referenced == "invitations":
-                            return Response(referrals.personal_invitations(customer))
-                        if referenced == "statistics":
-                            return Response(referrals.statistics(customer))
-                        if referenced == "order_history" or referenced.startswith(
-                            "order_history:"
-                        ):
-                            cursor = None
-                            if referenced.startswith("order_history:"):
-                                cursor = referenced.partition(":")[2]
-                            return view_response("order_history", customer, cursor)
-                        if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
-                            return view_response(referenced, customer)
-                        raise OrderNotFound()
-                    if action == "file":
-                        order_reference, file_separator, file_reference = (
-                            referenced.partition(":")
-                        )
-                        if not file_separator or not FileReference.objects.filter(
-                            order__customer=customer,
-                            order__reference=order_reference,
-                            reference=file_reference,
-                        ).exists():
-                            raise OrderNotFound()
-                        return Response({"message": "درخواست شما دریافت شد."})
-                    if action == "order":
-                        detail = order_detail(customer, referenced)
-                        if detail is None:
-                            raise OrderNotFound()
-                        return Response(detail)
-                    if action == "edit_title":
-                        reference, version_separator, version_text = (
-                            referenced.partition(":")
-                        )
-                        if not Order.objects.filter(
-                            customer=customer, reference=reference
-                        ).exists():
-                            raise OrderNotFound()
-                        if not version_separator:
-                            return Response(
-                                {"message": "درخواست شما دریافت شد."}
-                            )
-                        if (
-                            not version_text.isascii()
-                            or not version_text.isdigit()
-                        ):
-                            raise InvalidTitleEdit("invalid_order_version")
-                        title = request.data.get("title")
-                        if (
-                            not isinstance(title, str)
-                            or not title.strip()
-                            or len(title) > 255
-                        ):
-                            raise InvalidTitleEdit()
-                        with transaction.atomic():
-                            order = (
-                                Order.objects.select_for_update()
-                                .filter(customer=customer, reference=reference)
-                                .first()
-                            )
-                            if order is None:
-                                raise OrderNotFound()
-                            if not title_is_editable(order):
-                                return Response(
-                                    {
-                                        "reason": "title_locked",
-                                        "action": "open_order_detail",
-                                        "order": _order_version_body(order),
-                                    },
-                                    status=409,
-                                )
-                            if order.version != int(version_text):
-                                return Response(
-                                    {
-                                        "reason": "order_version_conflict",
-                                        "action": "open_order_detail",
-                                        "order": _order_version_body(order),
-                                    },
-                                    status=409,
-                                )
-                            order.title = title
-                            order.version += 1
-                            order.save(update_fields=["title", "version"])
-                        return Response(order_detail(customer, reference))
-                    if not Order.objects.filter(
-                        customer=customer, reference=referenced
+        if kind in {"successful_payment", "refund_request"}:
+            payments.record_event(customer, kind, dict(request.data))
+            return Response({"message": "درخواست شما دریافت شد."})
+        require_channel_membership(sender_id)
+        if kind == "callback":
+            text = request.data.get("text", "")
+            action, separator, referenced = text.partition(":")
+            if separator:
+                if action == "view":
+                    if referenced == "invitations":
+                        return Response(referrals.personal_invitations(customer))
+                    if referenced == "statistics":
+                        return Response(referrals.statistics(customer))
+                    if referenced == "order_history" or referenced.startswith(
+                        "order_history:"
+                    ):
+                        cursor = None
+                        if referenced.startswith("order_history:"):
+                            cursor = referenced.partition(":")[2]
+                        return view_response("order_history", customer, cursor)
+                    if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
+                        return view_response(referenced, customer)
+                    raise OrderNotFound()
+                if action == "file":
+                    order_reference, file_separator, file_reference = (
+                        referenced.partition(":")
+                    )
+                    if not file_separator or not FileReference.objects.filter(
+                        order__customer=customer,
+                        order__reference=order_reference,
+                        reference=file_reference,
                     ).exists():
                         raise OrderNotFound()
                     return Response({"message": "درخواست شما دریافت شد."})
-                order = Order.objects.filter(
-                    customer=customer, reference=text
-                ).first()
-                if order is not None:
-                    return Response(
-                        {
-                            "order": {
-                                "reference": order.reference,
-                                "title": order.title,
-                                "researcher_name": order.researcher_name,
-                            }
-                        }
+                if action == "order":
+                    detail = order_detail(customer, referenced)
+                    if detail is None:
+                        raise OrderNotFound()
+                    return Response(detail)
+                if action == "edit_title":
+                    reference, version_separator, version_text = (
+                        referenced.partition(":")
                     )
-                if text and not any(separator in text for separator in "_: "):
+                    if not Order.objects.filter(
+                        customer=customer, reference=reference
+                    ).exists():
+                        raise OrderNotFound()
+                    if not version_separator:
+                        return Response(
+                            {"message": "درخواست شما دریافت شد."}
+                        )
+                    if (
+                        not version_text.isascii()
+                        or not version_text.isdigit()
+                    ):
+                        raise InvalidTitleEdit("invalid_order_version")
+                    title = request.data.get("title")
+                    if (
+                        not isinstance(title, str)
+                        or not title.strip()
+                        or len(title) > 255
+                    ):
+                        raise InvalidTitleEdit()
+                    with transaction.atomic():
+                        order = (
+                            Order.objects.select_for_update()
+                            .filter(customer=customer, reference=reference)
+                            .first()
+                        )
+                        if order is None:
+                            raise OrderNotFound()
+                        if not title_is_editable(order):
+                            return Response(
+                                {
+                                    "reason": "title_locked",
+                                    "action": "open_order_detail",
+                                    "order": _order_version_body(order),
+                                },
+                                status=409,
+                            )
+                        if order.version != int(version_text):
+                            return Response(
+                                {
+                                    "reason": "order_version_conflict",
+                                    "action": "open_order_detail",
+                                    "order": _order_version_body(order),
+                                },
+                                status=409,
+                            )
+                        order.title = title
+                        order.version += 1
+                        order.save(update_fields=["title", "version"])
+                    return Response(order_detail(customer, reference))
+                if not Order.objects.filter(
+                    customer=customer, reference=referenced
+                ).exists():
                     raise OrderNotFound()
+                return Response({"message": "درخواست شما دریافت شد."})
+            order = Order.objects.filter(
+                customer=customer, reference=text
+            ).first()
+            if order is not None:
+                return Response(
+                    {
+                        "order": {
+                            "reference": order.reference,
+                            "title": order.title,
+                            "researcher_name": order.researcher_name,
+                        }
+                    }
+                )
+            if text and not any(separator in text for separator in "_: "):
+                raise OrderNotFound()
         if kind == "message":
             text = request.data.get("text", "")
             if text == "/start" or text.startswith("/start "):
