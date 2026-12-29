@@ -38,3 +38,4 @@
 | `spec01-bug01-test01` | Telegram successful payment message forwards complete payment evidence explicitly |
 | `spec01-bug01-test02` | Incoming payment evidence and refund requests are durably recorded independently of membership |
 | `spec01-bug02-test01` | Order history returns the shared button contract with an owner-scoped button for every displayed Order |
+| `spec01-bug03-test01` | Every generated Order history callback fits within Telegram's 64-byte limit |
