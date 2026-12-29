@@ -205,6 +205,10 @@ class UpdateView(APIView):
                         reference, version_separator, version_text = (
                             referenced.partition(":")
                         )
+                        if not Order.objects.filter(
+                            customer=customer, reference=reference
+                        ).exists():
+                            raise OrderNotFound()
                         if (
                             not version_separator
                             or not version_text.isascii()
