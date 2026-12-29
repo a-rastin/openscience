@@ -40,7 +40,14 @@ def _render(
 ) -> tuple[str, InlineKeyboardMarkup | None]:
     if isinstance(result, str):
         return result, None
-    message = result["message"]
+    if result.get("view") == "order_detail":
+        order = result["order"]
+        message = (
+            f"جزئیات سفارش\nعنوان: {order['title']}\n"
+            f"پژوهشگر: {order.get('researcher_name', '')}"
+        )
+    else:
+        message = result["message"]
     rows: list[list[InlineKeyboardButton]] = []
     if any(
         key in result
@@ -75,6 +82,15 @@ def _render(
             ]
             for button in result.get("buttons") or []
         ]
+        rows.extend(
+            [
+                InlineKeyboardButton(
+                    text="مشاهده سفارش",
+                    callback_data=f"order:{order['reference']}",
+                )
+            ]
+            for order in result.get("orders") or []
+        )
     markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
     return message, markup
 
