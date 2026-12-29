@@ -84,15 +84,6 @@ def _render(
             ]
             for button in result.get("buttons") or []
         ]
-        rows.extend(
-            [
-                InlineKeyboardButton(
-                    text="مشاهده سفارش",
-                    callback_data=f"order:{order['reference']}",
-                )
-            ]
-            for order in result.get("orders") or []
-        )
     markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
     return message, markup
 

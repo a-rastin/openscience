@@ -57,11 +57,10 @@ class OrderBackend:
             return {
                 "view": "order_history",
                 "message": "\n\n".join(lines),
-                "orders": [
+                "buttons": [
                     {
-                        "id": order["id"],
-                        "reference": order["reference"],
-                        "title": order["title"],
+                        "text": "مشاهده سفارش",
+                        "action": f"order:{order['reference']}",
                     }
                     for order in owned
                 ],

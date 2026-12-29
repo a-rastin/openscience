@@ -91,11 +91,17 @@ def _order_history_response(customer, cursor):
             }
         )
     lines = ["سفارش‌های من"]
+    buttons = []
     for order in page:
         lines.append(f"عنوان: {order.title}\nکد سفارش: {order.reference}")
-    body = {"view": "order_history", "message": "\n\n".join(lines)}
+        buttons.append(
+            {
+                "text": "مشاهده سفارش",
+                "action": f"order:{order.reference}",
+            }
+        )
     if has_next:
-        body["buttons"] = [
+        buttons.append(
             {
                 "text": "صفحه بعدی",
                 "action": (
@@ -103,8 +109,14 @@ def _order_history_response(customer, cursor):
                     f"{_encode_order_history_cursor(customer, page[-1])}"
                 ),
             }
-        ]
-    return Response(body)
+        )
+    return Response(
+        {
+            "view": "order_history",
+            "message": "\n\n".join(lines),
+            "buttons": buttons,
+        }
+    )
 
 
 def view_response(destination, customer, cursor=None):

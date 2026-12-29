@@ -172,7 +172,7 @@ test("Leaving the channel between pages blocks the next page and rejoining resto
 
     expect(sawLastPage).toBe(true);
     expect(pages.length).toBeGreaterThan(1);
-    const allText = pages.map((page) => JSON.stringify(page)).join("\n");
+    const allText = pages.map((page) => String(page.message)).join("\n");
     for (const order of ownedOrders) {
       expect(occurrences(allText, order.reference)).toBe(1);
       expect(occurrences(allText, order.title)).toBe(1);

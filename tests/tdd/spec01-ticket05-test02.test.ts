@@ -221,7 +221,7 @@ test("Interleaved Orders with equal timestamps paginate owner-scoped history unt
     expect(pages.length).toBeGreaterThan(1);
     expect(nextControls).toHaveLength(pages.length - 1);
 
-    const allText = pages.map((page) => JSON.stringify(page)).join("\n");
+    const allText = pages.map((page) => String(page.message)).join("\n");
     for (const ownedOrder of ownedOrders) {
       expect(occurrences(allText, ownedOrder.reference)).toBe(1);
       expect(occurrences(allText, ownedOrder.title)).toBe(1);
