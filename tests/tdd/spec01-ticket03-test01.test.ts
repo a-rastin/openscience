@@ -37,7 +37,7 @@ test("Member accesses own Order in private chat while group request returns 403 
   await control("PUT", { memberships: { [senderId]: { status: "member" } } });
   const started = await sendUpdate({
     kind: "message",
-    text: "/start",
+    text: "سلام",
     chat_type: "private",
   });
   expect(started.status).toBe(200);

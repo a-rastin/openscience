@@ -17,7 +17,7 @@ test("authenticated private update resolves a Customer and returns a Persian ack
     body: JSON.stringify({
       kind: "message",
       display_name: displayName,
-      text: "/start",
+      text: "سلام",
     }),
   });
 

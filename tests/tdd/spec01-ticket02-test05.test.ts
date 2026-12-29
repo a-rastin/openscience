@@ -50,7 +50,7 @@ test("Membership denial and timeout still route incoming payment evidence and pe
 
   try {
     await control("PUT", { memberships: { [senderId]: { status: "member" } } });
-    const initial = await sendUpdate({ kind: "message", text: "/start" });
+    const initial = await sendUpdate({ kind: "message", text: "سلام" });
     expect(initial.status).toBe(200);
     expect(initial.body).toEqual(acknowledgement);
     const customerBeforeFailure = await readCustomer();

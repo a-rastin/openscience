@@ -75,7 +75,7 @@ test("Customer resolution is concurrency-safe and ignores form identity claims",
     // Conflicting form identity cannot change the resolved Customer.
     const senderAResponse = await sendUpdate(
       { "X-Telegram-Sender-Id": "700023" },
-      { kind: "message", display_name: "مشتری الف 700023", text: "/start" },
+      { kind: "message", display_name: "مشتری الف 700023", text: "سلام" },
     );
     expect(senderAResponse.status).toBe(200);
     expect(await senderAResponse.json()).toEqual(acknowledgement);
@@ -92,7 +92,7 @@ test("Customer resolution is concurrency-safe and ignores form identity claims",
       {
         kind: "message",
         display_name: "مشتری ب 700024",
-        text: "/start",
+        text: "سلام",
         customer_id: senderAId,
         telegram_id: 700023,
       },
@@ -120,11 +120,11 @@ test("Customer resolution is concurrency-safe and ignores form identity claims",
     const simultaneousResponses = await Promise.all([
       sendUpdate(
         { "X-Telegram-Sender-Id": "700021" },
-        { kind: "message", display_name: conflictingDisplayName, text: "/start" },
+        { kind: "message", display_name: conflictingDisplayName, text: "سلام" },
       ),
       sendUpdate(
         { "X-Telegram-Sender-Id": "700021" },
-        { kind: "message", display_name: conflictingDisplayName, text: "/start" },
+        { kind: "message", display_name: conflictingDisplayName, text: "سلام" },
       ),
     ]);
     for (const response of simultaneousResponses) {
@@ -134,7 +134,7 @@ test("Customer resolution is concurrency-safe and ignores form identity claims",
 
     const retryResponse = await sendUpdate(
       { "X-Telegram-Sender-Id": "700021" },
-      { kind: "message", display_name: conflictingDisplayName, text: "/start" },
+      { kind: "message", display_name: conflictingDisplayName, text: "سلام" },
     );
     expect(retryResponse.status).toBe(200);
     expect(await retryResponse.json()).toEqual(acknowledgement);
@@ -150,7 +150,7 @@ test("Customer resolution is concurrency-safe and ignores form identity claims",
     // A different sender with the same display name resolves to another Customer.
     const senderTwoResponse = await sendUpdate(
       { "X-Telegram-Sender-Id": "700022" },
-      { kind: "message", display_name: conflictingDisplayName, text: "/start" },
+      { kind: "message", display_name: conflictingDisplayName, text: "سلام" },
     );
     expect(senderTwoResponse.status).toBe(200);
     expect(await senderTwoResponse.json()).toEqual(acknowledgement);

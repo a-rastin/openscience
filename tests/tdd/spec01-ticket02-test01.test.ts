@@ -48,7 +48,7 @@ test("Public channel membership gates Customer interactions by getChatMember sta
       body: JSON.stringify({
         kind: "message",
         display_name: `مشتری ${senderId}`,
-        text: "/start",
+        text: "سلام",
       }),
     });
     return { status: response.status, body: await response.json() };
