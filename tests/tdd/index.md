@@ -18,3 +18,4 @@
 | `spec01-ticket03-test04` | Group payment attempt returns 403 without changing Order records |
 | `spec01-ticket03-test05` | Swapping file references between Orders of the same Customer returns indistinguishable 404 without changing records |
 | `spec01-ticket03-test06` | Group callback directs to private chat without forwarding or exposing callback data |
+| `spec01-ticket03-test07` | Group payment attempt fails without queueing send or payment while `/paysupport` remains available |
