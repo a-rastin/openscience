@@ -1,6 +1,6 @@
 import json
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, connection, transaction
 from django.utils import timezone
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
@@ -8,6 +8,27 @@ from rest_framework.response import Response
 from access.models import UpdateInbox
 
 COMPLETED_HEADER = {"X-Telegram-Update-Status": "completed"}
+PENDING_HEADER = {"X-Telegram-Update-Status": "pending"}
+
+
+def _has_earlier_pending(row):
+    return (
+        UpdateInbox.objects.filter(
+            customer_id=row.customer_id,
+            update_id__lt=row.update_id,
+            completed_at__isnull=True,
+        )
+        .exclude(pk=row.pk)
+        .exists()
+    )
+
+
+def _pending_response(row):
+    return Response(
+        {"status": "pending", "update_id": row.update_id},
+        status=202,
+        headers=PENDING_HEADER,
+    )
 
 
 def _response_data(value):
@@ -54,6 +75,15 @@ def receive_and_process(update_id, sender_id, customer, payload, process):
         row = UpdateInbox.objects.select_for_update().get(pk=inbox_row.pk)
         if row.completed_at is not None:
             return _stored_response(row)
+        if row.payload.get("kind") != "pre_checkout_query":
+            if _has_earlier_pending(row):
+                return _pending_response(row)
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(%s)", [row.customer_id]
+                )
+            if _has_earlier_pending(row):
+                return _pending_response(row)
 
         try:
             with transaction.atomic():
