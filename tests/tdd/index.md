@@ -25,6 +25,7 @@
 | `spec01-ticket04-test04` | Old menu button triggers a fresh membership check and denial offers `/paysupport` without protected details |
 | `spec01-ticket04-test05` | Menu buttons route to same destinations as commands while plain string replies still render |
 | `spec01-ticket04-test06` | Denied access renders safe membership controls and menus avoid support chat or private channel links |
+| `spec01-ticket05-test05` | Leaving the channel between pages blocks next page and rejoining restores browsing |
 | `spec01-ticket05-test01` | Customer with no Orders sees a Persian empty state without pagination controls even when another Customer has Orders |
 | `spec01-ticket05-test02` | Interleaved Orders with equal timestamps paginate owner-scoped history until a last page without next |
 | `spec01-ticket05-test03` | Replaying another Customer's history cursor returns 404 and malformed cursors fail safely |
