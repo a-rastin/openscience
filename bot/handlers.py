@@ -42,7 +42,7 @@ def _render(
         return result, None
     if result.get("view") == "order_detail":
         order = result["order"]
-        message = (
+        message = result.get("message") or (
             f"جزئیات سفارش\nعنوان: {order['title']}\n"
             f"پژوهشگر: {order.get('researcher_name', '')}"
         )
