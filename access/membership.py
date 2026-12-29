@@ -61,6 +61,8 @@ def require_channel_membership(telegram_id: int) -> None:
         status == "restricted" and result.get("is_member") is True
     ):
         return
-    if status in {"restricted", "left", "kicked"}:
+    if status in {"left", "kicked"} or (
+        status == "restricted" and result.get("is_member") is False
+    ):
         raise ChannelMembershipRequired(settings.PUBLIC_CHANNEL_JOIN_URL)
     raise MembershipCheckUnavailable()
