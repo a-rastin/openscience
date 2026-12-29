@@ -2,7 +2,7 @@
 name: fix-the-bug
 ---
 
-Find the frontier code-review report in the [`code-review/spec-NN/`](/dev/code-review/spec-NN/) folder.
+Find the frontier bug from the code-review report in the [`code-review/spec-NN/`](/dev/code-review/spec-NN/) folder.
 
 Read these documents:
 - [`AGENTS.md`](AGENTS.md)
