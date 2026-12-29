@@ -139,6 +139,10 @@ test("Personal invitations and statistics route to Referrals while /start token 
     buttons: expect.any(Array),
   });
 
+  const enteredByD = await sendMessage(customers.d, `/start ${tokenB}`);
+  expect(enteredByD.status).toBe(200);
+  expect(enteredByD.body).toMatchObject({ view: "menu" });
+
   const client = new pg.Client({
     host: state.database.host,
     port: state.database.port,
@@ -189,10 +193,6 @@ test("Personal invitations and statistics route to Referrals while /start token 
       invited_customer_count: 0,
       rewards: 0,
     });
-
-    const enteredByD = await sendMessage(customers.d, `/start ${tokenB}`);
-    expect(enteredByD.status).toBe(200);
-    expect(enteredByD.body).toMatchObject({ view: "menu" });
 
     const invitationForD = await client.query(
       "SELECT inviter_id, invited_id FROM referrals_invitation WHERE invited_id = $1",
