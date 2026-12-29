@@ -8,6 +8,7 @@ Read these documents:
 - [`AGENTS.md`](AGENTS.md)
 - The frontier ticket from [`tickets/`](/dev/tickets/) folder.
 - The spec that this ticket belongs to, from [`specs/`](/dev/specs/) folder.
+- [`index.md`](/dev/why/index.md)
 
 Use these skills:
 - [`ponytail`](/.opencode/skills/ponytail/SKILL.md)
