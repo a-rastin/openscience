@@ -1,9 +1,10 @@
 import json
 import secrets
+from collections.abc import Mapping
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, ParseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -426,6 +427,8 @@ class UpdateView(APIView):
     authentication_classes = [BotCredentialsAuthentication]
 
     def post(self, request):
+        if not isinstance(request.data, Mapping):
+            raise ParseError("request body must be a JSON object")
         sender_id = parse_telegram_sender_id(
             request.headers.get("X-Telegram-Sender-Id")
         )
