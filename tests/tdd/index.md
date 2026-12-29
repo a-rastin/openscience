@@ -80,3 +80,4 @@
 | `spec02-ticket06-test01` | A lost Valkey job waits for lease expiry then a new job resumes the same file release without a new business request |
 | `spec02-ticket06-test02` | A stopped worker recovers after lease expiry while competing deliveries cannot both claim the same due ID |
 | `spec02-ticket06-test03` | An expired worker cannot overwrite a newer completed outcome |
+| `spec02-ticket06-test04` | The worker skips obsolete versions, revoked release eligibility and completed effects without sending a file |
