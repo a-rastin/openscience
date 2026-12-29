@@ -6,6 +6,7 @@ from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.membership import require_channel_membership
+from access.models import Configuration
 from orders.models import FileReference, Order
 
 MENU_BUTTONS = [
@@ -13,6 +14,8 @@ MENU_BUTTONS = [
     {"text": "سفارش‌های من", "action": "view:order_history"},
     {"text": "کیف پول", "action": "view:wallet"},
     {"text": "قیمت‌ها", "action": "view:prices"},
+    {"text": "شرایط استفاده", "action": "view:terms"},
+    {"text": "پشتیبانی", "action": "view:support"},
 ]
 VIEW_MESSAGES = {
     "shop": "فروشگاه",
@@ -25,7 +28,29 @@ COMMAND_VIEWS = {
     "/subscriptions": "order_history",
     "/wallet": "wallet",
     "/price": "prices",
+    "/terms": "terms",
+    "/support": "support",
 }
+
+
+def view_response(destination):
+    if destination == "terms":
+        configuration = Configuration.objects.filter(pk=1).first()
+        terms = configuration.terms if configuration else ""
+        return Response(
+            {"view": "terms", "message": f"شرایط استفاده:\n{terms}"}
+        )
+    if destination == "support":
+        configuration = Configuration.objects.filter(pk=1).first()
+        telegram = configuration.support_telegram if configuration else ""
+        email = configuration.support_email if configuration else ""
+        return Response(
+            {
+                "view": "support",
+                "message": f"پشتیبانی تلگرام: {telegram}\nایمیل پشتیبانی: {email}",
+            }
+        )
+    return Response({"view": destination, "message": VIEW_MESSAGES[destination]})
 
 
 class OrderNotFound(APIException):
@@ -54,13 +79,8 @@ class UpdateView(APIView):
                 action, separator, referenced = text.partition(":")
                 if separator:
                     if action == "view":
-                        if referenced in VIEW_MESSAGES:
-                            return Response(
-                                {
-                                    "view": referenced,
-                                    "message": VIEW_MESSAGES[referenced],
-                                }
-                            )
+                        if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
+                            return view_response(referenced)
                         raise OrderNotFound()
                     if action == "file":
                         order_reference, file_separator, file_reference = (
@@ -104,11 +124,5 @@ class UpdateView(APIView):
                     }
                 )
             if text in COMMAND_VIEWS:
-                destination = COMMAND_VIEWS[text]
-                return Response(
-                    {
-                        "view": destination,
-                        "message": VIEW_MESSAGES[destination],
-                    }
-                )
+                return view_response(COMMAND_VIEWS[text])
         return Response({"message": "درخواست شما دریافت شد."})
