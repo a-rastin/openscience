@@ -88,3 +88,4 @@
 | `spec02-ticket07-test02` | Successive temporary failures increase retry delay across restarts and a later success stops retries |
 | `spec02-ticket07-test03` | Attempt-limit exhaustion stops automatic dispatch and shows the safe failure in Unfold |
 | `spec02-ticket07-test04` | A refund timeout leaves its unresolved portion for reconciliation and lease expiry or restart cannot refund twice |
+| `spec02-ticket07-test05` | Refund evidence closes completed portions without another call and only confirmed failure reopens an unresolved portion |
