@@ -124,6 +124,35 @@ def _worker(args):
     return 0
 
 
+def _manager_session(args):
+    from django.contrib.auth import get_user_model
+    from django.contrib.sessions.backends.db import SessionStore
+
+    User = get_user_model()
+    user, _ = User.objects.get_or_create(
+        username=args.username,
+        defaults={
+            "is_staff": True,
+            "is_superuser": True,
+            "is_active": True,
+        },
+    )
+    user.is_staff = True
+    user.is_superuser = True
+    user.is_active = True
+    user.set_unusable_password()
+    user.save()
+    session = SessionStore()
+    session["_auth_user_id"] = str(user.pk)
+    session["_auth_user_backend"] = (
+        "django.contrib.auth.backends.ModelBackend"
+    )
+    session["_auth_user_hash"] = user.get_session_auth_hash()
+    session.create()
+    print(json.dumps({"sessionid": session.session_key}))
+    return 0
+
+
 def main():
     import argparse
 
@@ -151,6 +180,10 @@ def main():
     worker.add_argument("--work-id", type=int, required=True)
     worker.add_argument("--interrupt-after-outcome", action="store_true")
     worker.set_defaults(handler=_worker)
+
+    manager_session = subparsers.add_parser("manager-session")
+    manager_session.add_argument("--username", required=True)
+    manager_session.set_defaults(handler=_manager_session)
 
     args = parser.parse_args()
     return args.handler(args)

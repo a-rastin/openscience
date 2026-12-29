@@ -24,7 +24,7 @@ export function startOutbox(args: string[]): RunningOutbox {
     ...process.env,
     DEBUG: "False",
     ALLOWED_HOSTS: "127.0.0.1",
-    SECRET_KEY: "harness-outbox-secret",
+    SECRET_KEY: state.secretKey,
     BOT_API_TOKEN: state.botApiToken,
     TELEGRAM_BOT_TOKEN: state.telegramBotToken,
     TELEGRAM_BOT_USERNAME: state.telegramBotUsername,

@@ -451,11 +451,12 @@ export default async function setup(): Promise<() => Promise<void>> {
     });
 
     const serverBaseUrl = `http://127.0.0.1:${await freePort()}`;
+    const secretKey = randomBytes(32).toString("hex");
     const env = {
       ...process.env,
       DEBUG: "False",
       ALLOWED_HOSTS: "127.0.0.1",
-      SECRET_KEY: randomBytes(32).toString("hex"),
+      SECRET_KEY: secretKey,
       BOT_API_TOKEN: botApiToken,
       TELEGRAM_BOT_TOKEN: telegramBotToken,
       TELEGRAM_BOT_USERNAME: telegramBotUsername,
@@ -503,6 +504,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       telegramBotToken,
       telegramBotUsername,
       telegramApiBaseUrl,
+      secretKey,
       publicChannelId,
       publicChannelJoinUrl,
       database,

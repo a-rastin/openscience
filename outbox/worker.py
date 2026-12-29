@@ -68,6 +68,7 @@ def complete_work(work_id, *, token, now):
             raise ValueError("cannot complete work without an outcome")
         work.status = "completed"
         work.attempt_count += 1
+        work.failure_reason = ""
         work.completed_at = now
         work.lease_expires_at = None
         work.claim_token = None
@@ -75,6 +76,7 @@ def complete_work(work_id, *, token, now):
             update_fields=[
                 "status",
                 "attempt_count",
+                "failure_reason",
                 "completed_at",
                 "lease_expires_at",
                 "claim_token",
@@ -143,6 +145,7 @@ def _record_uncertain(work_id, *, token):
         work.status = "uncertain"
         work.outcome = {"state": "uncertain"}
         work.attempt_count += 1
+        work.failure_reason = "telegram_outcome_uncertain"
         work.lease_expires_at = None
         work.claim_token = None
         work.save(
@@ -150,6 +153,7 @@ def _record_uncertain(work_id, *, token):
                 "status",
                 "outcome",
                 "attempt_count",
+                "failure_reason",
                 "lease_expires_at",
                 "claim_token",
             ]
@@ -157,7 +161,7 @@ def _record_uncertain(work_id, *, token):
         return work
 
 
-def _record_retry(work_id, *, token, now, retry_after=None):
+def _record_retry(work_id, *, token, now, retry_after=None, reason=""):
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         if (
@@ -167,6 +171,7 @@ def _record_retry(work_id, *, token, now, retry_after=None):
         ):
             return work
         work.attempt_count += 1
+        work.failure_reason = reason
         if retry_after is not None:
             delay_seconds = retry_after
         else:
@@ -178,9 +183,13 @@ def _record_retry(work_id, *, token, now, retry_after=None):
         work.next_retry_at = now + timedelta(seconds=delay_seconds)
         work.lease_expires_at = None
         work.claim_token = None
+        if work.attempt_count >= settings.OUTBOX_MAX_ATTEMPTS:
+            work.status = "exhausted"
         work.save(
             update_fields=[
+                "status",
                 "attempt_count",
+                "failure_reason",
                 "next_retry_at",
                 "lease_expires_at",
                 "claim_token",
@@ -244,6 +253,7 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
             token=token,
             now=now,
             retry_after=error.retry_after,
+            reason=error.reason,
         )
     except Exception:
         return _record_uncertain(work_id, token=token)

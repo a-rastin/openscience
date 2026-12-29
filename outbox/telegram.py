@@ -14,11 +14,13 @@ class TelegramError(Exception):
         status_code=None,
         retry_after=None,
         ambiguous=False,
+        reason="telegram_failure",
     ):
         super().__init__(message)
         self.status_code = status_code
         self.retry_after = retry_after
         self.ambiguous = ambiguous
+        self.reason = reason
 
 
 class TelegramAdapter:
@@ -66,10 +68,17 @@ class TelegramAdapter:
                     retry_after = value
             except (ValueError, AttributeError, OSError):
                 pass
+            if error.code == 429:
+                reason = "telegram_retry_after"
+            elif error.code >= 500:
+                reason = "telegram_server_error"
+            else:
+                reason = "telegram_rejected"
             raise TelegramError(
                 "telegram request failed",
                 status_code=error.code,
                 retry_after=retry_after,
+                reason=reason,
             ) from error
         except (
             urllib.error.URLError,
@@ -78,5 +87,7 @@ class TelegramAdapter:
             http.client.HTTPException,
         ) as error:
             raise TelegramError(
-                "telegram request uncertain", ambiguous=True
+                "telegram request uncertain",
+                ambiguous=True,
+                reason="telegram_outcome_uncertain",
             ) from error

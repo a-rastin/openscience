@@ -15,6 +15,7 @@ class OutboxWork(models.Model):
         ("completed", "Completed"),
         ("uncertain", "Uncertain"),
         ("skipped", "Skipped"),
+        ("exhausted", "Exhausted"),
     )
 
     work_type = models.CharField(max_length=32, choices=WORK_TYPES)
@@ -28,6 +29,7 @@ class OutboxWork(models.Model):
     next_retry_at = models.DateTimeField(default=clock.now)
     lease_expires_at = models.DateTimeField(null=True, blank=True)
     claim_token = models.CharField(max_length=64, null=True, blank=True)
+    failure_reason = models.CharField(max_length=64, blank=True, default="")
     outcome = models.JSONField(null=True, blank=True)
     completed_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
