@@ -198,6 +198,10 @@ export default async function setup(): Promise<() => Promise<void>> {
           const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
           telegramCalls.push({ chatId, userId });
           const membership = telegramMemberships.get(userId) ?? { status: "member" };
+          if (membership.mode === "timeout") {
+            send(504, { ok: false, error_code: 504, description: "Gateway Timeout" });
+            return;
+          }
           send(200, {
             ok: true,
             result: {
