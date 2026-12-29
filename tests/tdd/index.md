@@ -40,3 +40,5 @@
 | `spec01-bug02-test01` | Order history returns the shared button contract with an owner-scoped button for every displayed Order |
 | `spec01-bug03-test01` | Every generated Order history callback fits within Telegram's 64-byte limit |
 | `spec01-bug04-test01` | Backend error responses render safe Persian messages and recovery controls without crashing the bot handler |
+| `spec01-bug05-test01` | Personal invitation links use the configured bot username |
+| `spec01-bug05-test02` | Configured bot username is validated |
