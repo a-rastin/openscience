@@ -95,7 +95,7 @@ test("Each work type commits one durable obligation and rollback leaves neither 
       expect(output.order_version).toBe(targetVersion);
 
       const rows = await client.query(
-        `SELECT id, work_type, effect_key, target_version, attempt_count,
+        `SELECT id::int AS id, work_type, effect_key, target_version, attempt_count,
                 next_retry_at, lease_expires_at, completed_at
          FROM outbox_outboxwork WHERE effect_key = $1`,
         [effectKey],
@@ -110,7 +110,9 @@ test("Each work type commits one durable obligation and rollback leaves neither 
         lease_expires_at: null,
         completed_at: null,
       });
-      expect(new Date(rows.rows[0].next_retry_at).toISOString()).toBe(fixedNow);
+      expect(new Date(rows.rows[0].next_retry_at).toISOString()).toBe(
+        new Date(fixedNow).toISOString(),
+      );
     }
 
     const repeated = await runOutbox([

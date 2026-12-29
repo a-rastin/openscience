@@ -1,0 +1,30 @@
+from django.db import models
+
+from outbox import clock
+
+
+class OutboxWork(models.Model):
+    WORK_TYPES = (
+        ("notification", "Notification"),
+        ("document_mirror", "Document mirror"),
+        ("file_release", "File release"),
+        ("refund", "Refund"),
+    )
+
+    work_type = models.CharField(max_length=32, choices=WORK_TYPES)
+    effect_key = models.CharField(max_length=255, unique=True)
+    target_version = models.PositiveIntegerField()
+    payload = models.JSONField(default=dict)
+    attempt_count = models.PositiveIntegerField(default=0)
+    next_retry_at = models.DateTimeField(default=clock.now)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["completed_at", "next_retry_at", "lease_expires_at"],
+                name="outbox_due_work_idx",
+            ),
+        ]

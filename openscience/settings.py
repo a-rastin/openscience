@@ -40,6 +40,7 @@ INSTALLED_APPS = [
     "orders",
     "payments",
     "referrals",
+    "outbox",
 ]
 
 MIDDLEWARE = []
