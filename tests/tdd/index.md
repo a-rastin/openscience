@@ -35,3 +35,4 @@
 | `spec01-ticket06-test03` | Ready for Final Payment Order offers payment, paid awaiting delivery hides payment and does not claim delivery, and confirmed Revision shows its own deadline |
 | `spec01-ticket06-test04` | Order detail renders Tehran Solar Hijri datetime while the stored UTC instant remains unchanged |
 | `spec01-ticket06-test05` | Reopening Order detail and invoking actions recheck membership and ownership, denying departed members and hiding foreign references behind 404 |
+| `spec01-bug01-test01` | Telegram successful payment message forwards complete payment evidence explicitly |
