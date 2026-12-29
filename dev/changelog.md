@@ -14,13 +14,22 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[access]** Public channel membership gate using Telegram `getChatMember` for Customer interactions, with Persian join/fresh-check prompts on 403 and retry prompts on 503 for inconclusive checks. (`access/membership.py`, `access/views.py`, `openscience/settings.py`)
 - **[bot]** aiogram 3 long-poller adapter forwarding message and callback sender IDs to the private endpoint and returning a Persian acknowledgement. (`bot/main.py`, `bot/handlers.py`, `bot/backend.py`)
 - **[bot]** `/paysupport` command answered directly with configured Telegram and email support contacts without Order or payment details. (`bot/handlers.py`)
+- **[orders]** `Order` and `FileReference` models with initial migrations for owner-scoped authorization records. (`orders/models.py`, `orders/migrations/`)
+- **[access]** Private-chat gate returning 403 `private_chat_required` with a Persian prompt, plus owner-scoped Order and file reference lookups that hide foreign references behind an indistinguishable 404. (`access/chat.py`, `access/views.py`)
+- **[bot]** Group message and callback handlers direct Customers to private chat without forwarding or exposing protected data, while `/paysupport` remains available in groups. (`bot/handlers.py`)
 - **[test]** Isolated Vitest/PostgreSQL harness and five ticket-01 scenarios covering private requests and aiogram handlers. (`tests/harness/global-setup.ts`, `tests/tdd/`)
 - **[test]** Fake Telegram Bot API server in the harness and five ticket-02 scenarios covering membership statuses, uncertainty, `/paysupport`, departure/rejoin, and payment/refund routing. (`tests/harness/global-setup.ts`, `tests/harness/state.ts`, `tests/tdd/`)
+- **[test]** Seven ticket-03 scenarios covering private-chat Order access, ownership 404 indistinguishability, forwarded callbacks, group payments, swapped file references, and aiogram group behavior. (`tests/tdd/`)
 
 ### Security
 - **[access]** Reject missing, incorrect, and Telegram-only bot credentials with 401 before Customer creation; ignore form identity claims; sanitize errors and logs to exclude credentials, exceptions, and private paths. (`access/authentication.py`, `access/customers.py`, `openscience/exceptions.py`)
 - **[access]** Fail closed on inconclusive membership checks and withhold protected data on 403/503; exempt payment evidence and refund request updates from the membership gate so money in motion is not blocked. (`access/membership.py`, `access/views.py`)
+- **[access]** Authorize Order views, opaque callbacks, and file references by owning Customer and Order; researcher name grants no access; denied actions leave records unchanged and queue no file send or payment, and group payment attempts fail with 403. (`access/views.py`, `access/chat.py`)
+
+### Known Issues
+- **[access]** Ticket-03 moved the membership and private-chat checks ahead of payment evidence and refund routing, contradicting the ticket-02 exemption for `successful_payment` and `refund_request`; unresolved and recorded in `dev/why/access.md`. (`access/views.py`)
 
 ### Verified
 - `tests/tdd/spec01-ticket01-test01.test.ts`, `tests/tdd/spec01-ticket01-test03.test.ts`, `tests/tdd/spec01-ticket01-test04.test.ts` (Vitest); `tests/tdd/spec01-ticket01-test02.py`, `tests/tdd/spec01-ticket01-test05.py` (pytest)
 - `tests/tdd/spec01-ticket02-test01.test.ts`, `tests/tdd/spec01-ticket02-test02.test.ts`, `tests/tdd/spec01-ticket02-test04.test.ts`, `tests/tdd/spec01-ticket02-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket02-test03.py` (pytest)
+- `tests/tdd/spec01-ticket03-test01.test.ts`, `tests/tdd/spec01-ticket03-test02.test.ts`, `tests/tdd/spec01-ticket03-test03.test.ts`, `tests/tdd/spec01-ticket03-test04.test.ts`, `tests/tdd/spec01-ticket03-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket03-test06.py`, `tests/tdd/spec01-ticket03-test07.py` (pytest)
