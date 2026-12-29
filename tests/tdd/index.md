@@ -46,3 +46,5 @@
 | `spec02-ticket01-test02` | A failed transaction leaves the durable update pending and redelivery commits the title edit once |
 | `spec02-ticket01-test03` | After a restart an interrupted update finishes before a later same-Customer update while another Customer can finish first |
 | `spec02-ticket01-test04` | Poller keeps offset before an unfinished update and resumes after durable results while forwarding update IDs and senders |
+| `spec02-ticket01-test05` | Stalled file transfer does not block new updates or synchronous pre-checkout |
+| `spec02-ticket01-test06` | Pre-checkout is routed synchronously while an earlier update for the same Customer is stalled |
