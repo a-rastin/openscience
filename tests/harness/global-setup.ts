@@ -139,6 +139,10 @@ export default async function setup(): Promise<() => Promise<void>> {
   const telegramCalls: Array<{ chatId: string; userId: string }> = [];
   const telegramMessages: Array<{ chatId: string; text: string }> = [];
   const telegramDocuments: Array<{ chatId: string; document: string }> = [];
+  const telegramRefunds: Array<{
+    userId: string;
+    telegramPaymentChargeId: string;
+  }> = [];
   const celeryQueue: Array<Record<string, unknown>> = [];
   let queueUnavailable = false;
   let telegramSendDelayMs = 0;
@@ -213,6 +217,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramCalls.length = 0;
             telegramMessages.length = 0;
             telegramDocuments.length = 0;
+            telegramRefunds.length = 0;
             celeryQueue.length = 0;
             queueUnavailable = false;
             telegramSendDelayMs = 0;
@@ -228,6 +233,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               calls: telegramCalls,
               messages: telegramMessages,
               documents: telegramDocuments,
+              refunds: telegramRefunds,
               queue: celeryQueue,
               inFlight: telegramInFlight,
             });
@@ -309,6 +315,24 @@ export default async function setup(): Promise<() => Promise<void>> {
                 document,
               },
             });
+          } finally {
+            telegramInFlight -= 1;
+          }
+          return;
+        }
+        if (url.pathname.endsWith("/refundStarPayment")) {
+          const body = request.method === "POST" ? await readRequestBody(request) : {};
+          telegramInFlight += 1;
+          try {
+            if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
+            const userId = String(body.user_id ?? url.searchParams.get("user_id") ?? "");
+            const telegramPaymentChargeId = String(
+              body.telegram_payment_charge_id ??
+                url.searchParams.get("telegram_payment_charge_id") ??
+                "",
+            );
+            telegramRefunds.push({ userId, telegramPaymentChargeId });
+            send(200, { ok: true, result: true });
           } finally {
             telegramInFlight -= 1;
           }

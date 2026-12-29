@@ -144,11 +144,11 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
         return _record_skipped(
             work_id, token=token, reason=str(skipped), now=now
         )
-    if work.work_type not in {"notification", "file_release"}:
+    if work.work_type not in {"notification", "file_release", "refund"}:
         raise ValueError(f"unsupported work type: {work.work_type}")
 
     payload = work.payload if isinstance(work.payload, dict) else {}
-    telegram_id = payload.get("telegram_id")
+    telegram_id = payload.get("telegram_id") or payload.get("user_id")
     if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
         raise ValueError("invalid telegram recipient")
 
@@ -159,12 +159,20 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
             raise ValueError("invalid notification payload")
         response = adapter.send_message(telegram_id, text)
         action = "send_message"
-    else:
+    elif work.work_type == "file_release":
         document = payload.get("document_reference") or payload.get("document")
         if not isinstance(document, str) or not document:
             raise ValueError("invalid file release payload")
         response = adapter.send_document(telegram_id, document)
         action = "send_document"
+    else:
+        charge_id = payload.get("telegram_payment_charge_id") or payload.get(
+            "charge_id"
+        )
+        if not isinstance(charge_id, str) or not charge_id:
+            raise ValueError("invalid refund payload")
+        response = adapter.refund_stars(telegram_id, charge_id)
+        action = "refund_stars"
 
     outcome = {
         "state": "succeeded",
