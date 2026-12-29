@@ -146,6 +146,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   const celeryQueue: Array<Record<string, unknown>> = [];
   let queueUnavailable = false;
   let telegramSendDelayMs = 0;
+  let telegramResponseMode = "success";
   let telegramInFlight = 0;
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
@@ -221,6 +222,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             celeryQueue.length = 0;
             queueUnavailable = false;
             telegramSendDelayMs = 0;
+            telegramResponseMode = "success";
             telegramInFlight = 0;
             try {
               unlinkSync(clockFile);
@@ -264,6 +266,9 @@ export default async function setup(): Promise<() => Promise<void>> {
           if (typeof payload.sendDelayMs === "number") {
             telegramSendDelayMs = payload.sendDelayMs;
           }
+          if (typeof payload.mode === "string") {
+            telegramResponseMode = payload.mode;
+          }
           if (payload.clearMessages === true) telegramMessages.length = 0;
           send(200, { ok: true });
           return;
@@ -286,6 +291,10 @@ export default async function setup(): Promise<() => Promise<void>> {
             const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
             const text = String(body.text ?? url.searchParams.get("text") ?? "");
             telegramMessages.push({ chatId, text });
+            if (telegramResponseMode === "drop_after_act") {
+              request.socket.destroy();
+              return;
+            }
             send(200, {
               ok: true,
               result: {
@@ -307,6 +316,10 @@ export default async function setup(): Promise<() => Promise<void>> {
             const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
             const document = String(body.document ?? url.searchParams.get("document") ?? "");
             telegramDocuments.push({ chatId, document });
+            if (telegramResponseMode === "drop_after_act") {
+              request.socket.destroy();
+              return;
+            }
             send(200, {
               ok: true,
               result: {
@@ -332,6 +345,10 @@ export default async function setup(): Promise<() => Promise<void>> {
                 "",
             );
             telegramRefunds.push({ userId, telegramPaymentChargeId });
+            if (telegramResponseMode === "drop_after_act") {
+              request.socket.destroy();
+              return;
+            }
             send(200, { ok: true, result: true });
           } finally {
             telegramInFlight -= 1;

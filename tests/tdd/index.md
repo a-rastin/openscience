@@ -82,3 +82,4 @@
 | `spec02-ticket06-test03` | An expired worker cannot overwrite a newer completed outcome |
 | `spec02-ticket06-test04` | The worker skips obsolete versions, revoked release eligibility and completed effects without sending a file |
 | `spec02-ticket06-test05` | Recovery after a recorded outcome finishes without another external call |
+| `spec02-ticket06-test06` | An ambiguous Telegram outcome records uncertainty leaving release pending without a Revision period and refund out of automatic replay |
