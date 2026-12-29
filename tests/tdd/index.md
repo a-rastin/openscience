@@ -42,3 +42,4 @@
 | `spec01-bug04-test01` | Backend error responses render safe Persian messages and recovery controls without crashing the bot handler |
 | `spec01-bug05-test01` | Personal invitation links use the configured bot username |
 | `spec01-bug05-test02` | Configured bot username is validated |
+| `spec02-ticket01-test01` | Redelivering an update after a lost response returns the recorded title edit result without applying it twice |
