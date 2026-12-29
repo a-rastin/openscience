@@ -62,4 +62,5 @@
 | `spec02-ticket03-test02` | Concurrent title edits for version 4 with distinct keys let one succeed and return 409 with the latest authorized version 5 |
 | `spec02-ticket03-test03` | A locked Order refuses an edit with the current version and a foreign reference reveals no title or version |
 | `spec02-ticket03-test04` | Concurrent and repeated successful payment evidence with one Telegram charge ID leaves one accepted record and ignores conflicting evidence |
+| `spec02-ticket03-test05` | Distinct valid Telegram charge IDs remain independently recordable and events without a charge ID do not collapse |
 | `spec02-ticket03-test06` | Payment event Telegram charge IDs are unique per kind while empty identifiers do not collapse |
