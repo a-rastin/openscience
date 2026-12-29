@@ -1,3 +1,4 @@
+import uuid
 from typing import Protocol
 
 import aiohttp
@@ -17,6 +18,7 @@ class Backend(Protocol):
         text: str,
         evidence: dict | None = None,
         update_id: int | None = None,
+        retry_key: str | None = None,
     ) -> str | dict: ...
 
 
@@ -32,11 +34,19 @@ class HttpBackend:
         text: str,
         evidence: dict | None = None,
         update_id: int | None = None,
+        retry_key: str | None = None,
     ) -> str | dict:
         body = {"kind": kind, "text": text, **(evidence or {})}
+        if retry_key is None:
+            retry_key = (
+                f"telegram-update-{update_id}"
+                if update_id is not None
+                else uuid.uuid4().hex
+            )
         headers = {
             "Authorization": f"Bearer {self._token}",
             "X-Telegram-Sender-Id": str(sender_id),
+            "Idempotency-Key": retry_key,
         }
         if update_id is not None:
             body["update_id"] = update_id

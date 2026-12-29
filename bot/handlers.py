@@ -145,6 +145,7 @@ async def _acknowledge(
     *,
     evidence: dict | None = None,
     update_id: int | None = None,
+    retry_key: str | None = None,
 ) -> str | dict:
     parameters = list(inspect.signature(backend.acknowledge).parameters.values())
     accepts_kwargs = any(
@@ -200,6 +201,12 @@ async def _acknowledge(
             for parameter in parameters
         ) >= 5:
             args.append(update_id)
+    if retry_key is None and update_id is not None:
+        retry_key = f"telegram-update-{update_id}"
+    if retry_key is not None and (
+        accepts_kwargs or "retry_key" in keyword_names
+    ):
+        kwargs["retry_key"] = retry_key
     return await backend.acknowledge(*args, **kwargs)
 
 
