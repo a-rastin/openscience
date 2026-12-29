@@ -51,3 +51,4 @@
 | `spec02-ticket02-test01` | A title edit mutation without a retry key returns 400 and leaves the Order unchanged |
 | `spec02-ticket02-test02` | Retrying a committed title edit after a dropped response returns the version 5 result with the same pending work identifiers |
 | `spec02-ticket02-test03` | Two simultaneous identical title edit requests commit one change and return the same result |
+| `spec02-ticket02-test04` | Rolling back a failed title edit leaves no successful retry result and permits a retry |
