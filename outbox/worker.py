@@ -30,6 +30,38 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
         return token, work
 
 
+def record_work_outcome(work_id, *, token, outcome):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if work.completed_at is not None or work.claim_token != token:
+            return None
+        work.outcome = outcome
+        work.save(update_fields=["outcome"])
+        return work
+
+
+def complete_work(work_id, *, token, now):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if work.completed_at is not None or work.claim_token != token:
+            return work
+        if work.outcome is None:
+            raise ValueError("cannot complete work without an outcome")
+        work.attempt_count += 1
+        work.completed_at = now
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "attempt_count",
+                "completed_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        return work
+
+
 def process_outbox_work(work_id, *, telegram=None, now=None):
     now = now or clock.now()
     token, work = claim_work(work_id, now=now)
@@ -48,27 +80,20 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
         text = payload.get("text")
         if not isinstance(text, str) or not text:
             raise ValueError("invalid notification payload")
-        adapter.send_message(telegram_id, text)
+        response = adapter.send_message(telegram_id, text)
+        action = "send_message"
     else:
         document = payload.get("document_reference") or payload.get("document")
         if not isinstance(document, str) or not document:
             raise ValueError("invalid file release payload")
-        adapter.send_document(telegram_id, document)
+        response = adapter.send_document(telegram_id, document)
+        action = "send_document"
 
-    with transaction.atomic():
-        locked = OutboxWork.objects.select_for_update().get(pk=work_id)
-        if locked.completed_at is not None or locked.claim_token != token:
-            return locked
-        locked.attempt_count += 1
-        locked.completed_at = now
-        locked.lease_expires_at = None
-        locked.claim_token = None
-        locked.save(
-            update_fields=[
-                "attempt_count",
-                "completed_at",
-                "lease_expires_at",
-                "claim_token",
-            ]
-        )
-    return locked
+    outcome = {
+        "state": "succeeded",
+        "action": action,
+        "response": response,
+    }
+    if record_work_outcome(work_id, token=token, outcome=outcome) is None:
+        return OutboxWork.objects.get(pk=work_id)
+    return complete_work(work_id, token=token, now=now)
