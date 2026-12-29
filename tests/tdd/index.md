@@ -48,3 +48,4 @@
 | `spec02-ticket01-test04` | Poller keeps offset before an unfinished update and resumes after durable results while forwarding update IDs and senders |
 | `spec02-ticket01-test05` | Stalled file transfer does not block new updates or synchronous pre-checkout |
 | `spec02-ticket01-test06` | Pre-checkout is routed synchronously while an earlier update for the same Customer is stalled |
+| `spec02-ticket02-test01` | A title edit mutation without a retry key returns 400 and leaves the Order unchanged |
