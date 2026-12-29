@@ -66,14 +66,14 @@ The private update endpoint rejects non-private chat types with 403 `private_cha
 **Type:** decision
 **Status:** active
 **Evidence:** confirmed
-**Source:** spec-01 risks and proof; ticket-03 acceptance criteria; commits 1769e56, 7dd0169, 2341ab8
+**Source:** spec-01 risks and proof; ticket-03 and ticket-06 acceptance criteria; commits 1769e56, 7dd0169, 2341ab8, 44c3658
 **Revisit when:** shared Order access or another Customer role is introduced
 
-Order views and opaque callbacks resolve the reference only against Orders owned by the current sender's Customer. A matching `researcher_name` grants no access. Foreign and unknown references return the same 404 payload (`order_not_found`, `return_to_main_menu`) with no Order details, and denied callbacks leave records unchanged and queue no file send or payment.
+Order views and opaque callbacks resolve the reference only against Orders owned by the current sender's Customer. A matching `researcher_name` grants no access. Foreign and unknown references return the same 404 payload (`order_not_found`, `return_to_main_menu`) with no Order details, and denied callbacks leave records unchanged and queue no file send or payment. Order action inputs, including title-edit version and payload, are validated only after ownership resolution, so foreign malformed edit actions return the same 404 rather than a validation error.
 
-**Reason:** a forwarded button or the researcher's name on an Order is not proof of ownership. Indistinguishable 404 responses prevent another Customer from learning whether a reference exists, while authorizing against the resolved Customer blocks forwarded actions before they reach owning modules.
+**Reason:** a forwarded button or the researcher's name on an Order is not proof of ownership. Indistinguishable 404 responses prevent another Customer from learning whether a reference exists, while authorizing against the resolved Customer blocks forwarded actions before they reach owning modules. Checking ownership before action validation keeps foreign malformed requests from returning input errors that reveal the reference exists.
 
-**Rejected alternative:** distinguish 403 forbidden from 404 not found, or grant access by matching the researcher name. Rejected because distinct responses leak reference existence and a name is not an identity credential.
+**Rejected alternative:** distinguish 403 forbidden from 404 not found, grant access by matching the researcher name, or validate action input before ownership. Rejected because distinct responses leak reference existence, a name is not an identity credential, and early validation returns 400 for foreign references.
 
 ## File references scoped to the owning Order and Customer
 
@@ -180,3 +180,49 @@ Order history pages newest-first by `created_at` then `pk`. The next-page button
 **Reason:** equal timestamps across a page break need a tie-break beyond `created_at` so traversing all pages returns each owned Order exactly once. Binding the cursor to `customer_id` inside the signature and failing closed on decode prevents another Customer from replaying a cursor and prevents malformed input from falling back to an unrestricted query; the ticket criteria confirm the ownership and fail-safe behavior. Reusing the safe 404 keeps cursor and Order existence indistinguishable. The keyset tie-break and signing mechanism are inferred from the implementation rather than stated verbatim in the criteria.
 
 **Rejected alternative:** offset or page-number pagination, or an unsigned cursor. Rejected because offset pages can duplicate or skip Orders when timestamps tie or rows interleave, and an unsigned cursor can be forged or replayed across Customers.
+
+## Order detail projects Orders state and stored deadlines
+
+**Id:** 443db59d-ae3e-49f8-9988-24a680554c17
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-06 acceptance criteria; system design; commits 4f63899, b14d8a1, 55212b1
+**Revisit when:** Payments, Delivery, or Revisions own records that Order detail must read, or installment and deadline facts move out of Orders
+
+`orders.services.order_detail` reads the Customer-owned Order and derives installment status and permitted actions directly from `Order.state`: Deposit is settled outside intake/awaiting_deposit, Final Payment is settled in paid_awaiting_delivery/delivered, title editing is offered only in awaiting_review for thesis_proposal, and Final Payment is offered only in ready_for_final_payment. Delivery and Revision deadlines render only when the stored accepted_at/due_at or revision_confirmed_at/revision_due_at pair is present.
+
+**Reason:** ticket-06 must show current state, installment status, deadlines, and permitted actions while Payments, Delivery, and Revisions have no implemented interfaces yet. Keeping the detail view a read projection of Orders columns leaves settlement, deadline calculation, and file release to those owning modules instead of duplicating their rules during spec-01. Deriving status and action availability from state is inferred from the implementation rather than stated verbatim in the criteria.
+
+**Rejected alternative:** query Payments, Delivery, or Revisions records from the detail view, or calculate deadlines in the view. Rejected because those modules are outside spec-01 and the system design assigns settlement and deadline calculation to them; computing them here would duplicate rules before their interfaces exist.
+
+## Tehran Solar Hijri dates formatted in the backend from stored UTC instants
+
+**Id:** 8367c1dd-9db6-4aaf-82ce-265305640353
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** spec-01 acceptance criteria; system design; ticket-06 acceptance criteria; commits 55212b1, 6fed6d6
+**Revisit when:** a shared Persian calendar dependency is adopted, or date formatting moves to the bot adapter
+
+`orders.services.format_tehran_datetime` converts stored UTC instants to `Asia/Tehran`, converts the date with an in-module Solar Hijri algorithm, and renders Persian digits, so `2025-03-20T21:00:00Z` displays as `۱۴۰۴/۰۱/۰۱ ۰۰:۳۰`. The detail service formats the Persian message and the aiogram adapter renders that backend message as-is, without changing the stored instant.
+
+**Reason:** spec-01 and system design require UTC storage with Tehran local Solar Hijri display, and the acceptance case pins both the UTC instant and the date rolling to the next day in Tehran. Formatting in Orders keeps display logic with the owning module and lets the bot remain a renderer; the standard-library conversion avoids a calendar dependency for one format. The backend-side location and conversion method are inferred from the implementation.
+
+**Rejected alternative:** format dates in the aiogram adapter. Rejected because backend view payloads own message content and the bot would duplicate Persian display rules. Whether an external Solar Hijri library was considered is unknown.
+
+## Versioned title edits use row-locked conflicts and preserve legacy acknowledgements
+
+**Id:** 35850b1c-ab6d-4b51-8e81-1547f1a811c3
+**Type:** decision
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** spec-01 acceptance criteria; system design; ticket-06 acceptance criteria; commits b14d8a1, 44c3658, e3cc623
+**Revisit when:** Order actions move to a shared mutation endpoint with explicit retry keys, title editing extends past review, or versionless edit callbacks are no longer in Telegram chats
+
+`edit_title` callbacks embed the Order version in opaque callback data (`edit_title:<reference>:<version>`). The handler locks the owned Order with `select_for_update()` in a transaction, rejects edits outside awaiting_review/thesis_proposal with 409 `title_locked`, rejects a stale version with 409 `order_version_conflict`, and returns the latest authorized Order title and version with the `open_order_detail` action. Current-version edits validate a non-empty title up to 255 characters and increment the version. A versionless `edit_title:<reference>` callback returns the generic acknowledgement after ownership is confirmed.
+
+**Reason:** a button replayed after another edit or Manager Acceptance must not overwrite a newer title, and embedding the last-seen version in callback data carries it without server-side conversation state. Locking the row serializes a title edit against concurrent edits and acceptance, while 409 responses carry the latest version so the bot can refresh from detail. Acknowledging the versionless form preserves the earlier generic Order-action callback behavior for keyboards already delivered. The version-in-callback mechanism and legacy compatibility motive are inferred from the implementation and fix commit.
+
+**Rejected alternative:** let the latest edit win, keep the last-seen version in server-side session state, or reject a missing version as invalid. Last-write-wins would silently replace a title changed since the button was shown; session state would not travel with forwarded buttons or survive restarts; rejecting the versionless form would turn legacy button presses into validation errors.
