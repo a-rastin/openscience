@@ -124,6 +124,28 @@ def _worker(args):
     return 0
 
 
+def _refund_evidence(args):
+    from outbox.refunds import record_refund_evidence
+
+    evidence = json.loads(args.evidence) if args.evidence else None
+    work = record_refund_evidence(
+        args.work_id,
+        portion_key=args.portion_key,
+        outcome=args.outcome,
+        evidence=evidence,
+    )
+    print(
+        json.dumps(
+            {
+                "work_id": work.id,
+                "status": work.status,
+                "completed": work.completed_at is not None,
+            }
+        )
+    )
+    return 0
+
+
 def _manager_session(args):
     from django.contrib.auth import get_user_model
     from django.contrib.sessions.backends.db import SessionStore
@@ -180,6 +202,15 @@ def main():
     worker.add_argument("--work-id", type=int, required=True)
     worker.add_argument("--interrupt-after-outcome", action="store_true")
     worker.set_defaults(handler=_worker)
+
+    refund_evidence = subparsers.add_parser("refund-evidence")
+    refund_evidence.add_argument("--work-id", type=int, required=True)
+    refund_evidence.add_argument("--portion-key", required=True)
+    refund_evidence.add_argument(
+        "--outcome", choices=["completed", "unsuccessful"], required=True
+    )
+    refund_evidence.add_argument("--evidence", default=None)
+    refund_evidence.set_defaults(handler=_refund_evidence)
 
     manager_session = subparsers.add_parser("manager-session")
     manager_session.add_argument("--username", required=True)

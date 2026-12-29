@@ -148,7 +148,14 @@ export default async function setup(): Promise<() => Promise<void>> {
   let telegramSendDelayMs = 0;
   let telegramResponseMode = "success";
   let telegramRetryAfter = 30;
+  let telegramSequence: string[] = [];
   let telegramInFlight = 0;
+  const nextTelegramAction = () => {
+    if (telegramResponseMode === "sequence") {
+      return telegramSequence.shift() ?? "success";
+    }
+    return telegramResponseMode;
+  };
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
   let restartDjango: (() => Promise<void>) | undefined;
@@ -225,6 +232,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramSendDelayMs = 0;
             telegramResponseMode = "success";
             telegramRetryAfter = 30;
+            telegramSequence = [];
             telegramInFlight = 0;
             try {
               unlinkSync(clockFile);
@@ -268,8 +276,13 @@ export default async function setup(): Promise<() => Promise<void>> {
           if (typeof payload.sendDelayMs === "number") {
             telegramSendDelayMs = payload.sendDelayMs;
           }
+          if (Array.isArray(payload.sequence)) {
+            telegramSequence = payload.sequence.map((value) => String(value));
+            telegramResponseMode = "sequence";
+          }
           if (typeof payload.mode === "string") {
             telegramResponseMode = payload.mode;
+            if (payload.mode !== "sequence") telegramSequence = [];
           }
           if (typeof payload.retryAfter === "number") {
             telegramRetryAfter = payload.retryAfter;
@@ -293,7 +306,8 @@ export default async function setup(): Promise<() => Promise<void>> {
           telegramInFlight += 1;
           try {
             if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
-            if (telegramResponseMode === "rate_limit") {
+            const action = nextTelegramAction();
+            if (action === "rate_limit") {
               send(429, {
                 ok: false,
                 error_code: 429,
@@ -302,7 +316,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               });
               return;
             }
-            if (telegramResponseMode === "server_error") {
+            if (action === "server_error") {
               send(500, {
                 ok: false,
                 error_code: 500,
@@ -310,10 +324,18 @@ export default async function setup(): Promise<() => Promise<void>> {
               });
               return;
             }
+            if (action === "confirmed_failure") {
+              send(400, {
+                ok: false,
+                error_code: 400,
+                description: "Bad Request",
+              });
+              return;
+            }
             const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
             const text = String(body.text ?? url.searchParams.get("text") ?? "");
             telegramMessages.push({ chatId, text });
-            if (telegramResponseMode === "drop_after_act") {
+            if (action === "drop_after_act") {
               request.socket.destroy();
               return;
             }
@@ -335,7 +357,8 @@ export default async function setup(): Promise<() => Promise<void>> {
           telegramInFlight += 1;
           try {
             if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
-            if (telegramResponseMode === "rate_limit") {
+            const action = nextTelegramAction();
+            if (action === "rate_limit") {
               send(429, {
                 ok: false,
                 error_code: 429,
@@ -344,7 +367,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               });
               return;
             }
-            if (telegramResponseMode === "server_error") {
+            if (action === "server_error") {
               send(500, {
                 ok: false,
                 error_code: 500,
@@ -352,10 +375,18 @@ export default async function setup(): Promise<() => Promise<void>> {
               });
               return;
             }
+            if (action === "confirmed_failure") {
+              send(400, {
+                ok: false,
+                error_code: 400,
+                description: "Bad Request",
+              });
+              return;
+            }
             const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
             const document = String(body.document ?? url.searchParams.get("document") ?? "");
             telegramDocuments.push({ chatId, document });
-            if (telegramResponseMode === "drop_after_act") {
+            if (action === "drop_after_act") {
               request.socket.destroy();
               return;
             }
@@ -377,7 +408,8 @@ export default async function setup(): Promise<() => Promise<void>> {
           telegramInFlight += 1;
           try {
             if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
-            if (telegramResponseMode === "rate_limit") {
+            const action = nextTelegramAction();
+            if (action === "rate_limit") {
               send(429, {
                 ok: false,
                 error_code: 429,
@@ -386,11 +418,19 @@ export default async function setup(): Promise<() => Promise<void>> {
               });
               return;
             }
-            if (telegramResponseMode === "server_error") {
+            if (action === "server_error") {
               send(500, {
                 ok: false,
                 error_code: 500,
                 description: "Internal Server Error",
+              });
+              return;
+            }
+            if (action === "confirmed_failure") {
+              send(400, {
+                ok: false,
+                error_code: 400,
+                description: "Bad Request",
               });
               return;
             }
@@ -401,7 +441,7 @@ export default async function setup(): Promise<() => Promise<void>> {
                 "",
             );
             telegramRefunds.push({ userId, telegramPaymentChargeId });
-            if (telegramResponseMode === "drop_after_act") {
+            if (action === "drop_after_act") {
               request.socket.destroy();
               return;
             }
