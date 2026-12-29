@@ -60,6 +60,10 @@ class HttpBackend:
                 update_status = response.headers.get(
                     "X-Telegram-Update-Status"
                 )
+                if update_status is None:
+                    update_status = (
+                        "failed" if response.status >= 500 else "completed"
+                    )
                 try:
                     payload = await response.json()
                 except (aiohttp.ContentTypeError, ValueError):
@@ -69,6 +73,6 @@ class HttpBackend:
                     response.raise_for_status()
                 if isinstance(payload, dict):
                     return BackendResult(
-                        payload, update_status=update_status or "completed"
+                        payload, update_status=update_status
                     )
                 return payload
