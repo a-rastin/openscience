@@ -113,6 +113,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   };
   const botApiToken = randomBytes(24).toString("hex");
   const telegramBotToken = randomBytes(24).toString("hex");
+  const telegramBotUsername = "openscience_harness_bot";
   const publicChannelId = "-1001234567890";
   const publicChannelJoinUrl = "https://t.me/openscience_test_channel";
   const telegramMemberships = new Map<string, Record<string, unknown>>();
@@ -230,6 +231,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       SECRET_KEY: randomBytes(32).toString("hex"),
       BOT_API_TOKEN: botApiToken,
       TELEGRAM_BOT_TOKEN: telegramBotToken,
+      TELEGRAM_BOT_USERNAME: telegramBotUsername,
       TELEGRAM_API_BASE_URL: telegramApiBaseUrl,
       PUBLIC_CHANNEL_ID: publicChannelId,
       PUBLIC_CHANNEL_JOIN_URL: publicChannelJoinUrl,
@@ -264,6 +266,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       baseUrl: serverBaseUrl,
       botApiToken,
       telegramBotToken,
+      telegramBotUsername,
       telegramApiBaseUrl,
       publicChannelId,
       publicChannelJoinUrl,

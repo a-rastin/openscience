@@ -5,6 +5,7 @@ export interface HarnessState {
   baseUrl: string;
   botApiToken: string;
   telegramBotToken: string;
+  telegramBotUsername: string;
   telegramApiBaseUrl: string;
   publicChannelId: string;
   publicChannelJoinUrl: string;
