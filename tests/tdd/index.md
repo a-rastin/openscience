@@ -58,3 +58,4 @@
 | `spec02-ticket02-test08` | Bot retains the same retry key and input across retries of one action |
 | `spec02-ticket02-test09` | Django transaction rolls back title edit and retry record together before allowing retry |
 | `spec02-ticket02-test10` | Simultaneous changed-input requests under one retry key return one success and one 409 without a second write |
+| `spec02-ticket03-test01` | An attempted title change without a valid last seen version returns 400 and leaves the Order untouched while opening the edit prompt still works |
