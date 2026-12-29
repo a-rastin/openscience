@@ -1,6 +1,5 @@
-from datetime import datetime
+import secrets
 
-from django.core import signing
 from django.db import transaction
 from django.db.models import Q
 from rest_framework.exceptions import APIException
@@ -11,7 +10,7 @@ from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.membership import require_channel_membership
-from access.models import Configuration
+from access.models import Configuration, OrderHistoryCursor
 from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
 from payments import services as payments
@@ -44,30 +43,24 @@ COMMAND_VIEWS = {
 
 
 ORDER_HISTORY_PAGE_SIZE = 10
-ORDER_HISTORY_CURSOR_SALT = "orders.order_history"
 
 
 def _encode_order_history_cursor(customer, order):
-    return signing.dumps(
-        {
-            "customer_id": customer.pk,
-            "created_at": order.created_at.isoformat(),
-            "order_id": order.pk,
-        },
-        salt=ORDER_HISTORY_CURSOR_SALT,
-    )
+    return OrderHistoryCursor.objects.create(
+        token=secrets.token_urlsafe(16),
+        customer=customer,
+        created_at=order.created_at,
+        order_id=order.pk,
+    ).token
 
 
 def _decode_order_history_cursor(customer, cursor):
-    try:
-        data = signing.loads(cursor, salt=ORDER_HISTORY_CURSOR_SALT)
-        if data["customer_id"] != customer.pk:
-            raise OrderNotFound()
-        return datetime.fromisoformat(data["created_at"]), data["order_id"]
-    except OrderNotFound:
-        raise
-    except Exception:
+    entry = OrderHistoryCursor.objects.filter(
+        token=cursor, customer=customer
+    ).first()
+    if entry is None:
         raise OrderNotFound()
+    return entry.created_at, entry.order_id
 
 
 def _order_history_response(customer, cursor):
