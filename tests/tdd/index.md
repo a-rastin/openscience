@@ -83,3 +83,4 @@
 | `spec02-ticket06-test04` | The worker skips obsolete versions, revoked release eligibility and completed effects without sending a file |
 | `spec02-ticket06-test05` | Recovery after a recorded outcome finishes without another external call |
 | `spec02-ticket06-test06` | An ambiguous Telegram outcome records uncertainty leaving release pending without a Revision period and refund out of automatic replay |
+| `spec02-ticket06-test07` | Completion requires a durable outcome and stale claims cannot overwrite a newer outcome during Django recovery |
