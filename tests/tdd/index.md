@@ -37,3 +37,4 @@
 | `spec01-ticket06-test05` | Reopening Order detail and invoking actions recheck membership and ownership, denying departed members and hiding foreign references behind 404 |
 | `spec01-bug01-test01` | Telegram successful payment message forwards complete payment evidence explicitly |
 | `spec01-bug01-test02` | Incoming payment evidence and refund requests are durably recorded independently of membership |
+| `spec01-bug02-test01` | Order history returns the shared button contract with an owner-scoped button for every displayed Order |
