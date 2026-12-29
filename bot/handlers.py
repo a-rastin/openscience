@@ -39,6 +39,14 @@ _ERROR_MESSAGES = {
     "invalid_order_version": "نسخه سفارش معتبر نیست.",
     "temporary_failure": "خطای موقت در سرور رخ داد. لطفاً دوباره تلاش کنید.",
     "invalid_request_body": "درخواست نامعتبر است.",
+    "invalid_update_id": "شناسه به‌روزرسانی تلگرام معتبر نیست.",
+    "missing_retry_key": "کلید تکرار درخواست ارسال نشده است.",
+    "invalid_retry_key": "کلید تکرار درخواست معتبر نیست.",
+    "missing_sender_identity": "شناسه فرستنده تلگرام مشخص نیست.",
+    "invalid_sender_identity": "شناسه فرستنده تلگرام معتبر نیست.",
+    "missing_bot_credentials": "احراز هویت ربات انجام نشده است.",
+    "invalid_bot_credentials": "احراز هویت ربات معتبر نیست.",
+    "retry_key_conflict": "این درخواست قبلاً با محتوای متفاوت ثبت شده است. لطفاً از منوی اصلی درخواست جدیدی ارسال کنید.",
     "channel_membership_required": "برای استفاده از ربات ابتدا عضو کانال عمومی شوید.",
     "membership_check_unavailable": "امکان بررسی عضویت کانال وجود ندارد. لطفاً دوباره تلاش کنید.",
     "private_chat_required": PRIVATE_CHAT_PROMPT,
@@ -55,6 +63,8 @@ _ACTION_BUTTON_LABELS = {
 
 def _error_button(result: dict) -> dict | None:
     action = result.get("action")
+    if action == "use_new_retry_key":
+        action = "return_to_main_menu"
     label = _ACTION_BUTTON_LABELS.get(action)
     if label is None:
         return None
