@@ -68,3 +68,4 @@
 | `spec02-ticket04-test02` | Unknown and foreign Order references are indistinguishable while a stale edit offers the latest version without overwriting |
 | `spec02-ticket04-test03` | Stale edit prompt offers the latest version and the next request reviews it |
 | `spec02-ticket04-test04` | Timeout after commit and temporary failure before commit retry with the original key and input and change the Order once |
+| `spec02-ticket04-test05` | Bot retries timeout after commit and pre-commit failure with the original key and input |
