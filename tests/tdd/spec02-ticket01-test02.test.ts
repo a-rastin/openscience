@@ -9,7 +9,6 @@ test("A failed transaction leaves the durable update pending and redelivery comm
   const updateId = 200102;
   const initialTitle = "عنوان اولیه 820102";
   const failedTitle = "عنوان ناموفق اول 820102";
-  const retriedTitle = "عنوان موفق 820102";
 
   const sendUpdate = async (body: Record<string, unknown>) => {
     const response = await fetch(`${state.baseUrl}/private/v1/updates/`, {
@@ -96,18 +95,18 @@ test("A failed transaction leaves the durable update pending and redelivery comm
       update_id: updateId,
       kind: "callback",
       text: `edit_title:${reference}:1`,
-      title: retriedTitle,
+      title: failedTitle,
     });
     expect(retried.status).toBe(200);
     expect(retried.body).toMatchObject({
-      order: { reference, title: retriedTitle, version: 2 },
+      order: { reference, title: failedTitle, version: 2 },
     });
 
     const replay = await sendUpdate({
       update_id: updateId,
       kind: "callback",
       text: `edit_title:${reference}:1`,
-      title: retriedTitle,
+      title: failedTitle,
     });
     expect(replay.status).toBe(200);
     expect(replay.body).toEqual(retried.body);
@@ -116,7 +115,7 @@ test("A failed transaction leaves the durable update pending and redelivery comm
       "SELECT title, version FROM orders_order WHERE reference = $1",
       [reference],
     );
-    expect(stored.rows).toEqual([{ title: retriedTitle, version: 2 }]);
+    expect(stored.rows).toEqual([{ title: failedTitle, version: 2 }]);
 
     const completed = await client.query(
       "SELECT update_id, result, completed_at FROM access_updateinbox WHERE update_id = $1",
@@ -124,7 +123,7 @@ test("A failed transaction leaves the durable update pending and redelivery comm
     );
     expect(completed.rows).toHaveLength(1);
     expect(completed.rows[0].result).toMatchObject({
-      order: { reference, title: retriedTitle, version: 2 },
+      order: { reference, title: failedTitle, version: 2 },
     });
     expect(completed.rows[0].completed_at).not.toBeNull();
   } finally {

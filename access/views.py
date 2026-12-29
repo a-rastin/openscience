@@ -346,6 +346,16 @@ class UpdateView(APIView):
         if update_id is None:
             return _dispatch_update(request.data, sender_id, customer)
         payload = json.loads(json.dumps(dict(request.data)))
-        return receive_and_process(
-            update_id, sender_id, customer, payload, _dispatch_update
-        )
+        try:
+            return receive_and_process(
+                update_id, sender_id, customer, payload, _dispatch_update
+            )
+        except Exception:
+            return Response(
+                {
+                    "reason": "temporary_failure",
+                    "action": "retry_with_same_request",
+                },
+                status=503,
+                headers={"X-Telegram-Update-Status": "failed"},
+            )
