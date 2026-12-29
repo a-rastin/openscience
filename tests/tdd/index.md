@@ -33,3 +33,4 @@
 | `spec01-ticket06-test01` | Awaiting review Order shows settled Deposit and outstanding Final Payment without a delivery deadline, then shows the agreed deadline after Manager Acceptance |
 | `spec01-ticket06-test02` | Editable thesis proposal title action disappears after Manager Acceptance while stale edits return 409 with the latest version |
 | `spec01-ticket06-test03` | Ready for Final Payment Order offers payment, paid awaiting delivery hides payment and does not claim delivery, and confirmed Revision shows its own deadline |
+| `spec01-ticket06-test04` | Order detail renders Tehran Solar Hijri datetime while the stored UTC instant remains unchanged |
