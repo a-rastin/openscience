@@ -72,3 +72,4 @@
 | `spec02-ticket04-test06` | An injected exception never exposes its token, payment secret, private path or traceback over private HTTP |
 | `spec02-ticket04-test07` | Each private HTTP failure renders its stable safe Persian prompt |
 | `spec02-ticket04-test08` | Injected exception secrets never appear in the Persian prompt |
+| `spec02-ticket05-test01` | Each work type commits one durable obligation and rollback leaves neither change nor work |

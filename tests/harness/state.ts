@@ -17,6 +17,7 @@ export interface HarnessState {
     password: string;
   };
   logFile: string;
+  clockFile: string;
 }
 
 export function harnessStatePath(): string {

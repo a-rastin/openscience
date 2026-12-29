@@ -102,6 +102,7 @@ export default async function setup(): Promise<() => Promise<void>> {
 
   const tempDir = mkdtempSync(join(tmpdir(), "openscience-harness-"));
   const logFile = join(tempDir, "django.log");
+  const clockFile = join(tempDir, "clock.json");
   const suffix = `${process.pid}-${randomBytes(4).toString("hex")}`;
   const containerName = `openscience-test-pg-${suffix}`;
   const database = {
@@ -118,6 +119,10 @@ export default async function setup(): Promise<() => Promise<void>> {
   const publicChannelJoinUrl = "https://t.me/openscience_test_channel";
   const telegramMemberships = new Map<string, Record<string, unknown>>();
   const telegramCalls: Array<{ chatId: string; userId: string }> = [];
+  const telegramMessages: Array<{ chatId: string; text: string }> = [];
+  const celeryQueue: Array<Record<string, unknown>> = [];
+  let queueUnavailable = false;
+  let telegramSendDelayMs = 0;
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
   let restartDjango: (() => Promise<void>) | undefined;
@@ -180,19 +185,86 @@ export default async function setup(): Promise<() => Promise<void>> {
         if (url.pathname === "/__control") {
           if (request.method === "PUT") {
             const payload = await readRequestBody(request);
-            const memberships = payload.memberships as Record<string, Record<string, unknown>>;
+            const memberships = (payload.memberships ?? {}) as Record<string, Record<string, unknown>>;
             telegramMemberships.clear();
             for (const [userId, membership] of Object.entries(memberships)) {
               telegramMemberships.set(userId, membership);
             }
             telegramCalls.length = 0;
+            telegramMessages.length = 0;
+            celeryQueue.length = 0;
+            queueUnavailable = false;
+            telegramSendDelayMs = 0;
+            try {
+              unlinkSync(clockFile);
+            } catch {}
             send(200, { ok: true });
             return;
           }
           if (request.method === "GET") {
-            send(200, { calls: telegramCalls });
+            send(200, {
+              calls: telegramCalls,
+              messages: telegramMessages,
+              queue: celeryQueue,
+            });
             return;
           }
+        }
+        if (url.pathname === "/__control/clock" && request.method === "PUT") {
+          const payload = await readRequestBody(request);
+          try {
+            if (payload.now === null || payload.now === undefined) {
+              unlinkSync(clockFile);
+            } else {
+              writeFileSync(clockFile, JSON.stringify({ now: payload.now }));
+            }
+          } catch {}
+          send(200, { ok: true });
+          return;
+        }
+        if (url.pathname === "/__control/queue" && request.method === "PUT") {
+          const payload = await readRequestBody(request);
+          queueUnavailable = payload.unavailable === true;
+          if (payload.clear === true) celeryQueue.length = 0;
+          send(200, { ok: true });
+          return;
+        }
+        if (url.pathname === "/__control/telegram" && request.method === "PUT") {
+          const payload = await readRequestBody(request);
+          if (typeof payload.sendDelayMs === "number") {
+            telegramSendDelayMs = payload.sendDelayMs;
+          }
+          if (payload.clearMessages === true) telegramMessages.length = 0;
+          send(200, { ok: true });
+          return;
+        }
+        if (url.pathname === "/__valkey/enqueue" && request.method === "POST") {
+          const payload = await readRequestBody(request);
+          if (queueUnavailable) {
+            send(503, { ok: false, error: "valkey unavailable" });
+            return;
+          }
+          celeryQueue.push(payload);
+          send(200, { ok: true });
+          return;
+        }
+        if (url.pathname.endsWith("/sendMessage")) {
+          const body = request.method === "POST" ? await readRequestBody(request) : {};
+          if (telegramSendDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, telegramSendDelayMs));
+          }
+          const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
+          const text = String(body.text ?? url.searchParams.get("text") ?? "");
+          telegramMessages.push({ chatId, text });
+          send(200, {
+            ok: true,
+            result: {
+              message_id: telegramMessages.length,
+              chat: { id: Number(chatId) },
+              text,
+            },
+          });
+          return;
         }
         if (url.pathname === "/__control/restart-server" && request.method === "POST") {
           if (!restartDjango) {
@@ -250,6 +322,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       DB_PASSWORD: database.password,
       DB_HOST: database.host,
       DB_PORT: String(database.port),
+      OPENSCIENCE_CLOCK_FILE: clockFile,
       PYTHONUNBUFFERED: "1",
     };
 
@@ -289,6 +362,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       publicChannelJoinUrl,
       database,
       logFile,
+      clockFile,
     };
     writeFileSync(harnessStatePath(), JSON.stringify(state, null, 2));
 
