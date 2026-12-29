@@ -4,7 +4,9 @@ import aiohttp
 
 
 class Backend(Protocol):
-    async def acknowledge(self, sender_id: int, kind: str, text: str) -> str: ...
+    async def acknowledge(
+        self, sender_id: int, kind: str, text: str
+    ) -> str | dict: ...
 
 
 class HttpBackend:
@@ -12,7 +14,7 @@ class HttpBackend:
         self._base_url = base_url.rstrip("/")
         self._token = token
 
-    async def acknowledge(self, sender_id: int, kind: str, text: str) -> str:
+    async def acknowledge(self, sender_id: int, kind: str, text: str) -> str | dict:
         async with aiohttp.ClientSession() as session:
             async with session.post(
                 f"{self._base_url}/private/v1/updates/",
@@ -24,4 +26,4 @@ class HttpBackend:
             ) as response:
                 response.raise_for_status()
                 payload = await response.json()
-                return payload["message"]
+                return payload

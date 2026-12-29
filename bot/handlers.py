@@ -1,12 +1,26 @@
 import os
 
-from aiogram.types import CallbackQuery, Message
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
 
 from bot.backend import Backend
 
 PRIVATE_CHAT_PROMPT = (
     "برای مشاهده سفارش و پرداخت، لطفاً در چت خصوصی ربات پیام دهید."
 )
+
+_MENU_ACTIONS = {
+    "فروشگاه": "view:shop",
+    "سفارش\u200cهای من": "view:order_history",
+    "کیف پول": "view:wallet",
+    "قیمت\u200cها": "view:prices",
+    "شرایط استفاده": "view:terms",
+    "پشتیبانی": "view:support",
+}
 
 
 def _support_message() -> str:
@@ -19,6 +33,29 @@ def _support_message() -> str:
         if value.strip()
     ]
     return "پشتیبانی پرداخت:\n" + "\n".join(contacts)
+
+
+def _render(
+    result: str | dict,
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    if isinstance(result, str):
+        return result, None
+    buttons = result.get("buttons") or []
+    markup = (
+        InlineKeyboardMarkup(
+            inline_keyboard=[
+                [
+                    InlineKeyboardButton(
+                        text=button["text"], callback_data=button["action"]
+                    )
+                ]
+                for button in buttons
+            ]
+        )
+        if buttons
+        else None
+    )
+    return result["message"], markup
 
 
 async def handle_message(message: Message, backend: Backend) -> None:
@@ -35,7 +72,8 @@ async def handle_message(message: Message, backend: Backend) -> None:
     acknowledgement = await backend.acknowledge(
         sender.id, "message", message.text or ""
     )
-    await message.answer(acknowledgement)
+    text, markup = _render(acknowledgement)
+    await message.answer(text, reply_markup=markup)
 
 
 async def handle_callback(callback: CallbackQuery, backend: Backend) -> None:
@@ -45,7 +83,16 @@ async def handle_callback(callback: CallbackQuery, backend: Backend) -> None:
     if callback.message is not None and callback.message.chat.type != "private":
         await callback.answer(PRIVATE_CHAT_PROMPT)
         return
+    data = callback.data or ""
     acknowledgement = await backend.acknowledge(
-        sender.id, "callback", callback.data or ""
+        sender.id, "callback", _MENU_ACTIONS.get(data, data)
     )
-    await callback.answer(acknowledgement)
+    if isinstance(acknowledgement, str):
+        await callback.answer(acknowledgement)
+        return
+    text, markup = _render(acknowledgement)
+    if callback.message is not None:
+        await callback.answer()
+        await callback.message.answer(text, reply_markup=markup)
+    else:
+        await callback.answer(text)
