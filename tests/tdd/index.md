@@ -23,3 +23,4 @@
 | `spec01-ticket04-test02` | Configured terms and support contacts update Persian views and start menu |
 | `spec01-ticket04-test03` | Personal invitations and statistics route to Referrals while /start token keeps sender identity |
 | `spec01-ticket04-test04` | Old menu button triggers a fresh membership check and denial offers `/paysupport` without protected details |
+| `spec01-ticket04-test05` | Menu buttons route to same destinations as commands while plain string replies still render |
