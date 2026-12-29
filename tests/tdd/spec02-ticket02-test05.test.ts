@@ -98,8 +98,8 @@ test("Changing the title, target or submitted version under the same key returns
       [[reference, otherReference]],
     );
     expect(stored.rows).toEqual([
-      { reference: otherReference, title: otherTitle, version: 1 },
       { reference, title: editedTitle, version: 2 },
+      { reference: otherReference, title: otherTitle, version: 1 },
     ]);
 
     const retries = await client.query(

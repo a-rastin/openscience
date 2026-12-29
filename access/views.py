@@ -196,6 +196,18 @@ class InvalidRetryKey(APIException):
         )
 
 
+class RetryKeyConflict(APIException):
+    status_code = 409
+
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "retry_key_conflict",
+                "action": "use_new_retry_key",
+            }
+        )
+
+
 def _extract_retry_key(request):
     raw = request.headers.get("Idempotency-Key")
     if raw is None:
@@ -318,6 +330,8 @@ def _dispatch_update(data, sender_id, customer):
                         retry_key=retry_key,
                     ).first()
                     if existing is not None:
+                        if existing.input != mutation_input:
+                            raise RetryKeyConflict()
                         return Response(
                             existing.result,
                             status=existing.result_status,
