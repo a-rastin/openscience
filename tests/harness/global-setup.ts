@@ -1,7 +1,8 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdtempSync, openSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { createServer as createHttpServer, type IncomingMessage } from "node:http";
+import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,7 +14,7 @@ const python = join(root, ".venv/bin/python");
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
-    const server = createServer();
+    const server = createNetServer();
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => {
       const address = server.address();
@@ -83,6 +84,17 @@ function removeContainer(name: string | undefined): void {
   spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
 }
 
+async function readRequestBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  const raw = Buffer.concat(chunks).toString("utf8");
+  if (!raw) return {};
+  if (String(request.headers["content-type"] ?? "").includes("application/json")) {
+    return JSON.parse(raw);
+  }
+  return Object.fromEntries(new URLSearchParams(raw));
+}
+
 export default async function setup(): Promise<() => Promise<void>> {
   if (!existsSync(python)) {
     throw new Error(`Missing ${python}; run uv sync first`);
@@ -101,10 +113,18 @@ export default async function setup(): Promise<() => Promise<void>> {
   };
   const botApiToken = randomBytes(24).toString("hex");
   const telegramBotToken = randomBytes(24).toString("hex");
+  const publicChannelId = "-1001234567890";
+  const publicChannelJoinUrl = "https://t.me/openscience_test_channel";
+  const telegramMemberships = new Map<string, Record<string, unknown>>();
+  const telegramCalls: Array<{ chatId: string; userId: string }> = [];
+  let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
 
   const teardown = async () => {
     await stopServer(server);
+    if (telegramServer?.listening) {
+      await new Promise<void>((resolve) => telegramServer!.close(() => resolve()));
+    }
     removeContainer(containerName);
     try {
       unlinkSync(harnessStatePath());
@@ -147,6 +167,57 @@ export default async function setup(): Promise<() => Promise<void>> {
     };
     await waitForPostgres(connection);
 
+    const telegramApiBaseUrl = `http://127.0.0.1:${await freePort()}`;
+    telegramServer = createHttpServer(async (request, response) => {
+      const send = (status: number, payload: unknown) => {
+        response.writeHead(status, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(payload));
+      };
+      try {
+        const url = new URL(request.url ?? "/", telegramApiBaseUrl);
+        if (url.pathname === "/__control") {
+          if (request.method === "PUT") {
+            const payload = await readRequestBody(request);
+            const memberships = payload.memberships as Record<string, Record<string, unknown>>;
+            telegramMemberships.clear();
+            for (const [userId, membership] of Object.entries(memberships)) {
+              telegramMemberships.set(userId, membership);
+            }
+            telegramCalls.length = 0;
+            send(200, { ok: true });
+            return;
+          }
+          if (request.method === "GET") {
+            send(200, { calls: telegramCalls });
+            return;
+          }
+        }
+        if (url.pathname.endsWith("/getChatMember")) {
+          const body = request.method === "POST" ? await readRequestBody(request) : {};
+          const userId = String(body.user_id ?? url.searchParams.get("user_id") ?? "");
+          const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
+          telegramCalls.push({ chatId, userId });
+          const membership = telegramMemberships.get(userId) ?? { status: "member" };
+          send(200, {
+            ok: true,
+            result: {
+              status: membership.status,
+              ...(membership.is_member === undefined ? {} : { is_member: membership.is_member }),
+              user: { id: Number(userId), is_bot: false, first_name: "Customer" },
+            },
+          });
+          return;
+        }
+        send(404, { ok: false, error_code: 404, description: "not found" });
+      } catch (error) {
+        send(500, { ok: false, error_code: 500, description: String(error) });
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      telegramServer!.once("error", reject);
+      telegramServer!.listen(Number(new URL(telegramApiBaseUrl).port), "127.0.0.1", () => resolve());
+    });
+
     const serverBaseUrl = `http://127.0.0.1:${await freePort()}`;
     const env = {
       ...process.env,
@@ -155,6 +226,9 @@ export default async function setup(): Promise<() => Promise<void>> {
       SECRET_KEY: randomBytes(32).toString("hex"),
       BOT_API_TOKEN: botApiToken,
       TELEGRAM_BOT_TOKEN: telegramBotToken,
+      TELEGRAM_API_BASE_URL: telegramApiBaseUrl,
+      PUBLIC_CHANNEL_ID: publicChannelId,
+      PUBLIC_CHANNEL_JOIN_URL: publicChannelJoinUrl,
       DB_NAME: database.name,
       DB_USER: database.user,
       DB_PASSWORD: database.password,
@@ -186,6 +260,9 @@ export default async function setup(): Promise<() => Promise<void>> {
       baseUrl: serverBaseUrl,
       botApiToken,
       telegramBotToken,
+      telegramApiBaseUrl,
+      publicChannelId,
+      publicChannelJoinUrl,
       database,
       logFile,
     };

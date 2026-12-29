@@ -7,3 +7,4 @@
 | `spec01-ticket01-test03` | Missing, incorrect and Telegram-only bot credentials return 401 before Customer creation |
 | `spec01-ticket01-test04` | Customer resolution is concurrency-safe and ignores form identity claims |
 | `spec01-ticket01-test05` | Malformed requests and unexpected failures return stable sanitized errors |
+| `spec01-ticket02-test01` | Public channel membership gates Customer interactions by getChatMember status |
