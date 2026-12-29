@@ -70,3 +70,4 @@
 | `spec02-ticket04-test04` | Timeout after commit and temporary failure before commit retry with the original key and input and change the Order once |
 | `spec02-ticket04-test05` | Bot retries timeout after commit and pre-commit failure with the original key and input |
 | `spec02-ticket04-test06` | An injected exception never exposes its token, payment secret, private path or traceback over private HTTP |
+| `spec02-ticket04-test07` | Each private HTTP failure renders its stable safe Persian prompt |
