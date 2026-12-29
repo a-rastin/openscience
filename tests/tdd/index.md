@@ -86,3 +86,4 @@
 | `spec02-ticket06-test07` | Completion requires a durable outcome and stale claims cannot overwrite a newer outcome during Django recovery |
 | `spec02-ticket07-test01` | Telegram retry delay holds dispatch at 29 seconds and makes the effect eligible at 30 seconds |
 | `spec02-ticket07-test02` | Successive temporary failures increase retry delay across restarts and a later success stops retries |
+| `spec02-ticket07-test03` | Attempt-limit exhaustion stops automatic dispatch and shows the safe failure in Unfold |
