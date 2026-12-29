@@ -3,6 +3,7 @@ from rest_framework.views import APIView
 
 from access.authentication import BotCredentialsAuthentication
 from access.customers import parse_telegram_sender_id, resolve_customer
+from access.membership import require_channel_membership
 
 
 class UpdateView(APIView):
@@ -13,4 +14,5 @@ class UpdateView(APIView):
             request.headers.get("X-Telegram-Sender-Id")
         )
         resolve_customer(sender_id, request.data.get("display_name", ""))
+        require_channel_membership(sender_id)
         return Response({"message": "درخواست شما دریافت شد."})

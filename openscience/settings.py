@@ -9,6 +9,11 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").sp
 
 BOT_API_TOKEN = os.environ["BOT_API_TOKEN"]
 TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+TELEGRAM_API_BASE_URL = os.environ.get(
+    "TELEGRAM_API_BASE_URL", "https://api.telegram.org"
+)
+PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
+PUBLIC_CHANNEL_JOIN_URL = os.environ.get("PUBLIC_CHANNEL_JOIN_URL", "")
 
 INSTALLED_APPS = [
     "django.contrib.contenttypes",
