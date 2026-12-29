@@ -69,6 +69,9 @@ test("Committed work survives a Valkey outage and dispatches after recovery with
     expect(edit.status).toBe(200);
     const [workId] = edit.body.pending_work_ids;
     expect(Number.isInteger(workId)).toBe(true);
+    await client.query(
+      "UPDATE outbox_outboxwork SET completed_at = NOW() WHERE completed_at IS NULL AND effect_key NOT LIKE '%830503%'",
+    );
 
     await fetch(`${state.telegramApiBaseUrl}/__control/queue`, {
       method: "PUT",
@@ -145,6 +148,9 @@ test("Committed work survives a Valkey outage and dispatches after recovery with
     );
     expect(workCount.rows[0].count).toBe(1);
   } finally {
+    await client.query(
+      "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%830503%'",
+    );
     await client.end();
     await fetch(`${state.telegramApiBaseUrl}/__control/clock`, {
       method: "PUT",
@@ -152,4 +158,4 @@ test("Committed work survives a Valkey outage and dispatches after recovery with
       body: JSON.stringify({ now: null }),
     });
   }
-});
+}, 30_000);

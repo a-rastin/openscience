@@ -3,9 +3,11 @@ name = "openscience"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "celery>=5.7.0",
     "django",
     "djangorestframework",
     "psycopg[binary]",
+    "redis>=8.2.1",
 ]
 
 [dependency-groups]

@@ -1,0 +1,40 @@
+from django.db import transaction
+
+from outbox import clock
+from outbox.models import OutboxWork
+from outbox.telegram import TelegramAdapter
+
+
+def process_outbox_work(work_id, *, telegram=None, now=None):
+    now = now or clock.now()
+    work = OutboxWork.objects.get(pk=work_id)
+    if work.completed_at is not None:
+        return work
+    if work.work_type != "notification":
+        raise ValueError(f"unsupported work type: {work.work_type}")
+
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    telegram_id = payload.get("telegram_id")
+    text = payload.get("text")
+    if (
+        isinstance(telegram_id, bool)
+        or not isinstance(telegram_id, int)
+        or not isinstance(text, str)
+        or not text
+    ):
+        raise ValueError("invalid notification payload")
+
+    adapter = telegram or TelegramAdapter()
+    adapter.send_message(telegram_id, text)
+
+    with transaction.atomic():
+        locked = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if locked.completed_at is not None:
+            return locked
+        locked.attempt_count += 1
+        locked.completed_at = now
+        locked.lease_expires_at = None
+        locked.save(
+            update_fields=["attempt_count", "completed_at", "lease_expires_at"]
+        )
+    return locked

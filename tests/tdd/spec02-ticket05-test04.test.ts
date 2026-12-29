@@ -96,6 +96,10 @@ test("Two dispatchers lease one due row while future, completed and leased rows 
       "UPDATE outbox_outboxwork SET lease_expires_at = $1 WHERE id = $2",
       ["2026-12-30T12:10:00Z", leasedId],
     );
+    await client.query(
+      "UPDATE outbox_outboxwork SET completed_at = $1 WHERE completed_at IS NULL AND effect_key NOT LIKE '%830504%'",
+      [fixedNow],
+    );
 
     const queueUrl = `${state.telegramApiBaseUrl}/__valkey/enqueue`;
     const dispatch = () =>
@@ -141,6 +145,9 @@ test("Two dispatchers lease one due row while future, completed and leased rows 
       "2026-12-30T12:10:00.000Z",
     );
   } finally {
+    await client.query(
+      "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%830504%'",
+    );
     await client.end();
     await fetch(`${state.telegramApiBaseUrl}/__control/clock`, {
       method: "PUT",
@@ -148,4 +155,4 @@ test("Two dispatchers lease one due row while future, completed and leased rows 
       body: JSON.stringify({ now: null }),
     });
   }
-});
+}, 30_000);

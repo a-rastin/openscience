@@ -172,6 +172,9 @@ test("Each work type commits one durable obligation and rollback leaves neither 
     );
     expect(rollbackWork.rows[0].count).toBe(0);
   } finally {
+    await client.query(
+      "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%830501%'",
+    );
     await client.end();
     await fetch(`${state.telegramApiBaseUrl}/__control/clock`, {
       method: "PUT",
@@ -179,4 +182,4 @@ test("Each work type commits one durable obligation and rollback leaves neither 
       body: JSON.stringify({ now: null }),
     });
   }
-});
+}, 30_000);

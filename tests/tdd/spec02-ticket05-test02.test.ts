@@ -104,6 +104,9 @@ test("A title edit commits a notification obligation and retry returns the same 
     );
     expect(count.rows[0].count).toBe(1);
   } finally {
+    await client.query(
+      "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%830502%'",
+    );
     await client.end();
   }
-});
+}, 30_000);

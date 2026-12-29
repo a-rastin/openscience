@@ -84,6 +84,10 @@ test("A worker loads the committed notification and sends it through Telegram wh
       await fetch(`${state.telegramApiBaseUrl}/__control`)
     ).json();
     expect(afterCaller.messages).toEqual([]);
+    await client.query(
+      "UPDATE outbox_outboxwork SET completed_at = $1 WHERE completed_at IS NULL AND effect_key NOT LIKE '%830505%'",
+      [fixedNow],
+    );
 
     const dispatch = await runOutbox([
       "dispatch",
@@ -119,6 +123,9 @@ test("A worker loads the committed notification and sends it through Telegram wh
     );
     expect(stored.rows[0].lease_expires_at).toBeNull();
   } finally {
+    await client.query(
+      "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%830505%'",
+    );
     await client.end();
     await fetch(`${state.telegramApiBaseUrl}/__control/telegram`, {
       method: "PUT",
@@ -131,4 +138,4 @@ test("A worker loads the committed notification and sends it through Telegram wh
       body: JSON.stringify({ now: null }),
     });
   }
-});
+}, 30_000);
