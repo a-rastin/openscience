@@ -17,6 +17,8 @@ class Order(models.Model):
     version = models.PositiveIntegerField(default=1, db_default=1)
     accepted_at = models.DateTimeField(null=True, blank=True)
     due_at = models.DateTimeField(null=True, blank=True)
+    revision_confirmed_at = models.DateTimeField(null=True, blank=True)
+    revision_due_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, db_default=Now())
 
     class Meta:

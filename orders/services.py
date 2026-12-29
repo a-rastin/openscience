@@ -76,6 +76,8 @@ def order_detail(customer, reference):
     ]
     if order.accepted_at is not None and order.due_at is not None:
         lines.append(f"مهلت تحویل: {format_tehran_datetime(order.due_at)}")
+    if order.revision_confirmed_at is not None and order.revision_due_at is not None:
+        lines.append(f"مهلت اصلاحیه: {format_tehran_datetime(order.revision_due_at)}")
     detail = {
         "view": "order_detail",
         "message": "\n".join(lines),
@@ -86,11 +88,21 @@ def order_detail(customer, reference):
             "version": order.version,
         },
     }
+    buttons = []
     if title_is_editable(order):
-        detail["buttons"] = [
+        buttons.append(
             {
                 "text": "ویرایش عنوان",
                 "action": f"edit_title:{order.reference}:{order.version}",
             }
-        ]
+        )
+    if order.state == "ready_for_final_payment":
+        buttons.append(
+            {
+                "text": "پرداخت تسویه‌حساب",
+                "action": f"pay:final_payment:{order.reference}",
+            }
+        )
+    if buttons:
+        detail["buttons"] = buttons
     return detail
