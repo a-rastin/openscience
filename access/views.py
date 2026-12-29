@@ -293,12 +293,15 @@ def _dispatch_update(data, sender_id, customer):
                 ).exists():
                     raise OrderNotFound()
                 if not version_separator:
+                    if "title" in data:
+                        raise InvalidTitleEdit("invalid_order_version")
                     return Response(
                         {"message": "درخواست شما دریافت شد."}
                     )
                 if (
                     not version_text.isascii()
                     or not version_text.isdigit()
+                    or int(version_text) < 1
                 ):
                     raise InvalidTitleEdit("invalid_order_version")
                 title = data.get("title")
