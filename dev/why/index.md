@@ -54,6 +54,7 @@ One line per topic file; load only the topics needed.
 ## O
 
 ## P
+- [payments.md](payments.md): charge-ID payment evidence deduplication per kind, conflict preservation and empty-identifier handling.
 
 ## Q
 
