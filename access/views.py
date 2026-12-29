@@ -12,7 +12,7 @@ from access.chat import require_private_chat
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
 from access.membership import require_channel_membership
-from access.models import Configuration, OrderHistoryCursor
+from access.models import Configuration, MutationRetry, OrderHistoryCursor
 from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
 from payments import services as payments
@@ -299,6 +299,11 @@ def _dispatch_update(data, sender_id, customer):
                 retry_key = data.get("retry_key")
                 if not isinstance(retry_key, str) or not retry_key:
                     raise InvalidRetryKey()
+                mutation_input = {
+                    "reference": reference,
+                    "version": int(version_text),
+                    "title": title,
+                }
                 with transaction.atomic():
                     order = (
                         Order.objects.select_for_update()
@@ -307,6 +312,16 @@ def _dispatch_update(data, sender_id, customer):
                     )
                     if order is None:
                         raise OrderNotFound()
+                    existing = MutationRetry.objects.filter(
+                        customer=customer,
+                        action="edit_title",
+                        retry_key=retry_key,
+                    ).first()
+                    if existing is not None:
+                        return Response(
+                            existing.result,
+                            status=existing.result_status,
+                        )
                     if not title_is_editable(order):
                         return Response(
                             {
@@ -328,7 +343,21 @@ def _dispatch_update(data, sender_id, customer):
                     order.title = title
                     order.version += 1
                     order.save(update_fields=["title", "version"])
-                return Response(order_detail(customer, reference))
+                    pending_work_ids = []
+                    result = {
+                        **order_detail(customer, reference),
+                        "pending_work_ids": pending_work_ids,
+                    }
+                    MutationRetry.objects.create(
+                        customer=customer,
+                        action="edit_title",
+                        retry_key=retry_key,
+                        input=mutation_input,
+                        result=result,
+                        result_status=200,
+                        pending_work_ids=pending_work_ids,
+                    )
+                return Response(result)
             if not Order.objects.filter(
                 customer=customer, reference=referenced
             ).exists():

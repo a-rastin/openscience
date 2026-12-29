@@ -34,3 +34,22 @@ class UpdateInbox(models.Model):
         indexes = [
             models.Index(fields=["customer", "update_id"]),
         ]
+
+
+class MutationRetry(models.Model):
+    customer = models.ForeignKey(Customer, on_delete=models.CASCADE)
+    action = models.CharField(max_length=64)
+    retry_key = models.CharField(max_length=255)
+    input = models.JSONField(default=dict)
+    result = models.JSONField()
+    result_status = models.PositiveSmallIntegerField()
+    pending_work_ids = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["customer", "action", "retry_key"],
+                name="unique_mutation_retry_key",
+            ),
+        ]
