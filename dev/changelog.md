@@ -28,6 +28,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[access]** Owner-scoped Customer Order history with newest-first signed keyset pagination, Persian empty state without pagination controls, `صفحه بعدی` next-page control, and safe fail-closed cursor handling. (`access/views.py`)
 - **[bot]** Persian Order history listing with opaque `مشاهده سفارش` Order controls and `order_detail` message rendering. (`bot/handlers.py`)
 - **[test]** Five ticket-05 scenarios covering empty history, interleaved equal-timestamp pagination, foreign/malformed cursor rejection, aiogram Order opening/forwarding, and membership loss between pages. (`tests/tdd/`)
+- **[orders]** `Order.state`, `offering`, `version`, `accepted_at`, `due_at`, `revision_confirmed_at` and `revision_due_at` fields with migrations `0004_order_state_accepted_at_due_at`, `0005_order_offering_version` and `0006_order_revision_deadline`. (`orders/models.py`, `orders/migrations/`)
+- **[orders]** Owner-scoped Order detail projection with Persian state, Deposit and Final Payment status, delivery and confirmed Revision deadlines, permitted title-edit and Final Payment actions, and Tehran local Solar Hijri datetime formatting from stored UTC instants. (`orders/services.py`)
+- **[access]** Order detail and versioned title-edit actions with row-locked transactions, edit lock after Manager Acceptance, and 409 version-conflict responses carrying the latest authorized Order version. (`access/views.py`)
+- **[bot]** `order_detail` rendering uses the backend Persian Order detail message including deadlines and installment status. (`bot/handlers.py`)
+- **[test]** Five ticket-06 scenarios covering awaiting-review detail and accepted deadline, title edit lock and version conflicts, payment action availability and Revision deadline, aiogram Tehran Solar Hijri formatting, and membership/ownership rechecks. (`tests/tdd/`)
 
 ### Security
 - **[access]** Reject missing, incorrect, and Telegram-only bot credentials with 401 before Customer creation; ignore form identity claims; sanitize errors and logs to exclude credentials, exceptions, and private paths. (`access/authentication.py`, `access/customers.py`, `openscience/exceptions.py`)
@@ -35,6 +40,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[access]** Authorize Order views, opaque callbacks, and file references by owning Customer and Order; researcher name grants no access; denied actions leave records unchanged and queue no file send or payment, and group payment attempts fail with 403. (`access/views.py`, `access/chat.py`)
 - **[access]** Recheck membership on old menu buttons and route every command/button through the same gate; denial payloads offer `/paysupport` join/check controls without protected details, and menus avoid in-bot support conversations or private document channel links. (`access/views.py`, `access/membership.py`, `bot/handlers.py`)
 - **[access]** Bind Order history cursors to the owning Customer inside a Django-signed token and fail closed with an indistinguishable 404 on foreign, tampered, or malformed cursors instead of falling back to an unrestricted query. (`access/views.py`)
+- **[access]** Recheck membership and ownership on Order detail reopening and actions; foreign references return 404 without state, installment information, deadlines, or actions, and title edits check ownership before input validation and serialize concurrent edits with row locks. (`access/views.py`)
 
 ### Verified
 - `tests/tdd/spec01-ticket01-test01.test.ts`, `tests/tdd/spec01-ticket01-test03.test.ts`, `tests/tdd/spec01-ticket01-test04.test.ts` (Vitest); `tests/tdd/spec01-ticket01-test02.py`, `tests/tdd/spec01-ticket01-test05.py` (pytest)
@@ -42,3 +48,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec01-ticket03-test01.test.ts`, `tests/tdd/spec01-ticket03-test02.test.ts`, `tests/tdd/spec01-ticket03-test03.test.ts`, `tests/tdd/spec01-ticket03-test04.test.ts`, `tests/tdd/spec01-ticket03-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket03-test06.py`, `tests/tdd/spec01-ticket03-test07.py` (pytest)
 - `tests/tdd/spec01-ticket04-test01.test.ts`, `tests/tdd/spec01-ticket04-test02.test.ts`, `tests/tdd/spec01-ticket04-test03.test.ts`, `tests/tdd/spec01-ticket04-test04.test.ts` (Vitest); `tests/tdd/spec01-ticket04-test05.py`, `tests/tdd/spec01-ticket04-test06.py` (pytest)
 - `tests/tdd/spec01-ticket05-test01.test.ts`, `tests/tdd/spec01-ticket05-test02.test.ts`, `tests/tdd/spec01-ticket05-test03.test.ts`, `tests/tdd/spec01-ticket05-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket05-test04.py` (pytest)
+- `tests/tdd/spec01-ticket06-test01.test.ts`, `tests/tdd/spec01-ticket06-test02.test.ts`, `tests/tdd/spec01-ticket06-test03.test.ts`, `tests/tdd/spec01-ticket06-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket06-test04.py` (pytest)
