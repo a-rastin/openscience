@@ -71,3 +71,4 @@
 | `spec02-ticket04-test05` | Bot retries timeout after commit and pre-commit failure with the original key and input |
 | `spec02-ticket04-test06` | An injected exception never exposes its token, payment secret, private path or traceback over private HTTP |
 | `spec02-ticket04-test07` | Each private HTTP failure renders its stable safe Persian prompt |
+| `spec02-ticket04-test08` | Injected exception secrets never appear in the Persian prompt |
