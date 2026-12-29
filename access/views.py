@@ -1,6 +1,7 @@
 from datetime import datetime
 
 from django.core import signing
+from django.db import transaction
 from django.db.models import Q
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
@@ -12,7 +13,7 @@ from access.customers import parse_telegram_sender_id, resolve_customer
 from access.membership import require_channel_membership
 from access.models import Configuration
 from orders.models import FileReference, Order
-from orders.services import order_detail
+from orders.services import order_detail, title_is_editable
 from referrals import services as referrals
 
 MENU_BUTTONS = [
@@ -136,6 +137,23 @@ class OrderNotFound(APIException):
         )
 
 
+def _order_version_body(order):
+    return {
+        "reference": order.reference,
+        "title": order.title,
+        "version": order.version,
+    }
+
+
+class InvalidTitleEdit(APIException):
+    status_code = 400
+
+    def __init__(self, reason="invalid_title_edit"):
+        super().__init__(
+            {"reason": reason, "action": "open_order_detail"}
+        )
+
+
 class UpdateView(APIView):
     authentication_classes = [BotCredentialsAuthentication]
 
@@ -183,6 +201,53 @@ class UpdateView(APIView):
                         if detail is None:
                             raise OrderNotFound()
                         return Response(detail)
+                    if action == "edit_title":
+                        reference, version_separator, version_text = (
+                            referenced.partition(":")
+                        )
+                        if (
+                            not version_separator
+                            or not version_text.isascii()
+                            or not version_text.isdigit()
+                        ):
+                            raise InvalidTitleEdit("invalid_order_version")
+                        title = request.data.get("title")
+                        if (
+                            not isinstance(title, str)
+                            or not title.strip()
+                            or len(title) > 255
+                        ):
+                            raise InvalidTitleEdit()
+                        with transaction.atomic():
+                            order = (
+                                Order.objects.select_for_update()
+                                .filter(customer=customer, reference=reference)
+                                .first()
+                            )
+                            if order is None:
+                                raise OrderNotFound()
+                            if not title_is_editable(order):
+                                return Response(
+                                    {
+                                        "reason": "title_locked",
+                                        "action": "open_order_detail",
+                                        "order": _order_version_body(order),
+                                    },
+                                    status=409,
+                                )
+                            if order.version != int(version_text):
+                                return Response(
+                                    {
+                                        "reason": "order_version_conflict",
+                                        "action": "open_order_detail",
+                                        "order": _order_version_body(order),
+                                    },
+                                    status=409,
+                                )
+                            order.title = title
+                            order.version += 1
+                            order.save(update_fields=["title", "version"])
+                        return Response(order_detail(customer, reference))
                     if not Order.objects.filter(
                         customer=customer, reference=referenced
                     ).exists():

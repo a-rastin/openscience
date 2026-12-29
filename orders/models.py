@@ -9,6 +9,12 @@ class Order(models.Model):
     title = models.CharField(max_length=255)
     researcher_name = models.CharField(max_length=255, blank=True)
     state = models.CharField(max_length=32, default="intake", db_default="intake")
+    offering = models.CharField(
+        max_length=32,
+        default="thesis_proposal",
+        db_default="thesis_proposal",
+    )
+    version = models.PositiveIntegerField(default=1, db_default=1)
     accepted_at = models.DateTimeField(null=True, blank=True)
     due_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(default=timezone.now, db_default=Now())

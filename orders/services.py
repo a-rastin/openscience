@@ -56,6 +56,10 @@ def _persian_digits(value):
     return value.translate(PERSIAN_DIGITS)
 
 
+def title_is_editable(order):
+    return order.state == "awaiting_review" and order.offering == "thesis_proposal"
+
+
 def order_detail(customer, reference):
     order = Order.objects.filter(customer=customer, reference=reference).first()
     if order is None:
@@ -72,12 +76,21 @@ def order_detail(customer, reference):
     ]
     if order.accepted_at is not None and order.due_at is not None:
         lines.append(f"مهلت تحویل: {format_tehran_datetime(order.due_at)}")
-    return {
+    detail = {
         "view": "order_detail",
         "message": "\n".join(lines),
         "order": {
             "reference": order.reference,
             "title": order.title,
             "researcher_name": order.researcher_name,
+            "version": order.version,
         },
     }
+    if title_is_editable(order):
+        detail["buttons"] = [
+            {
+                "text": "ویرایش عنوان",
+                "action": f"edit_title:{order.reference}:{order.version}",
+            }
+        ]
+    return detail
