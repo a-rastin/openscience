@@ -75,3 +75,4 @@
 | `spec02-ticket05-test01` | Each work type commits one durable obligation and rollback leaves neither change nor work |
 | `spec02-ticket05-test02` | A title edit commits a notification obligation and retry returns the same pending work ID |
 | `spec02-ticket05-test03` | Committed work survives a Valkey outage and dispatches after recovery without repeating the request |
+| `spec02-ticket05-test04` | Two dispatchers lease one due row while future, completed and leased rows stay out and only the row ID is queued |
