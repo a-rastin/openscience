@@ -23,7 +23,7 @@ def lease_due_work(*, now=None, lease_seconds=None, limit=100):
         ids = [row.id for row in rows]
         if ids:
             OutboxWork.objects.filter(id__in=ids).update(
-                lease_expires_at=lease_until
+                lease_expires_at=lease_until, claim_token=None
             )
     return ids, lease_until
 

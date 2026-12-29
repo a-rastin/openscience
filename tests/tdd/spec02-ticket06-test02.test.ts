@@ -160,6 +160,11 @@ test("A stopped worker recovers after lease expiry while competing deliveries ca
       "2026-12-31T11:01:00.000Z",
     );
 
+    await fetch(`${state.telegramApiBaseUrl}/__control/queue`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clear: true }),
+    });
     expect((await setClock("2026-12-31T11:01:01Z")).status).toBe(200);
     const recoveredDispatch = await runOutbox([
       "dispatch",
