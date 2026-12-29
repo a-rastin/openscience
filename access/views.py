@@ -32,6 +32,13 @@ class UpdateView(APIView):
             require_private_chat(request.data.get("chat_type"))
             if kind == "callback":
                 text = request.data.get("text", "")
+                action, separator, referenced = text.partition(":")
+                if separator:
+                    if not Order.objects.filter(
+                        customer=customer, reference=referenced
+                    ).exists():
+                        raise OrderNotFound()
+                    return Response({"message": "درخواست شما دریافت شد."})
                 order = Order.objects.filter(
                     customer=customer, reference=text
                 ).first()
