@@ -24,6 +24,13 @@ _MENU_ACTIONS = {
     "پشتیبانی": "view:support",
 }
 
+_PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+
+def _persian_digits(value) -> str:
+    return str(value).translate(_PERSIAN_DIGITS)
+
+
 _ERROR_MESSAGES = {
     "order_not_found": "سفارش مورد نظر پیدا نشد.",
     "title_locked": "امکان ویرایش عنوان این سفارش وجود ندارد.",
@@ -88,9 +95,24 @@ def _render(
             f"پژوهشگر: {order.get('researcher_name', '')}"
         )
     elif is_error:
+        reason = result.get("reason")
         message = result.get("message") or _ERROR_MESSAGES.get(
-            result.get("reason"), _DEFAULT_ERROR_MESSAGE
+            reason, _DEFAULT_ERROR_MESSAGE
         )
+        order = result.get("order")
+        if (
+            reason == "order_version_conflict"
+            and isinstance(order, dict)
+            and isinstance(order.get("title"), str)
+            and isinstance(order.get("version"), int)
+            and not isinstance(order.get("version"), bool)
+        ):
+            message = (
+                "عنوان سفارش تغییر کرده است. "
+                f"آخرین نسخه: {order['title']} "
+                f"(نسخه {_persian_digits(order['version'])}). "
+                "لطفاً نسخه به‌روز را باز کنید."
+            )
     else:
         message = result.get("message") or _DEFAULT_ERROR_MESSAGE
     rows: list[list[InlineKeyboardButton]] = []
