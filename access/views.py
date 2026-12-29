@@ -1,3 +1,4 @@
+from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -6,6 +7,15 @@ from access.chat import require_private_chat
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.membership import require_channel_membership
 from orders.models import Order
+
+
+class OrderNotFound(APIException):
+    status_code = 404
+
+    def __init__(self):
+        super().__init__(
+            {"reason": "order_not_found", "action": "return_to_main_menu"}
+        )
 
 
 class UpdateView(APIView):
@@ -21,8 +31,9 @@ class UpdateView(APIView):
             require_channel_membership(sender_id)
             require_private_chat(request.data.get("chat_type"))
             if kind == "callback":
+                text = request.data.get("text", "")
                 order = Order.objects.filter(
-                    customer=customer, reference=request.data.get("text", "")
+                    customer=customer, reference=text
                 ).first()
                 if order is not None:
                     return Response(
@@ -34,4 +45,6 @@ class UpdateView(APIView):
                             }
                         }
                     )
+                if text and not any(separator in text for separator in "_: "):
+                    raise OrderNotFound()
         return Response({"message": "درخواست شما دریافت شد."})
