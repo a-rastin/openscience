@@ -16,3 +16,12 @@ class PaymentEvent(models.Model):
     refund_id = models.CharField(max_length=255, blank=True, default="")
     payload = models.JSONField()
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["kind", "telegram_payment_charge_id"],
+                condition=~models.Q(telegram_payment_charge_id=""),
+                name="unique_payment_event_charge_id",
+            ),
+        ]
