@@ -15,6 +15,7 @@ class ChannelMembershipRequired(APIException):
                 "action": "join_channel_and_check",
                 "message": "برای استفاده از ربات ابتدا عضو کانال عمومی شوید.",
                 "join_url": join_url,
+                "support_command": "/paysupport",
                 "button": {
                     "text": "بررسی عضویت",
                     "action": "check_membership",
