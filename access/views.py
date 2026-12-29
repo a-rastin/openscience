@@ -1,3 +1,7 @@
+from datetime import datetime
+
+from django.core import signing
+from django.db.models import Q
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -36,16 +40,73 @@ COMMAND_VIEWS = {
 }
 
 
-def view_response(destination, customer):
-    if destination == "order_history" and not Order.objects.filter(
-        customer=customer
-    ).exists():
+ORDER_HISTORY_PAGE_SIZE = 10
+ORDER_HISTORY_CURSOR_SALT = "orders.order_history"
+
+
+def _encode_order_history_cursor(customer, order):
+    return signing.dumps(
+        {
+            "customer_id": customer.pk,
+            "created_at": order.created_at.isoformat(),
+            "order_id": order.pk,
+        },
+        salt=ORDER_HISTORY_CURSOR_SALT,
+    )
+
+
+def _decode_order_history_cursor(customer, cursor):
+    try:
+        data = signing.loads(cursor, salt=ORDER_HISTORY_CURSOR_SALT)
+        if data["customer_id"] != customer.pk:
+            raise OrderNotFound()
+        return datetime.fromisoformat(data["created_at"]), data["order_id"]
+    except OrderNotFound:
+        raise
+    except Exception:
+        raise OrderNotFound()
+
+
+def _order_history_response(customer, cursor):
+    orders = Order.objects.filter(customer=customer)
+    if cursor:
+        created_at, order_id = _decode_order_history_cursor(customer, cursor)
+        orders = orders.filter(
+            Q(created_at__lt=created_at)
+            | Q(created_at=created_at, pk__lt=order_id)
+        )
+    page = list(
+        orders.order_by("-created_at", "-pk")[: ORDER_HISTORY_PAGE_SIZE + 1]
+    )
+    has_next = len(page) > ORDER_HISTORY_PAGE_SIZE
+    page = page[:ORDER_HISTORY_PAGE_SIZE]
+    if not page:
         return Response(
             {
                 "view": "order_history",
                 "message": "سفارش‌های من\nشما هنوز سفارشی ثبت نکرده‌اید.",
             }
         )
+    lines = ["سفارش‌های من"]
+    for order in page:
+        lines.append(f"عنوان: {order.title}\nکد سفارش: {order.reference}")
+    body = {"view": "order_history", "message": "\n\n".join(lines)}
+    if has_next:
+        body["buttons"] = [
+            {
+                "text": "صفحه بعدی",
+                "action": (
+                    "view:order_history:"
+                    f"{_encode_order_history_cursor(customer, page[-1])}"
+                ),
+            }
+        ]
+    return Response(body)
+
+
+def view_response(destination, customer, cursor=None):
+    if destination == "order_history":
+        return _order_history_response(customer, cursor)
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
         terms = configuration.terms if configuration else ""
@@ -95,6 +156,11 @@ class UpdateView(APIView):
                             return Response(referrals.personal_invitations(customer))
                         if referenced == "statistics":
                             return Response(referrals.statistics(customer))
+                        if referenced == "order_history" or referenced.startswith(
+                            "order_history:"
+                        ):
+                            cursor = referenced.partition(":")[2] or None
+                            return view_response("order_history", customer, cursor)
                         if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
                             return view_response(referenced, customer)
                         raise OrderNotFound()

@@ -1,4 +1,6 @@
 from django.db import models
+from django.db.models.functions import Now
+from django.utils import timezone
 
 
 class Order(models.Model):
@@ -6,6 +8,12 @@ class Order(models.Model):
     reference = models.CharField(max_length=255, unique=True)
     title = models.CharField(max_length=255)
     researcher_name = models.CharField(max_length=255, blank=True)
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["customer", "created_at"]),
+        ]
 
 
 class FileReference(models.Model):
