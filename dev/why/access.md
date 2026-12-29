@@ -1,0 +1,228 @@
+# Access
+
+## Payment evidence and refunds bypass the membership gate
+
+**Id:** 7742cacd-47ca-4a21-978e-f3f0ac0c53f6
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 implementation decisions; ticket-02 acceptance criteria; commits ef0cdae..48bf5bd
+**Revisit when:** payment evidence or refund handling moves out of the private update endpoint, or membership policy changes
+
+The private update endpoint checks public channel membership for Customer interactions except updates with `kind` `successful_payment` or `refund_request`, which are accepted without a membership check.
+
+**Reason:** membership governs the next Customer action and file release, not money already in motion. Membership loss must not discard incoming payment evidence or block pending refunds, so those routes keep working while access is denied or a membership check is unavailable.
+
+**Rejected alternative:** apply the membership gate uniformly to every update. Rejected because it would drop payment evidence and strand refunds when a Customer leaves after paying.
+
+## `/paysupport` answered in the bot from configured contacts
+
+**Id:** 57e46ba1-9d8d-4b15-88c4-7e25f64840be
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 implementation decisions; ticket-02 acceptance criteria; commit 6ad0b7d
+**Revisit when:** support contacts move to shared backend configuration or payment help needs protected context to answer
+
+The aiogram message handler answers `/paysupport` directly with the Telegram and email contacts from environment configuration, before forwarding anything to the private backend.
+
+**Reason:** payment help must stay reachable from the access prompt during membership denial or a check timeout, and the reply must reveal no Order or payment details. Answering locally keeps help available while the backend returns 403 or 503 and avoids serving protected data to a nonmember.
+
+**Rejected alternative:** serve `/paysupport` through the private DRF endpoint or gate it behind membership. Rejected because the access prompt during denial and timeout must still open payment help without disclosing protected details.
+
+## Fail closed on inconclusive membership checks
+
+**Id:** 0196e173-3b5a-452c-887c-fddb91a0f5bd
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 implementation decisions; ticket-02 acceptance criteria; commits 1752fad, 12bad33
+**Revisit when:** Telegram adds new chat member statuses or a cached membership signal becomes authoritative
+
+`getChatMember` accepts creator, administrator, member, and restricted participants with `is_member=true`. Confirmed nonmembership (`left`, `kicked`, or restricted with `is_member=false`) returns 403 with a join link and fresh-check action. Any other result, malformed response, or request failure returns 503 with a retry action.
+
+**Reason:** owners, administrators, members, and still-member restricted participants must proceed, while uncertainty must withhold access without misclassifying a member as departed. Separating 403 from 503 lets the prompt tell a confirmed nonmember to join and a member with a failed check to retry.
+
+**Rejected alternative:** allow access when the check is inconclusive, or collapse every nonmember and unknown result into one denial. Fail-open was rejected because it exposes protected views when membership cannot be verified; collapsing was rejected because a transient Telegram or network failure would incorrectly push a member to rejoin.
+
+## Private chat required for Orders and payments, with `/paysupport` still reachable
+
+**Id:** 2404695b-a41c-42d4-b733-9c0470e188db
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 implementation decisions; ticket-03 acceptance criteria; commits 2341ab8, e151da9, 3aaf15c
+**Revisit when:** Order or payment information must be shown in group chats, or Telegram chat-type handling changes
+
+The private update endpoint rejects non-private chat types with 403 `private_chat_required` and a Persian prompt directing the Customer to private chat, without returning Order or payment details. The aiogram message and callback handlers answer group interactions with the same prompt and do not forward them to the backend. Group payment attempts leave records unchanged and queue no file send or payment, while `/paysupport` remains answered directly in the group. The private-chat check runs before the payment/refund branch, while the channel membership check stays inside the Customer-interaction branch so incoming payment evidence and refunds continue independently.
+
+**Reason:** Orders and payments belong in a one-to-one chat where the sender's identity and ownership are clear. Group displays can reveal protected details to other members, and a group attempt must not mutate Orders or trigger delivery or payment. `/paysupport` reveals no protected details, so keeping it available in groups preserves help access.
+
+**Rejected alternative:** serve Orders and payments in group chats, or reply in the group with an error naming the reference. Rejected because group responses and callbacks can expose Order or payment information and weaken ownership checks. Gating `/paysupport` behind private chat was rejected because payment help must stay reachable from denial and timeout prompts.
+
+## Authorize Order access by owning Customer and hide foreign references behind 404
+
+**Id:** 3a24d674-b2a5-4f4d-8208-cf11b1988e4b
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 risks and proof; ticket-03 and ticket-06 acceptance criteria; commits 1769e56, 7dd0169, 2341ab8, 44c3658
+**Revisit when:** shared Order access or another Customer role is introduced
+
+Order views and opaque callbacks resolve the reference only against Orders owned by the current sender's Customer. A matching `researcher_name` grants no access. Foreign and unknown references return the same 404 payload (`order_not_found`, `return_to_main_menu`) with no Order details, and denied callbacks leave records unchanged and queue no file send or payment. Order action inputs, including title-edit version and payload, are validated only after ownership resolution, so foreign malformed edit actions return the same 404 rather than a validation error.
+
+**Reason:** a forwarded button or the researcher's name on an Order is not proof of ownership. Indistinguishable 404 responses prevent another Customer from learning whether a reference exists, while authorizing against the resolved Customer blocks forwarded actions before they reach owning modules. Checking ownership before action validation keeps foreign malformed requests from returning input errors that reveal the reference exists.
+
+**Rejected alternative:** distinguish 403 forbidden from 404 not found, grant access by matching the researcher name, or validate action input before ownership. Rejected because distinct responses leak reference existence, a name is not an identity credential, and early validation returns 400 for foreign references.
+
+## File references scoped to the owning Order and Customer
+
+**Id:** a2db4229-1fb7-4391-92eb-07353d06a426
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-03 acceptance criteria; commit 24a75b8
+**Revisit when:** files can belong to multiple Orders or Order ownership can be shared
+
+A file callback must match both the Order reference and the file reference to the current Customer and to the same Order. Swapping file references between two Orders owned by the same Customer fails with the same indistinguishable 404 as an unknown file.
+
+**Reason:** checking only that the Customer owns both Orders would accept a valid file reference attached to the wrong Order. Matching the file to its owning Order keeps opaque callback pairs consistent.
+
+**Rejected alternative:** authorize file callbacks only by the Customer's ownership of all referenced Orders. Rejected because swapped file references between the same Customer's Orders would pass authorization.
+
+## Persian navigation served by the Access backend as structured payloads
+
+**Id:** a4ba9cff-0f09-4ddb-9d76-aafa19b6da78
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** spec-01 implementation decisions; ticket-04 acceptance criteria; commits 52673b5..8262764
+**Revisit when:** another chat transport replaces the aiogram bot, or a view must fetch data directly from another owning module in the bot
+
+Commands (`/start`, `/purchase`, `/subscriptions`, `/wallet`, `/price`, `/terms`, `/support`, and `/start <token>`) and `view:*` callbacks are routed in the private update endpoint, which returns structured view payloads (message, buttons, or view-specific fields) for the aiogram adapter to render. Menu labels, button actions, and command destinations are defined by the backend rather than constructed in the bot.
+
+**Reason:** spec-01 establishes the single aiogram long poller and private DRF interface, with only the backend and workers accessing PostgreSQL and private files; ticket-04 requires commands and buttons to pass the same access checks and use owning-module interfaces. Routing every entry point through one authenticated endpoint keeps membership, private-chat, and ownership checks in one place, including on old buttons. Returning one structured payload shape for the adapter is inferred from the ticket-04 implementation rather than stated verbatim in the spec.
+
+**Rejected alternative:** build the menu and view text inside the aiogram handler or add separate public endpoints per view. Rejected because bot-local views would bypass the shared membership gate and duplicate owning-module data, while separate endpoints would spread access checks across routes.
+
+## Terms and `/support` read one Access configuration row while `/paysupport` stays local
+
+**Id:** c9b94782-ea53-432f-92ec-9fbefcfa5c34
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-04 acceptance criteria and configuration scenario; commits 450747b, 6806035
+**Revisit when:** `/support` and `/paysupport` need to share one contact source, or configuration gains a Manager-facing editing interface
+
+`access.Configuration` is a single row (`pk=1`, seeded by migration) storing terms plus Telegram and email support contacts. `/terms`, `/support`, and their menu views read that row on each request. `/paysupport` continues to answer in the bot from environment contacts.
+
+**Reason:** ticket-04 requires changing configuration to change the displayed terms and contacts; the acceptance scenario updates the database row directly and expects the next request to show the new values. Keeping the row in Access lets the authenticated backend own the displayed values in one place. Keeping `/paysupport` local preserves payment help during membership denial or backend failure, as recorded above; unifying the two contact sources is deferred. The database-row choice over environment variables is inferred from the scenario and implementation.
+
+**Rejected alternative:** keep terms and support contacts in bot environment variables alongside `/paysupport`, or introduce a multi-row key/value settings table. Environment configuration was not chosen because it puts display text in the bot adapter and changes outside the backend; a multi-row table was unnecessary for a single current terms and contact set.
+
+## Structured denial payloads keep join, check and `/paysupport` controls renderable
+
+**Id:** 5ff79c37-959b-4fdb-9cb0-be17e12d85f1
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 implementation decisions; ticket-04 acceptance criteria; commits 8210c7f, 7a6f2bc, 8262764
+**Revisit when:** denial handling moves to Telegram-native flows or the bot HTTP adapter changes its error contract
+
+The membership-denial payload includes `reason`, `action`, `join_url`, `button`, and `support_command: "/paysupport"`. The bot HTTP adapter parses JSON before raising HTTP errors and returns structured dict payloads even for 4xx and 5xx responses; the aiogram adapter renders the join-link button, fresh-check button, and support command, and sends structured callback replies as a new message rather than an `answerCallbackQuery` toast.
+
+**Reason:** a denied Customer must see the configured join link, a fresh membership check, and reachable payment help without exposing protected information, while access policy stays owned by Access. Raising on HTTP errors before parsing would discard the denial and retry payloads, and Telegram callback answers cannot carry inline keyboards, so structured controls need a message reply.
+
+**Rejected alternative:** let the bot hardcode denial and support text, call `raise_for_status()` before reading the response body, or deliver structured views only through callback-answer text. Rejected because the bot would duplicate Access policy, lose the denial controls on 403/503, or omit the join and fresh-check buttons.
+
+## Legacy Persian menu labels translated at the bot seam
+
+**Id:** 41d444d8-0f73-4f06-83e1-4978eb5017e4
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-04 acceptance criteria and aiogram scenarios; commits c85896d, 8187160
+**Revisit when:** old Persian-label menu buttons are no longer retained in Telegram chats
+
+`handle_callback` maps the Persian menu labels (shop, order history, Wallet, prices, terms, support) to the same `view:*` actions used by new menu buttons before forwarding to the backend.
+
+**Reason:** inline keyboards already delivered to Telegram chats keep their old callback data; ticket-04 requires old menu buttons to trigger a fresh membership check. Mapping the labels routes old presses through the backend gate instead of letting them fall through as unknown actions. The retention constraint is inferred from Telegram behavior and the ticket-04 scenario.
+
+**Rejected alternative:** accept only `view:*` callback data or rely on updating previously sent messages. Rejected because the bot cannot retroactively rewrite keyboards already stored in Telegram clients.
+
+## Referrals serves ticket-04 views with spec-07 rules deferred
+
+**Id:** 460a1033-bd57-45a5-8534-5e1e0e133442
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** ticket-04 acceptance criteria; spec-07 implementation decisions; commits 7d77cc0, 9b758f2, 623a4ad
+**Revisit when:** spec-07 implements attribution serialization, eligibility cutoffs and reward settlement, or another spec needs Referrals interfaces
+
+A minimal `referrals` app provides stable personal invitation links, invited Customer counts, reward totals, and `/start <token>` attribution by creating Referrals records; ticket-04 routes invitations and statistics to its services and records the inviter without changing the sender's Customer identity. Spec-07 rules — first-Deposit cutoff, cycle and late-attribution rejection beyond the basic self-link guard, replacement links, and 100-Star reward granting during Final Payment settlement — are not implemented in ticket-04.
+
+**Reason:** ticket-04 only needs the navigation entry points and the owning module's interface, while ticket-04 explicitly leaves business rules to the corresponding specs and spec-07 owns invitation eligibility, settlement integration, and race scenarios. Implementing those rules early would mix specs and preempt spec-07's concurrency design.
+
+**Rejected alternative:** place Referrals logic in Access navigation code or implement full spec-07 attribution and reward rules in ticket-04. Rejected because spec-07 assigns those rules to the Referrals module and its settlement integration and race scenarios.
+
+## Order history uses signed owner-bound keyset cursors
+
+**Id:** 2b21aab4-7868-402e-8a12-3c15abe49c40
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-05 acceptance criteria; commits 39a3648, a6b5b33, 6eb9953
+**Revisit when:** Order history needs jump-to-page navigation, Order ordering changes, or history moves beyond the single bot endpoint
+
+Order history pages newest-first by `created_at` then `pk`. The next-page button carries a Django `signing` token containing `customer_id`, `created_at`, and `order_id`; later pages filter strictly after that `(created_at, pk)` pair for the owning Customer, and foreign, tampered, or malformed cursors raise the same safe `order_not_found` 404 used for unknown Order references.
+
+**Reason:** equal timestamps across a page break need a tie-break beyond `created_at` so traversing all pages returns each owned Order exactly once. Binding the cursor to `customer_id` inside the signature and failing closed on decode prevents another Customer from replaying a cursor and prevents malformed input from falling back to an unrestricted query; the ticket criteria confirm the ownership and fail-safe behavior. Reusing the safe 404 keeps cursor and Order existence indistinguishable. The keyset tie-break and signing mechanism are inferred from the implementation rather than stated verbatim in the criteria.
+
+**Rejected alternative:** offset or page-number pagination, or an unsigned cursor. Rejected because offset pages can duplicate or skip Orders when timestamps tie or rows interleave, and an unsigned cursor can be forged or replayed across Customers.
+
+## Order detail projects Orders state and stored deadlines
+
+**Id:** 443db59d-ae3e-49f8-9988-24a680554c17
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-06 acceptance criteria; system design; commits 4f63899, b14d8a1, 55212b1
+**Revisit when:** Payments, Delivery, or Revisions own records that Order detail must read, or installment and deadline facts move out of Orders
+
+`orders.services.order_detail` reads the Customer-owned Order and derives installment status and permitted actions directly from `Order.state`: Deposit is settled outside intake/awaiting_deposit, Final Payment is settled in paid_awaiting_delivery/delivered, title editing is offered only in awaiting_review for thesis_proposal, and Final Payment is offered only in ready_for_final_payment. Delivery and Revision deadlines render only when the stored accepted_at/due_at or revision_confirmed_at/revision_due_at pair is present.
+
+**Reason:** ticket-06 must show current state, installment status, deadlines, and permitted actions while Payments, Delivery, and Revisions have no implemented interfaces yet. Keeping the detail view a read projection of Orders columns leaves settlement, deadline calculation, and file release to those owning modules instead of duplicating their rules during spec-01. Deriving status and action availability from state is inferred from the implementation rather than stated verbatim in the criteria.
+
+**Rejected alternative:** query Payments, Delivery, or Revisions records from the detail view, or calculate deadlines in the view. Rejected because those modules are outside spec-01 and the system design assigns settlement and deadline calculation to them; computing them here would duplicate rules before their interfaces exist.
+
+## Tehran Solar Hijri dates formatted in the backend from stored UTC instants
+
+**Id:** 8367c1dd-9db6-4aaf-82ce-265305640353
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** spec-01 acceptance criteria; system design; ticket-06 acceptance criteria; commits 55212b1, 6fed6d6
+**Revisit when:** a shared Persian calendar dependency is adopted, or date formatting moves to the bot adapter
+
+`orders.services.format_tehran_datetime` converts stored UTC instants to `Asia/Tehran`, converts the date with an in-module Solar Hijri algorithm, and renders Persian digits, so `2025-03-20T21:00:00Z` displays as `۱۴۰۴/۰۱/۰۱ ۰۰:۳۰`. The detail service formats the Persian message and the aiogram adapter renders that backend message as-is, without changing the stored instant.
+
+**Reason:** spec-01 and system design require UTC storage with Tehran local Solar Hijri display, and the acceptance case pins both the UTC instant and the date rolling to the next day in Tehran. Formatting in Orders keeps display logic with the owning module and lets the bot remain a renderer; the standard-library conversion avoids a calendar dependency for one format. The backend-side location and conversion method are inferred from the implementation.
+
+**Rejected alternative:** format dates in the aiogram adapter. Rejected because backend view payloads own message content and the bot would duplicate Persian display rules. Whether an external Solar Hijri library was considered is unknown.
+
+## Versioned title edits use row-locked conflicts and preserve legacy acknowledgements
+
+**Id:** 35850b1c-ab6d-4b51-8e81-1547f1a811c3
+**Type:** decision
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** spec-01 acceptance criteria; system design; ticket-06 acceptance criteria; commits b14d8a1, 44c3658, e3cc623
+**Revisit when:** Order actions move to a shared mutation endpoint with explicit retry keys, title editing extends past review, or versionless edit callbacks are no longer in Telegram chats
+
+`edit_title` callbacks embed the Order version in opaque callback data (`edit_title:<reference>:<version>`). The handler locks the owned Order with `select_for_update()` in a transaction, rejects edits outside awaiting_review/thesis_proposal with 409 `title_locked`, rejects a stale version with 409 `order_version_conflict`, and returns the latest authorized Order title and version with the `open_order_detail` action. Current-version edits validate a non-empty title up to 255 characters and increment the version. A versionless `edit_title:<reference>` callback returns the generic acknowledgement after ownership is confirmed.
+
+**Reason:** a button replayed after another edit or Manager Acceptance must not overwrite a newer title, and embedding the last-seen version in callback data carries it without server-side conversation state. Locking the row serializes a title edit against concurrent edits and acceptance, while 409 responses carry the latest version so the bot can refresh from detail. Acknowledging the versionless form preserves the earlier generic Order-action callback behavior for keyboards already delivered. The version-in-callback mechanism and legacy compatibility motive are inferred from the implementation and fix commit.
+
+**Rejected alternative:** let the latest edit win, keep the last-seen version in server-side session state, or reject a missing version as invalid. Last-write-wins would silently replace a title changed since the button was shown; session state would not travel with forwarded buttons or survive restarts; rejecting the versionless form would turn legacy button presses into validation errors.

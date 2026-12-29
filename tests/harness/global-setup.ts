@@ -1,0 +1,283 @@
+import { spawn, spawnSync, type ChildProcess } from "node:child_process";
+import { randomBytes } from "node:crypto";
+import { closeSync, existsSync, mkdtempSync, openSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { createServer as createHttpServer, type IncomingMessage } from "node:http";
+import { createServer as createNetServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import pg from "pg";
+import { harnessStatePath, type HarnessState } from "./state";
+
+const root = fileURLToPath(new URL("../../", import.meta.url));
+const python = join(root, ".venv/bin/python");
+
+async function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createNetServer();
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const address = server.address();
+      if (typeof address === "string" || address === null) {
+        reject(new Error("could not determine free port"));
+        return;
+      }
+      const { port } = address;
+      server.close((error) => (error ? reject(error) : resolve(port)));
+    });
+  });
+}
+
+async function waitForPostgres(connection: pg.ClientConfig): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    const client = new pg.Client(connection);
+    try {
+      await client.connect();
+      await client.end();
+      return;
+    } catch (error) {
+      lastError = error;
+      await client.end().catch(() => {});
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  throw new Error(`PostgreSQL did not become ready: ${String(lastError)}`);
+}
+
+async function waitForServer(baseUrl: string, server: ChildProcess, logFile: string): Promise<void> {
+  const deadline = Date.now() + 30_000;
+  let lastError: unknown;
+  while (Date.now() < deadline) {
+    if (server.exitCode !== null) {
+      throw new Error(`Django exited with ${server.exitCode}. See ${logFile}`);
+    }
+    try {
+      await fetch(baseUrl);
+      return;
+    } catch (error) {
+      lastError = error;
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+  }
+  throw new Error(`Django did not become ready: ${String(lastError)}. See ${logFile}`);
+}
+
+function stopServer(server: ChildProcess | undefined): Promise<void> {
+  if (!server || server.exitCode !== null) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      server.kill("SIGKILL");
+      resolve();
+    }, 5_000);
+    server.once("exit", () => {
+      clearTimeout(timer);
+      resolve();
+    });
+    server.kill("SIGTERM");
+  });
+}
+
+function removeContainer(name: string | undefined): void {
+  if (!name) return;
+  spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+}
+
+async function readRequestBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const chunks: Buffer[] = [];
+  for await (const chunk of request) chunks.push(Buffer.from(chunk));
+  const raw = Buffer.concat(chunks).toString("utf8");
+  if (!raw) return {};
+  if (String(request.headers["content-type"] ?? "").includes("application/json")) {
+    return JSON.parse(raw);
+  }
+  return Object.fromEntries(new URLSearchParams(raw));
+}
+
+export default async function setup(): Promise<() => Promise<void>> {
+  if (!existsSync(python)) {
+    throw new Error(`Missing ${python}; run uv sync first`);
+  }
+
+  const tempDir = mkdtempSync(join(tmpdir(), "openscience-harness-"));
+  const logFile = join(tempDir, "django.log");
+  const suffix = `${process.pid}-${randomBytes(4).toString("hex")}`;
+  const containerName = `openscience-test-pg-${suffix}`;
+  const database = {
+    host: "127.0.0.1",
+    port: await freePort(),
+    name: "openscience_test",
+    user: "openscience",
+    password: randomBytes(16).toString("hex"),
+  };
+  const botApiToken = randomBytes(24).toString("hex");
+  const telegramBotToken = randomBytes(24).toString("hex");
+  const telegramBotUsername = "openscience_harness_bot";
+  const publicChannelId = "-1001234567890";
+  const publicChannelJoinUrl = "https://t.me/openscience_test_channel";
+  const telegramMemberships = new Map<string, Record<string, unknown>>();
+  const telegramCalls: Array<{ chatId: string; userId: string }> = [];
+  let telegramServer: ReturnType<typeof createHttpServer> | undefined;
+  let server: ChildProcess | undefined;
+
+  const teardown = async () => {
+    await stopServer(server);
+    if (telegramServer?.listening) {
+      await new Promise<void>((resolve) => telegramServer!.close(() => resolve()));
+    }
+    removeContainer(containerName);
+    try {
+      unlinkSync(harnessStatePath());
+    } catch {}
+    rmSync(tempDir, { recursive: true, force: true });
+  };
+
+  try {
+    const run = spawnSync(
+      "docker",
+      [
+        "run",
+        "--rm",
+        "--pull=never",
+        "-d",
+        "--name",
+        containerName,
+        "-e",
+        `POSTGRES_USER=${database.user}`,
+        "-e",
+        `POSTGRES_PASSWORD=${database.password}`,
+        "-e",
+        `POSTGRES_DB=${database.name}`,
+        "-p",
+        `127.0.0.1:${database.port}:5432`,
+        "postgres:17",
+      ],
+      { encoding: "utf8" },
+    );
+    if (run.status !== 0) {
+      throw new Error(`Failed to start PostgreSQL: ${run.stderr}`);
+    }
+
+    const connection = {
+      host: database.host,
+      port: database.port,
+      database: database.name,
+      user: database.user,
+      password: database.password,
+    };
+    await waitForPostgres(connection);
+
+    const telegramApiBaseUrl = `http://127.0.0.1:${await freePort()}`;
+    telegramServer = createHttpServer(async (request, response) => {
+      const send = (status: number, payload: unknown) => {
+        response.writeHead(status, { "Content-Type": "application/json" });
+        response.end(JSON.stringify(payload));
+      };
+      try {
+        const url = new URL(request.url ?? "/", telegramApiBaseUrl);
+        if (url.pathname === "/__control") {
+          if (request.method === "PUT") {
+            const payload = await readRequestBody(request);
+            const memberships = payload.memberships as Record<string, Record<string, unknown>>;
+            telegramMemberships.clear();
+            for (const [userId, membership] of Object.entries(memberships)) {
+              telegramMemberships.set(userId, membership);
+            }
+            telegramCalls.length = 0;
+            send(200, { ok: true });
+            return;
+          }
+          if (request.method === "GET") {
+            send(200, { calls: telegramCalls });
+            return;
+          }
+        }
+        if (url.pathname.endsWith("/getChatMember")) {
+          const body = request.method === "POST" ? await readRequestBody(request) : {};
+          const userId = String(body.user_id ?? url.searchParams.get("user_id") ?? "");
+          const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
+          telegramCalls.push({ chatId, userId });
+          const membership = telegramMemberships.get(userId) ?? { status: "member" };
+          if (membership.mode === "timeout") {
+            send(504, { ok: false, error_code: 504, description: "Gateway Timeout" });
+            return;
+          }
+          send(200, {
+            ok: true,
+            result: {
+              status: membership.status,
+              ...(membership.is_member === undefined ? {} : { is_member: membership.is_member }),
+              user: { id: Number(userId), is_bot: false, first_name: "Customer" },
+            },
+          });
+          return;
+        }
+        send(404, { ok: false, error_code: 404, description: "not found" });
+      } catch (error) {
+        send(500, { ok: false, error_code: 500, description: String(error) });
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      telegramServer!.once("error", reject);
+      telegramServer!.listen(Number(new URL(telegramApiBaseUrl).port), "127.0.0.1", () => resolve());
+    });
+
+    const serverBaseUrl = `http://127.0.0.1:${await freePort()}`;
+    const env = {
+      ...process.env,
+      DEBUG: "False",
+      ALLOWED_HOSTS: "127.0.0.1",
+      SECRET_KEY: randomBytes(32).toString("hex"),
+      BOT_API_TOKEN: botApiToken,
+      TELEGRAM_BOT_TOKEN: telegramBotToken,
+      TELEGRAM_BOT_USERNAME: telegramBotUsername,
+      TELEGRAM_API_BASE_URL: telegramApiBaseUrl,
+      PUBLIC_CHANNEL_ID: publicChannelId,
+      PUBLIC_CHANNEL_JOIN_URL: publicChannelJoinUrl,
+      DB_NAME: database.name,
+      DB_USER: database.user,
+      DB_PASSWORD: database.password,
+      DB_HOST: database.host,
+      DB_PORT: String(database.port),
+      PYTHONUNBUFFERED: "1",
+    };
+
+    const migrate = spawnSync(python, ["manage.py", "migrate", "--noinput"], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+    });
+    if (migrate.status !== 0) {
+      throw new Error(`Django migrate failed:\n${migrate.stdout}\n${migrate.stderr}`);
+    }
+
+    const logFd = openSync(logFile, "a");
+    server = spawn(
+      python,
+      ["manage.py", "runserver", new URL(serverBaseUrl).host, "--noreload"],
+      { cwd: root, env, stdio: ["ignore", logFd, logFd] },
+    );
+    closeSync(logFd);
+
+    await waitForServer(serverBaseUrl, server, logFile);
+
+    const state: HarnessState = {
+      baseUrl: serverBaseUrl,
+      botApiToken,
+      telegramBotToken,
+      telegramBotUsername,
+      telegramApiBaseUrl,
+      publicChannelId,
+      publicChannelJoinUrl,
+      database,
+      logFile,
+    };
+    writeFileSync(harnessStatePath(), JSON.stringify(state, null, 2));
+
+    return teardown;
+  } catch (error) {
+    await teardown();
+    throw error;
+  }
+}

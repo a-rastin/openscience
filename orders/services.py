@@ -1,0 +1,108 @@
+from zoneinfo import ZoneInfo
+
+from orders.models import Order
+
+TEHRAN_TZ = ZoneInfo("Asia/Tehran")
+PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+
+STATE_LABELS = {
+    "intake": "در حال تکمیل اطلاعات",
+    "awaiting_deposit": "در انتظار پیش‌پرداخت",
+    "awaiting_review": "در انتظار بررسی",
+    "accepted": "پذیرفته‌شده",
+    "ready_for_final_payment": "آماده تسویه‌حساب",
+    "paid_awaiting_delivery": "پرداخت‌شده، در انتظار تحویل",
+    "delivered": "تحویل‌شده",
+}
+
+
+def _solar_hijri(year, month, day):
+    leap_months = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    gy2 = year + 1 if month > 2 else year
+    days = (
+        355666
+        + 365 * year
+        + (gy2 + 3) // 4
+        - (gy2 + 99) // 100
+        + (gy2 + 399) // 400
+        + day
+        + leap_months[month - 1]
+    )
+    jy = -1595 + 33 * (days // 12053)
+    days %= 12053
+    jy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        jy += (days - 1) // 365
+        days = (days - 1) % 365
+    if days < 186:
+        jm = 1 + days // 31
+        jd = 1 + days % 31
+    else:
+        jm = 7 + (days - 186) // 30
+        jd = 1 + (days - 186) % 30
+    return jy, jm, jd
+
+
+def format_tehran_datetime(instant):
+    local = instant.astimezone(TEHRAN_TZ)
+    jy, jm, jd = _solar_hijri(local.year, local.month, local.day)
+    return _persian_digits(
+        f"{jy:04d}/{jm:02d}/{jd:02d} {local.hour:02d}:{local.minute:02d}"
+    )
+
+
+def _persian_digits(value):
+    return value.translate(PERSIAN_DIGITS)
+
+
+def title_is_editable(order):
+    return order.state == "awaiting_review" and order.offering == "thesis_proposal"
+
+
+def order_detail(customer, reference):
+    order = Order.objects.filter(customer=customer, reference=reference).first()
+    if order is None:
+        return None
+    deposit_settled = order.state not in {"intake", "awaiting_deposit"}
+    final_payment_settled = order.state in {"paid_awaiting_delivery", "delivered"}
+    lines = [
+        "جزئیات سفارش",
+        f"عنوان: {order.title}",
+        f"پژوهشگر: {order.researcher_name}",
+        f"وضعیت: {STATE_LABELS.get(order.state, order.state)}",
+        f"پیش‌پرداخت: {'تسویه‌شده' if deposit_settled else 'پرداخت‌نشده'}",
+        f"تسویه‌حساب: {'تسویه‌شده' if final_payment_settled else 'پرداخت‌نشده'}",
+    ]
+    if order.accepted_at is not None and order.due_at is not None:
+        lines.append(f"مهلت تحویل: {format_tehran_datetime(order.due_at)}")
+    if order.revision_confirmed_at is not None and order.revision_due_at is not None:
+        lines.append(f"مهلت اصلاحیه: {format_tehran_datetime(order.revision_due_at)}")
+    detail = {
+        "view": "order_detail",
+        "message": "\n".join(lines),
+        "order": {
+            "reference": order.reference,
+            "title": order.title,
+            "researcher_name": order.researcher_name,
+            "version": order.version,
+        },
+    }
+    buttons = []
+    if title_is_editable(order):
+        buttons.append(
+            {
+                "text": "ویرایش عنوان",
+                "action": f"edit_title:{order.reference}:{order.version}",
+            }
+        )
+    if order.state == "ready_for_final_payment":
+        buttons.append(
+            {
+                "text": "پرداخت تسویه‌حساب",
+                "action": f"pay:final_payment:{order.reference}",
+            }
+        )
+    if buttons:
+        detail["buttons"] = buttons
+    return detail

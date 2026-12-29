@@ -1,0 +1,70 @@
+import os
+import re
+from pathlib import Path
+
+from django.core.exceptions import ImproperlyConfigured
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+SECRET_KEY = os.environ["SECRET_KEY"]
+DEBUG = os.environ.get("DEBUG", "False").lower() == "true"
+ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").split(",") if host.strip()]
+
+BOT_API_TOKEN = os.environ["BOT_API_TOKEN"]
+TELEGRAM_BOT_TOKEN = os.environ["TELEGRAM_BOT_TOKEN"]
+
+_TELEGRAM_BOT_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]")
+
+
+def _validated_telegram_bot_username():
+    username = os.environ["TELEGRAM_BOT_USERNAME"]
+    if not _TELEGRAM_BOT_USERNAME_RE.fullmatch(username):
+        raise ImproperlyConfigured(
+            "TELEGRAM_BOT_USERNAME must be a valid Telegram bot username"
+        )
+    return username
+
+
+TELEGRAM_BOT_USERNAME = _validated_telegram_bot_username()
+TELEGRAM_API_BASE_URL = os.environ.get(
+    "TELEGRAM_API_BASE_URL", "https://api.telegram.org"
+)
+PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
+PUBLIC_CHANNEL_JOIN_URL = os.environ.get("PUBLIC_CHANNEL_JOIN_URL", "")
+
+INSTALLED_APPS = [
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
+    "rest_framework",
+    "access",
+    "orders",
+    "payments",
+    "referrals",
+]
+
+MIDDLEWARE = []
+
+ROOT_URLCONF = "openscience.urls"
+WSGI_APPLICATION = "openscience.wsgi.application"
+
+DATABASES = {
+    "default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": os.environ["DB_NAME"],
+        "USER": os.environ["DB_USER"],
+        "PASSWORD": os.environ["DB_PASSWORD"],
+        "HOST": os.environ["DB_HOST"],
+        "PORT": os.environ["DB_PORT"],
+    }
+}
+
+LANGUAGE_CODE = "fa"
+TIME_ZONE = "UTC"
+USE_I18N = True
+USE_TZ = True
+
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+REST_FRAMEWORK = {
+    "EXCEPTION_HANDLER": "openscience.exceptions.private_exception_handler",
+}

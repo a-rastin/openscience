@@ -1,0 +1,44 @@
+# TDD Tests
+
+| Test | Title |
+| --- | --- |
+| `spec01-ticket01-test01` | Authenticated private update resolves a Customer and returns a Persian acknowledgement |
+| `spec01-ticket01-test02` | Sender identity from message and callback returns a Persian acknowledgement |
+| `spec01-ticket01-test03` | Missing, incorrect and Telegram-only bot credentials return 401 before Customer creation |
+| `spec01-ticket01-test04` | Customer resolution is concurrency-safe and ignores form identity claims |
+| `spec01-ticket01-test05` | Malformed requests and unexpected failures return stable sanitized errors |
+| `spec01-ticket02-test01` | Public channel membership gates Customer interactions by getChatMember status |
+| `spec01-ticket02-test02` | Temporary membership uncertainty returns 503 with retry and confirmed denial returns 403 |
+| `spec01-ticket02-test03` | `/paysupport` from denial and timeout access prompts returns configured contacts without Order or payment details |
+| `spec01-ticket02-test04` | Departed Customer cannot reopen an old protected button, rejoining restores access, and payment evidence continues |
+| `spec01-ticket02-test05` | Membership denial and timeout still route incoming payment evidence and pending refund requests |
+| `spec01-ticket03-test01` | Member accesses own Order in private chat while group request returns 403 without details |
+| `spec01-ticket03-test02` | Second Customer named as researcher cannot read Order and foreign and unknown references give indistinguishable 404 |
+| `spec01-ticket03-test03` | Forwarded opaque Order action button cannot authorize an action for another Customer |
+| `spec01-ticket03-test04` | Group payment attempt returns 403 without changing Order records |
+| `spec01-ticket03-test05` | Swapping file references between Orders of the same Customer returns indistinguishable 404 without changing records |
+| `spec01-ticket03-test06` | Group callback directs to private chat without forwarding or exposing callback data |
+| `spec01-ticket03-test07` | Group payment attempt fails without queueing send or payment while `/paysupport` remains available |
+| `spec01-ticket04-test01` | Persian menu labels route shop, Order history, Wallet and prices to distinct destinations |
+| `spec01-ticket04-test02` | Configured terms and support contacts update Persian views and start menu |
+| `spec01-ticket04-test03` | Personal invitations and statistics route to Referrals while /start token keeps sender identity |
+| `spec01-ticket04-test04` | Old menu button triggers a fresh membership check and denial offers `/paysupport` without protected details |
+| `spec01-ticket04-test05` | Menu buttons route to same destinations as commands while plain string replies still render |
+| `spec01-ticket04-test06` | Denied access renders safe membership controls and menus avoid support chat or private channel links |
+| `spec01-ticket05-test05` | Leaving the channel between pages blocks next page and rejoining restores browsing |
+| `spec01-ticket05-test01` | Customer with no Orders sees a Persian empty state without pagination controls even when another Customer has Orders |
+| `spec01-ticket05-test02` | Interleaved Orders with equal timestamps paginate owner-scoped history until a last page without next |
+| `spec01-ticket05-test03` | Replaying another Customer's history cursor returns 404 and malformed cursors fail safely |
+| `spec01-ticket05-test04` | Order history lists opaque Order controls and a forwarded Order reference reveals nothing to another Customer |
+| `spec01-ticket06-test01` | Awaiting review Order shows settled Deposit and outstanding Final Payment without a delivery deadline, then shows the agreed deadline after Manager Acceptance |
+| `spec01-ticket06-test02` | Editable thesis proposal title action disappears after Manager Acceptance while stale edits return 409 with the latest version |
+| `spec01-ticket06-test03` | Ready for Final Payment Order offers payment, paid awaiting delivery hides payment and does not claim delivery, and confirmed Revision shows its own deadline |
+| `spec01-ticket06-test04` | Order detail renders Tehran Solar Hijri datetime while the stored UTC instant remains unchanged |
+| `spec01-ticket06-test05` | Reopening Order detail and invoking actions recheck membership and ownership, denying departed members and hiding foreign references behind 404 |
+| `spec01-bug01-test01` | Telegram successful payment message forwards complete payment evidence explicitly |
+| `spec01-bug01-test02` | Incoming payment evidence and refund requests are durably recorded independently of membership |
+| `spec01-bug02-test01` | Order history returns the shared button contract with an owner-scoped button for every displayed Order |
+| `spec01-bug03-test01` | Every generated Order history callback fits within Telegram's 64-byte limit |
+| `spec01-bug04-test01` | Backend error responses render safe Persian messages and recovery controls without crashing the bot handler |
+| `spec01-bug05-test01` | Personal invitation links use the configured bot username |
+| `spec01-bug05-test02` | Configured bot username is validated |

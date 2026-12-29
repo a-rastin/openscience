@@ -1,0 +1,219 @@
+import inspect
+import json
+import os
+
+from aiogram.types import (
+    CallbackQuery,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    Message,
+)
+
+from bot.backend import Backend
+
+PRIVATE_CHAT_PROMPT = (
+    "برای مشاهده سفارش و پرداخت، لطفاً در چت خصوصی ربات پیام دهید."
+)
+
+_MENU_ACTIONS = {
+    "فروشگاه": "view:shop",
+    "سفارش\u200cهای من": "view:order_history",
+    "کیف پول": "view:wallet",
+    "قیمت\u200cها": "view:prices",
+    "شرایط استفاده": "view:terms",
+    "پشتیبانی": "view:support",
+}
+
+_ERROR_MESSAGES = {
+    "order_not_found": "سفارش مورد نظر پیدا نشد.",
+    "title_locked": "امکان ویرایش عنوان این سفارش وجود ندارد.",
+    "order_version_conflict": "عنوان سفارش تغییر کرده است. لطفاً نسخه به‌روز را باز کنید.",
+    "invalid_title_edit": "عنوان سفارش معتبر نیست.",
+    "invalid_order_version": "نسخه سفارش معتبر نیست.",
+    "temporary_failure": "خطای موقت در سرور رخ داد. لطفاً دوباره تلاش کنید.",
+    "invalid_request_body": "درخواست نامعتبر است.",
+    "channel_membership_required": "برای استفاده از ربات ابتدا عضو کانال عمومی شوید.",
+    "membership_check_unavailable": "امکان بررسی عضویت کانال وجود ندارد. لطفاً دوباره تلاش کنید.",
+    "private_chat_required": PRIVATE_CHAT_PROMPT,
+}
+_DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
+
+_ACTION_BUTTON_LABELS = {
+    "return_to_main_menu": "بازگشت به منوی اصلی",
+    "open_order_detail": "مشاهده سفارش",
+    "retry_with_same_request": "تلاش دوباره",
+    "check_membership": "بررسی عضویت",
+}
+
+
+def _error_button(result: dict) -> dict | None:
+    action = result.get("action")
+    label = _ACTION_BUTTON_LABELS.get(action)
+    if label is None:
+        return None
+    callback = action
+    if action == "open_order_detail":
+        order = result.get("order")
+        reference = order.get("reference") if isinstance(order, dict) else None
+        if reference:
+            callback = f"order:{reference}"
+        else:
+            label = "سفارش‌های من"
+            callback = "view:order_history"
+    return {"text": label, "action": callback}
+
+
+def _support_message() -> str:
+    contacts = [
+        value.strip()
+        for value in (
+            os.environ.get("SUPPORT_TELEGRAM_CONTACT", ""),
+            os.environ.get("SUPPORT_EMAIL", ""),
+        )
+        if value.strip()
+    ]
+    return "پشتیبانی پرداخت:\n" + "\n".join(contacts)
+
+
+def _render(
+    result: str | dict,
+) -> tuple[str, InlineKeyboardMarkup | None]:
+    if isinstance(result, str):
+        return result, None
+    is_error = "reason" in result
+    if result.get("view") == "order_detail":
+        order = result["order"]
+        message = result.get("message") or (
+            f"جزئیات سفارش\nعنوان: {order['title']}\n"
+            f"پژوهشگر: {order.get('researcher_name', '')}"
+        )
+    elif is_error:
+        message = result.get("message") or _ERROR_MESSAGES.get(
+            result.get("reason"), _DEFAULT_ERROR_MESSAGE
+        )
+    else:
+        message = result.get("message") or _DEFAULT_ERROR_MESSAGE
+    rows: list[list[InlineKeyboardButton]] = []
+    if is_error or any(
+        key in result
+        for key in ("join_url", "button", "support_command")
+    ):
+        button = result.get("button")
+        if not isinstance(button, dict):
+            button = _error_button(result)
+        if isinstance(button, dict):
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text=button["text"],
+                        callback_data=button["action"],
+                    )
+                ]
+            )
+        if result.get("join_url"):
+            rows.append(
+                [
+                    InlineKeyboardButton(
+                        text="عضویت در کانال", url=result["join_url"]
+                    )
+                ]
+            )
+        if result.get("support_command"):
+            message = f"{message}\nپشتیبانی: {result['support_command']}"
+    else:
+        rows = [
+            [
+                InlineKeyboardButton(
+                    text=button["text"], callback_data=button["action"]
+                )
+            ]
+            for button in result.get("buttons") or []
+        ]
+    markup = InlineKeyboardMarkup(inline_keyboard=rows) if rows else None
+    return message, markup
+
+
+async def _acknowledge_payment(
+    backend: Backend, sender_id: int, kind: str, evidence: dict
+) -> str | dict:
+    parameters = list(inspect.signature(backend.acknowledge).parameters.values())
+    accepts_evidence_keyword = any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        or parameter.name == "evidence"
+        for parameter in parameters
+    )
+    if accepts_evidence_keyword:
+        return await backend.acknowledge(
+            sender_id, kind, "", evidence=evidence
+        )
+    accepts_extra_positional = any(
+        parameter.kind is inspect.Parameter.VAR_POSITIONAL
+        for parameter in parameters
+    ) or sum(
+        parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+        for parameter in parameters
+    ) >= 4
+    if accepts_extra_positional:
+        return await backend.acknowledge(sender_id, kind, "", evidence)
+    return await backend.acknowledge(
+        sender_id, kind, json.dumps(evidence, ensure_ascii=False)
+    )
+
+
+async def handle_message(message: Message, backend: Backend) -> None:
+    sender = message.from_user
+    if sender is None:
+        raise ValueError("message has no sender")
+    command = (message.text or "").split(maxsplit=1)
+    if command and command[0] == "/paysupport":
+        await message.answer(_support_message())
+        return
+    if message.chat.type != "private":
+        await message.answer(PRIVATE_CHAT_PROMPT)
+        return
+    if message.successful_payment is not None:
+        acknowledgement = await _acknowledge_payment(
+            backend,
+            sender.id,
+            "successful_payment",
+            message.successful_payment.model_dump(mode="json", exclude_none=True),
+        )
+    elif message.refunded_payment is not None:
+        acknowledgement = await _acknowledge_payment(
+            backend,
+            sender.id,
+            "refund_request",
+            message.refunded_payment.model_dump(mode="json", exclude_none=True),
+        )
+    else:
+        acknowledgement = await backend.acknowledge(
+            sender.id, "message", message.text or ""
+        )
+    text, markup = _render(acknowledgement)
+    await message.answer(text, reply_markup=markup)
+
+
+async def handle_callback(callback: CallbackQuery, backend: Backend) -> None:
+    sender = callback.from_user
+    if sender is None:
+        raise ValueError("callback has no sender")
+    if callback.message is not None and callback.message.chat.type != "private":
+        await callback.answer(PRIVATE_CHAT_PROMPT)
+        return
+    data = callback.data or ""
+    acknowledgement = await backend.acknowledge(
+        sender.id, "callback", _MENU_ACTIONS.get(data, data)
+    )
+    if isinstance(acknowledgement, str):
+        await callback.answer(acknowledgement)
+        return
+    text, markup = _render(acknowledgement)
+    if callback.message is not None:
+        await callback.answer()
+        await callback.message.answer(text, reply_markup=markup)
+    else:
+        await callback.answer(text)
