@@ -38,6 +38,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 
 ### Fixed
 - **[payments]** Incoming payment evidence was discarded by generic private-message handling and ignored payment/refund updates → bot now forwards complete payment evidence explicitly and the backend durably records it before acknowledging. (`bot/handlers.py`, `bot/backend.py`, `access/views.py`, `payments/services.py`)
+- **[access]** Order history never supplied the `orders` field the bot rendered into Order buttons, so customers could not open listed Orders → backend now returns `buttons` with one owner-scoped `order:<reference>` control per displayed Order plus the next-page control, and the bot renders that single shared contract. (`access/views.py`, `bot/handlers.py`)
 
 ### Security
 - **[access]** Reject missing, incorrect, and Telegram-only bot credentials with 401 before Customer creation; ignore form identity claims; sanitize errors and logs to exclude credentials, exceptions, and private paths. (`access/authentication.py`, `access/customers.py`, `openscience/exceptions.py`)
@@ -55,3 +56,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec01-ticket05-test01.test.ts`, `tests/tdd/spec01-ticket05-test02.test.ts`, `tests/tdd/spec01-ticket05-test03.test.ts`, `tests/tdd/spec01-ticket05-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket05-test04.py` (pytest)
 - `tests/tdd/spec01-ticket06-test01.test.ts`, `tests/tdd/spec01-ticket06-test02.test.ts`, `tests/tdd/spec01-ticket06-test03.test.ts`, `tests/tdd/spec01-ticket06-test05.test.ts` (Vitest); `tests/tdd/spec01-ticket06-test04.py` (pytest)
 - `tests/tdd/spec01-bug01-test02.test.ts` (Vitest, 25 files pass with `npx vitest run --no-file-parallelism`); `tests/tdd/spec01-bug01-test01.py` (pytest)
+- `tests/tdd/spec01-bug02-test01.test.ts` (Vitest, 26 files pass with `npx vitest run --no-file-parallelism`); `tests/tdd/spec01-ticket05-test04.py` (pytest)
