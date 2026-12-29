@@ -11,6 +11,13 @@ from access.models import UpdateInbox
 
 COMPLETED_HEADER = {"X-Telegram-Update-Status": "completed"}
 PENDING_HEADER = {"X-Telegram-Update-Status": "pending"}
+FAILED_HEADER = {"X-Telegram-Update-Status": "failed"}
+
+
+def _status_headers(status):
+    if status >= 500:
+        return FAILED_HEADER
+    return COMPLETED_HEADER
 
 
 def _has_earlier_pending(row):
@@ -51,7 +58,7 @@ def _stored_response(row):
     return Response(
         row.result,
         status=row.result_status,
-        headers=COMPLETED_HEADER,
+        headers=_status_headers(row.result_status),
     )
 
 
@@ -71,7 +78,11 @@ def _completed_response(row):
         _recheck_replay_access(row)
     except APIException as exc:
         result_status, result = _api_exception_result(exc)
-        return Response(result, status=result_status, headers=COMPLETED_HEADER)
+        return Response(
+            result,
+            status=result_status,
+            headers=_status_headers(result_status),
+        )
     return _stored_response(row)
 
 
@@ -114,6 +125,9 @@ def receive_and_process(update_id, sender_id, customer, payload, process):
                 result = _response_data(response.data)
         except APIException as exc:
             result_status, result = _api_exception_result(exc)
+
+        if result_status >= 500:
+            return Response(result, status=result_status, headers=FAILED_HEADER)
 
         row.result = result
         row.result_status = result_status
