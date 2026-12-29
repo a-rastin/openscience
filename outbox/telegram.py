@@ -10,9 +10,26 @@ class TelegramAdapter:
         self.token = token or settings.TELEGRAM_BOT_TOKEN
 
     def send_message(self, chat_id, text):
+        return self._post("sendMessage", {"chat_id": chat_id, "text": text})
+
+    def send_document(self, chat_id, document):
+        return self._post(
+            "sendDocument", {"chat_id": chat_id, "document": document}
+        )
+
+    def refund_stars(self, user_id, telegram_payment_charge_id):
+        return self._post(
+            "refundStarPayment",
+            {
+                "user_id": user_id,
+                "telegram_payment_charge_id": telegram_payment_charge_id,
+            },
+        )
+
+    def _post(self, method, payload):
         request = urllib.request.Request(
-            f"{self.base_url}/bot{self.token}/sendMessage",
-            data=json.dumps({"chat_id": chat_id, "text": text}).encode(),
+            f"{self.base_url}/bot{self.token}/{method}",
+            data=json.dumps(payload).encode(),
             headers={"Content-Type": "application/json"},
             method="POST",
         )

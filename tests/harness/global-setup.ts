@@ -120,6 +120,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   const telegramMemberships = new Map<string, Record<string, unknown>>();
   const telegramCalls: Array<{ chatId: string; userId: string }> = [];
   const telegramMessages: Array<{ chatId: string; text: string }> = [];
+  const telegramDocuments: Array<{ chatId: string; document: string }> = [];
   const celeryQueue: Array<Record<string, unknown>> = [];
   let queueUnavailable = false;
   let telegramSendDelayMs = 0;
@@ -192,6 +193,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             }
             telegramCalls.length = 0;
             telegramMessages.length = 0;
+            telegramDocuments.length = 0;
             celeryQueue.length = 0;
             queueUnavailable = false;
             telegramSendDelayMs = 0;
@@ -205,6 +207,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             send(200, {
               calls: telegramCalls,
               messages: telegramMessages,
+              documents: telegramDocuments,
               queue: celeryQueue,
             });
             return;
@@ -262,6 +265,24 @@ export default async function setup(): Promise<() => Promise<void>> {
               message_id: telegramMessages.length,
               chat: { id: Number(chatId) },
               text,
+            },
+          });
+          return;
+        }
+        if (url.pathname.endsWith("/sendDocument")) {
+          const body = request.method === "POST" ? await readRequestBody(request) : {};
+          if (telegramSendDelayMs > 0) {
+            await new Promise((resolve) => setTimeout(resolve, telegramSendDelayMs));
+          }
+          const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
+          const document = String(body.document ?? url.searchParams.get("document") ?? "");
+          telegramDocuments.push({ chatId, document });
+          send(200, {
+            ok: true,
+            result: {
+              message_id: telegramMessages.length + telegramDocuments.length,
+              chat: { id: Number(chatId) },
+              document,
             },
           });
           return;
