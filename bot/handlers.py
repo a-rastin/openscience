@@ -4,6 +4,10 @@ from aiogram.types import CallbackQuery, Message
 
 from bot.backend import Backend
 
+PRIVATE_CHAT_PROMPT = (
+    "برای مشاهده سفارش و پرداخت، لطفاً در چت خصوصی ربات پیام دهید."
+)
+
 
 def _support_message() -> str:
     contacts = [
@@ -35,6 +39,9 @@ async def handle_callback(callback: CallbackQuery, backend: Backend) -> None:
     sender = callback.from_user
     if sender is None:
         raise ValueError("callback has no sender")
+    if callback.message is not None and callback.message.chat.type != "private":
+        await callback.answer(PRIVATE_CHAT_PROMPT)
+        return
     acknowledgement = await backend.acknowledge(
         sender.id, "callback", callback.data or ""
     )
