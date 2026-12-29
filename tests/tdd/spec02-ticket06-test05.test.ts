@@ -173,6 +173,9 @@ test("Recovery after a recorded outcome finishes without another external call",
     expect(completed.rows[0].outcome).toEqual(saved.rows[0].outcome);
   } finally {
     await client.query(
+      "DELETE FROM outbox_refundportion WHERE work_id IN (SELECT id FROM outbox_outboxwork WHERE effect_key LIKE '%830605%')",
+    );
+    await client.query(
       "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%830605%'",
     );
     await client.end();

@@ -41,3 +41,35 @@ class OutboxWork(models.Model):
                 name="outbox_due_work_idx",
             ),
         ]
+
+
+class RefundPortion(models.Model):
+    STATUSES = (
+        ("pending", "Pending"),
+        ("completed", "Completed"),
+        ("uncertain", "Uncertain"),
+        ("failed", "Failed"),
+    )
+
+    work = models.ForeignKey(
+        OutboxWork,
+        on_delete=models.CASCADE,
+        related_name="refund_portions",
+    )
+    portion_key = models.CharField(max_length=255)
+    telegram_payment_charge_id = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    status = models.CharField(
+        max_length=32, choices=STATUSES, default="pending"
+    )
+    evidence = models.JSONField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["work", "portion_key"],
+                name="unique_refund_portion_per_work",
+            ),
+        ]

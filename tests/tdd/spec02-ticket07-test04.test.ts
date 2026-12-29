@@ -202,7 +202,7 @@ test("A refund timeout leaves its unresolved portion for reconciliation and leas
     expect(telegram.refunds).toHaveLength(1);
 
     const after = await client.query(
-      `SELECT status, outcome, completed_at, lease_expires_at, claim_token
+      `SELECT status, outcome, attempt_count, completed_at, lease_expires_at, claim_token
        FROM outbox_outboxwork WHERE id = $1`,
       [workId],
     );
@@ -215,6 +215,9 @@ test("A refund timeout leaves its unresolved portion for reconciliation and leas
       { portion_key: chargeId, status: "uncertain" },
     ]);
   } finally {
+    await client.query(
+      "DELETE FROM outbox_refundportion WHERE work_id IN (SELECT id FROM outbox_outboxwork WHERE effect_key LIKE '%840704%')",
+    );
     await client.query(
       "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%840704%'",
     );
