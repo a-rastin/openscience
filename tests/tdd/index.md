@@ -11,3 +11,4 @@
 | `spec01-ticket02-test02` | Temporary membership uncertainty returns 503 with retry and confirmed denial returns 403 |
 | `spec01-ticket02-test03` | `/paysupport` from denial and timeout access prompts returns configured contacts without Order or payment details |
 | `spec01-ticket02-test04` | Departed Customer cannot reopen an old protected button, rejoining restores access, and payment evidence continues |
+| `spec01-ticket02-test05` | Membership denial and timeout still route incoming payment evidence and pending refund requests |
