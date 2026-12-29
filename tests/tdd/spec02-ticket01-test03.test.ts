@@ -23,6 +23,7 @@ test("After a restart an interrupted update finishes before a later same-Custome
         Authorization: `Bearer ${state.botApiToken}`,
         "Content-Type": "application/json",
         "X-Telegram-Sender-Id": senderId,
+        "Idempotency-Key": `retry-${body.update_id ?? "read"}`,
       },
       body: JSON.stringify({
         display_name: `مشتری ${senderId}`,

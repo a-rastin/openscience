@@ -184,6 +184,31 @@ class InvalidUpdateId(APIException):
         )
 
 
+class InvalidRetryKey(APIException):
+    status_code = 400
+
+    def __init__(self, reason="missing_retry_key"):
+        super().__init__(
+            {
+                "reason": reason,
+                "action": "provide_retry_key",
+            }
+        )
+
+
+def _extract_retry_key(request):
+    raw = request.headers.get("Idempotency-Key")
+    if raw is None:
+        raw = request.headers.get("X-Retry-Key")
+    if raw is None:
+        raw = request.data.get("retry_key")
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw or len(raw) > 255:
+        raise InvalidRetryKey("invalid_retry_key")
+    return raw
+
+
 def _parse_update_id(request):
     raw = request.data.get("update_id")
     if raw is None:
@@ -271,6 +296,9 @@ def _dispatch_update(data, sender_id, customer):
                     or len(title) > 255
                 ):
                     raise InvalidTitleEdit()
+                retry_key = data.get("retry_key")
+                if not isinstance(retry_key, str) or not retry_key:
+                    raise InvalidRetryKey()
                 with transaction.atomic():
                     order = (
                         Order.objects.select_for_update()
@@ -342,10 +370,15 @@ class UpdateView(APIView):
         )
         display_name = request.data.get("display_name", "")
         update_id = _parse_update_id(request)
+        retry_key = _extract_retry_key(request)
         customer = resolve_customer(sender_id, display_name)
+        data = request.data
+        if retry_key is not None:
+            data = dict(request.data)
+            data["retry_key"] = retry_key
         if update_id is None:
-            return _dispatch_update(request.data, sender_id, customer)
-        payload = json.loads(json.dumps(dict(request.data)))
+            return _dispatch_update(data, sender_id, customer)
+        payload = json.loads(json.dumps(dict(data)))
         try:
             return receive_and_process(
                 update_id, sender_id, customer, payload, _dispatch_update

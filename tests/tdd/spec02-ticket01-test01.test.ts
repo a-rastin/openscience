@@ -17,6 +17,7 @@ test("Redelivering an update after a lost response returns the recorded title ed
         Authorization: `Bearer ${state.botApiToken}`,
         "Content-Type": "application/json",
         "X-Telegram-Sender-Id": customerId,
+        "Idempotency-Key": `retry-${body.update_id ?? "read"}`,
       },
       body: JSON.stringify({
         display_name: `مشتری ${customerId}`,
