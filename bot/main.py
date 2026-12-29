@@ -1,11 +1,10 @@
 import asyncio
 import os
 
-from aiogram import Bot, Dispatcher, Router
-from aiogram.types import CallbackQuery, Message
+from aiogram import Bot
 
 from bot.backend import HttpBackend
-from bot.handlers import handle_callback, handle_message
+from bot.poller import UpdatePoller
 
 
 async def main() -> None:
@@ -14,19 +13,12 @@ async def main() -> None:
         os.environ["BOT_API_BASE_URL"],
         os.environ["BOT_API_TOKEN"],
     )
-    router = Router()
-
-    @router.message()
-    async def on_message(message: Message) -> None:
-        await handle_message(message, backend)
-
-    @router.callback_query()
-    async def on_callback(callback: CallbackQuery) -> None:
-        await handle_callback(callback, backend)
-
-    dispatcher = Dispatcher()
-    dispatcher.include_router(router)
-    await dispatcher.start_polling(bot)
+    poller = UpdatePoller(
+        bot,
+        backend,
+        allowed_updates=["message", "callback_query", "pre_checkout_query"],
+    )
+    await poller.run_forever()
 
 
 if __name__ == "__main__":

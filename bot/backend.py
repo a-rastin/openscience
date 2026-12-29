@@ -3,6 +3,12 @@ from typing import Protocol
 import aiohttp
 
 
+class BackendResult(dict):
+    def __init__(self, *args, update_status: str | None = None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.update_status = update_status
+
+
 class Backend(Protocol):
     async def acknowledge(
         self,
@@ -10,6 +16,7 @@ class Backend(Protocol):
         kind: str,
         text: str,
         evidence: dict | None = None,
+        update_id: int | None = None,
     ) -> str | dict: ...
 
 
@@ -24,7 +31,11 @@ class HttpBackend:
         kind: str,
         text: str,
         evidence: dict | None = None,
+        update_id: int | None = None,
     ) -> str | dict:
+        body = {"kind": kind, "text": text, **(evidence or {})}
+        if update_id is not None:
+            body["update_id"] = update_id
         async with aiohttp.ClientSession() as session:
             async with session.post(
                 f"{self._base_url}/private/v1/updates/",
@@ -32,8 +43,11 @@ class HttpBackend:
                     "Authorization": f"Bearer {self._token}",
                     "X-Telegram-Sender-Id": str(sender_id),
                 },
-                json={"kind": kind, "text": text, **(evidence or {})},
+                json=body,
             ) as response:
+                update_status = response.headers.get(
+                    "X-Telegram-Update-Status"
+                )
                 try:
                     payload = await response.json()
                 except (aiohttp.ContentTypeError, ValueError):
@@ -41,4 +55,8 @@ class HttpBackend:
                     raise
                 if response.status >= 400 and not isinstance(payload, dict):
                     response.raise_for_status()
+                if isinstance(payload, dict):
+                    return BackendResult(
+                        payload, update_status=update_status or "completed"
+                    )
                 return payload

@@ -1,0 +1,124 @@
+import asyncio
+
+from aiogram import Bot
+from aiogram.types import Update
+
+from bot.backend import Backend
+from bot.handlers import (
+    handle_callback,
+    handle_message,
+    handle_pre_checkout_query,
+)
+
+
+class UpdatePoller:
+    def __init__(
+        self,
+        bot: Bot,
+        backend: Backend,
+        *,
+        poll_timeout: int = 20,
+        retry_delay: float = 0.05,
+        idle_delay: float = 0.02,
+        allowed_updates: list[str] | None = None,
+    ) -> None:
+        self.bot = bot
+        self.backend = backend
+        self.poll_timeout = poll_timeout
+        self.retry_delay = retry_delay
+        self.idle_delay = idle_delay
+        self.allowed_updates = allowed_updates
+        self._states: dict[int, str] = {}
+        self._retry_after: dict[int, float] = {}
+        self._highest_received: int | None = None
+        self._tasks: set[asyncio.Task] = set()
+
+    def next_offset(self) -> int | None:
+        unfinished = [
+            update_id
+            for update_id, state in self._states.items()
+            if state != "completed"
+        ]
+        if unfinished:
+            return min(unfinished)
+        if self._highest_received is not None:
+            return self._highest_received + 1
+        return None
+
+    async def poll_once(self, *, limit: int = 100) -> list[Update]:
+        updates = await self.bot.get_updates(
+            offset=self.next_offset(),
+            limit=limit,
+            timeout=self.poll_timeout,
+            allowed_updates=self.allowed_updates,
+        )
+        now = asyncio.get_running_loop().time()
+        to_run: list[Update] = []
+        for update in sorted(updates, key=lambda item: item.update_id):
+            update_id = update.update_id
+            if update_id not in self._states:
+                self._states[update_id] = "running"
+                if self._highest_received is None:
+                    self._highest_received = update_id
+                else:
+                    self._highest_received = max(
+                        self._highest_received, update_id
+                    )
+                to_run.append(update)
+            elif (
+                self._states[update_id] == "retry"
+                and now >= self._retry_after.get(update_id, 0)
+            ):
+                self._states[update_id] = "running"
+                to_run.append(update)
+
+        for update in to_run:
+            if update.pre_checkout_query is not None:
+                await self._process(update)
+            else:
+                task = asyncio.create_task(self._process(update))
+                self._tasks.add(task)
+                task.add_done_callback(self._tasks.discard)
+        return updates
+
+    async def _process(self, update: Update) -> None:
+        update_id = update.update_id
+        try:
+            if update.pre_checkout_query is not None:
+                result = await handle_pre_checkout_query(
+                    update.pre_checkout_query, self.backend, update_id=update_id
+                )
+            elif update.message is not None:
+                result = await handle_message(
+                    update.message, self.backend, update_id=update_id
+                )
+            elif update.callback_query is not None:
+                result = await handle_callback(
+                    update.callback_query, self.backend, update_id=update_id
+                )
+            else:
+                result = None
+        except Exception:
+            self._schedule_retry(update_id)
+            return
+
+        if getattr(result, "update_status", None) in {"pending", "failed"}:
+            self._schedule_retry(update_id)
+        else:
+            self._complete(update_id)
+
+    def _complete(self, update_id: int) -> None:
+        self._states[update_id] = "completed"
+        self._retry_after.pop(update_id, None)
+
+    def _schedule_retry(self, update_id: int) -> None:
+        self._states[update_id] = "retry"
+        self._retry_after[update_id] = (
+            asyncio.get_running_loop().time() + self.retry_delay
+        )
+
+    async def run_forever(self) -> None:
+        while True:
+            updates = await self.poll_once()
+            if updates or self._tasks:
+                await asyncio.sleep(self.idle_delay)

@@ -133,19 +133,33 @@ def _render(
     return message, markup
 
 
-async def _acknowledge_payment(
-    backend: Backend, sender_id: int, kind: str, evidence: dict
+def _is_incomplete(result) -> bool:
+    return getattr(result, "update_status", None) in {"pending", "failed"}
+
+
+async def _acknowledge(
+    backend: Backend,
+    sender_id: int,
+    kind: str,
+    text: str,
+    *,
+    evidence: dict | None = None,
+    update_id: int | None = None,
 ) -> str | dict:
     parameters = list(inspect.signature(backend.acknowledge).parameters.values())
-    accepts_evidence_keyword = any(
+    accepts_kwargs = any(
         parameter.kind is inspect.Parameter.VAR_KEYWORD
-        or parameter.name == "evidence"
         for parameter in parameters
     )
-    if accepts_evidence_keyword:
-        return await backend.acknowledge(
-            sender_id, kind, "", evidence=evidence
+    keyword_names = {
+        parameter.name
+        for parameter in parameters
+        if parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            inspect.Parameter.KEYWORD_ONLY,
         )
+    }
     accepts_extra_positional = any(
         parameter.kind is inspect.Parameter.VAR_POSITIONAL
         for parameter in parameters
@@ -157,63 +171,142 @@ async def _acknowledge_payment(
         )
         for parameter in parameters
     ) >= 4
-    if accepts_extra_positional:
-        return await backend.acknowledge(sender_id, kind, "", evidence)
-    return await backend.acknowledge(
-        sender_id, kind, json.dumps(evidence, ensure_ascii=False)
-    )
+
+    args: list = [sender_id, kind]
+    kwargs: dict = {}
+    if evidence is not None:
+        if accepts_kwargs or "evidence" in keyword_names:
+            args.append(text)
+            kwargs["evidence"] = evidence
+        elif accepts_extra_positional:
+            args.extend([text, evidence])
+        else:
+            args.append(json.dumps(evidence, ensure_ascii=False))
+    else:
+        args.append(text)
+
+    if update_id is not None:
+        if accepts_kwargs or "update_id" in keyword_names:
+            kwargs["update_id"] = update_id
+        elif any(
+            parameter.kind is inspect.Parameter.VAR_POSITIONAL
+            for parameter in parameters
+        ) or sum(
+            parameter.kind
+            in (
+                inspect.Parameter.POSITIONAL_ONLY,
+                inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            )
+            for parameter in parameters
+        ) >= 5:
+            args.append(update_id)
+    return await backend.acknowledge(*args, **kwargs)
 
 
-async def handle_message(message: Message, backend: Backend) -> None:
+async def handle_message(
+    message: Message, backend: Backend, update_id: int | None = None
+) -> str | dict | None:
     sender = message.from_user
     if sender is None:
         raise ValueError("message has no sender")
     command = (message.text or "").split(maxsplit=1)
     if command and command[0] == "/paysupport":
         await message.answer(_support_message())
-        return
+        return None
     if message.chat.type != "private":
         await message.answer(PRIVATE_CHAT_PROMPT)
-        return
+        return None
     if message.successful_payment is not None:
-        acknowledgement = await _acknowledge_payment(
+        acknowledgement = await _acknowledge(
             backend,
             sender.id,
             "successful_payment",
-            message.successful_payment.model_dump(mode="json", exclude_none=True),
+            "",
+            evidence=message.successful_payment.model_dump(
+                mode="json", exclude_none=True
+            ),
+            update_id=update_id,
         )
     elif message.refunded_payment is not None:
-        acknowledgement = await _acknowledge_payment(
+        acknowledgement = await _acknowledge(
             backend,
             sender.id,
             "refund_request",
-            message.refunded_payment.model_dump(mode="json", exclude_none=True),
+            "",
+            evidence=message.refunded_payment.model_dump(
+                mode="json", exclude_none=True
+            ),
+            update_id=update_id,
         )
     else:
-        acknowledgement = await backend.acknowledge(
-            sender.id, "message", message.text or ""
+        acknowledgement = await _acknowledge(
+            backend, sender.id, "message", message.text or "", update_id=update_id
         )
+    if _is_incomplete(acknowledgement):
+        return acknowledgement
     text, markup = _render(acknowledgement)
     await message.answer(text, reply_markup=markup)
+    return acknowledgement
 
 
-async def handle_callback(callback: CallbackQuery, backend: Backend) -> None:
+async def handle_callback(
+    callback: CallbackQuery, backend: Backend, update_id: int | None = None
+) -> str | dict | None:
     sender = callback.from_user
     if sender is None:
         raise ValueError("callback has no sender")
     if callback.message is not None and callback.message.chat.type != "private":
         await callback.answer(PRIVATE_CHAT_PROMPT)
-        return
+        return None
     data = callback.data or ""
-    acknowledgement = await backend.acknowledge(
-        sender.id, "callback", _MENU_ACTIONS.get(data, data)
+    acknowledgement = await _acknowledge(
+        backend,
+        sender.id,
+        "callback",
+        _MENU_ACTIONS.get(data, data),
+        update_id=update_id,
     )
+    if _is_incomplete(acknowledgement):
+        return acknowledgement
     if isinstance(acknowledgement, str):
         await callback.answer(acknowledgement)
-        return
+        return acknowledgement
     text, markup = _render(acknowledgement)
     if callback.message is not None:
         await callback.answer()
         await callback.message.answer(text, reply_markup=markup)
     else:
         await callback.answer(text)
+    return acknowledgement
+
+
+async def handle_pre_checkout_query(
+    query, backend: Backend, update_id: int | None = None
+) -> str | dict | None:
+    sender = query.from_user
+    evidence = query.model_dump(mode="json", exclude_none=True)
+    try:
+        acknowledgement = await _acknowledge(
+            backend,
+            sender.id,
+            "pre_checkout_query",
+            "",
+            evidence=evidence,
+            update_id=update_id,
+        )
+    except Exception:
+        await query.bot.answer_pre_checkout_query(
+            query.id, ok=False, error_message="خطای موقت در بررسی پرداخت."
+        )
+        return None
+    ok = True
+    if isinstance(acknowledgement, dict):
+        if "ok" in acknowledgement:
+            ok = bool(acknowledgement["ok"])
+        elif _is_incomplete(acknowledgement) or "reason" in acknowledgement:
+            ok = False
+    error_message = None if ok else "پرداخت قابل تایید نیست."
+    await query.bot.answer_pre_checkout_query(
+        query.id, ok=ok, error_message=error_message
+    )
+    return acknowledgement
