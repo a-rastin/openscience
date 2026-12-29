@@ -1,3 +1,5 @@
+import inspect
+import json
 import os
 
 from aiogram.types import (
@@ -95,6 +97,37 @@ def _render(
     return message, markup
 
 
+async def _acknowledge_payment(
+    backend: Backend, sender_id: int, kind: str, evidence: dict
+) -> str | dict:
+    parameters = list(inspect.signature(backend.acknowledge).parameters.values())
+    accepts_evidence_keyword = any(
+        parameter.kind is inspect.Parameter.VAR_KEYWORD
+        or parameter.name == "evidence"
+        for parameter in parameters
+    )
+    if accepts_evidence_keyword:
+        return await backend.acknowledge(
+            sender_id, kind, "", evidence=evidence
+        )
+    accepts_extra_positional = any(
+        parameter.kind is inspect.Parameter.VAR_POSITIONAL
+        for parameter in parameters
+    ) or sum(
+        parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
+        for parameter in parameters
+    ) >= 4
+    if accepts_extra_positional:
+        return await backend.acknowledge(sender_id, kind, "", evidence)
+    return await backend.acknowledge(
+        sender_id, kind, json.dumps(evidence, ensure_ascii=False)
+    )
+
+
 async def handle_message(message: Message, backend: Backend) -> None:
     sender = message.from_user
     if sender is None:
@@ -106,9 +139,24 @@ async def handle_message(message: Message, backend: Backend) -> None:
     if message.chat.type != "private":
         await message.answer(PRIVATE_CHAT_PROMPT)
         return
-    acknowledgement = await backend.acknowledge(
-        sender.id, "message", message.text or ""
-    )
+    if message.successful_payment is not None:
+        acknowledgement = await _acknowledge_payment(
+            backend,
+            sender.id,
+            "successful_payment",
+            message.successful_payment.model_dump(mode="json", exclude_none=True),
+        )
+    elif message.refunded_payment is not None:
+        acknowledgement = await _acknowledge_payment(
+            backend,
+            sender.id,
+            "refund_request",
+            message.refunded_payment.model_dump(mode="json", exclude_none=True),
+        )
+    else:
+        acknowledgement = await backend.acknowledge(
+            sender.id, "message", message.text or ""
+        )
     text, markup = _render(acknowledgement)
     await message.answer(text, reply_markup=markup)
 
