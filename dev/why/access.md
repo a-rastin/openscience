@@ -89,3 +89,79 @@ A file callback must match both the Order reference and the file reference to th
 **Reason:** checking only that the Customer owns both Orders would accept a valid file reference attached to the wrong Order. Matching the file to its owning Order keeps opaque callback pairs consistent.
 
 **Rejected alternative:** authorize file callbacks only by the Customer's ownership of all referenced Orders. Rejected because swapped file references between the same Customer's Orders would pass authorization.
+
+## Persian navigation served by the Access backend as structured payloads
+
+**Id:** a4ba9cff-0f09-4ddb-9d76-aafa19b6da78
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** spec-01 implementation decisions; ticket-04 acceptance criteria; commits 52673b5..8262764
+**Revisit when:** another chat transport replaces the aiogram bot, or a view must fetch data directly from another owning module in the bot
+
+Commands (`/start`, `/purchase`, `/subscriptions`, `/wallet`, `/price`, `/terms`, `/support`, and `/start <token>`) and `view:*` callbacks are routed in the private update endpoint, which returns structured view payloads (message, buttons, or view-specific fields) for the aiogram adapter to render. Menu labels, button actions, and command destinations are defined by the backend rather than constructed in the bot.
+
+**Reason:** spec-01 establishes the single aiogram long poller and private DRF interface, with only the backend and workers accessing PostgreSQL and private files; ticket-04 requires commands and buttons to pass the same access checks and use owning-module interfaces. Routing every entry point through one authenticated endpoint keeps membership, private-chat, and ownership checks in one place, including on old buttons. Returning one structured payload shape for the adapter is inferred from the ticket-04 implementation rather than stated verbatim in the spec.
+
+**Rejected alternative:** build the menu and view text inside the aiogram handler or add separate public endpoints per view. Rejected because bot-local views would bypass the shared membership gate and duplicate owning-module data, while separate endpoints would spread access checks across routes.
+
+## Terms and `/support` read one Access configuration row while `/paysupport` stays local
+
+**Id:** c9b94782-ea53-432f-92ec-9fbefcfa5c34
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-04 acceptance criteria and configuration scenario; commits 450747b, 6806035
+**Revisit when:** `/support` and `/paysupport` need to share one contact source, or configuration gains a Manager-facing editing interface
+
+`access.Configuration` is a single row (`pk=1`, seeded by migration) storing terms plus Telegram and email support contacts. `/terms`, `/support`, and their menu views read that row on each request. `/paysupport` continues to answer in the bot from environment contacts.
+
+**Reason:** ticket-04 requires changing configuration to change the displayed terms and contacts; the acceptance scenario updates the database row directly and expects the next request to show the new values. Keeping the row in Access lets the authenticated backend own the displayed values in one place. Keeping `/paysupport` local preserves payment help during membership denial or backend failure, as recorded above; unifying the two contact sources is deferred. The database-row choice over environment variables is inferred from the scenario and implementation.
+
+**Rejected alternative:** keep terms and support contacts in bot environment variables alongside `/paysupport`, or introduce a multi-row key/value settings table. Environment configuration was not chosen because it puts display text in the bot adapter and changes outside the backend; a multi-row table was unnecessary for a single current terms and contact set.
+
+## Structured denial payloads keep join, check and `/paysupport` controls renderable
+
+**Id:** 5ff79c37-959b-4fdb-9cb0-be17e12d85f1
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-01 implementation decisions; ticket-04 acceptance criteria; commits 8210c7f, 7a6f2bc, 8262764
+**Revisit when:** denial handling moves to Telegram-native flows or the bot HTTP adapter changes its error contract
+
+The membership-denial payload includes `reason`, `action`, `join_url`, `button`, and `support_command: "/paysupport"`. The bot HTTP adapter parses JSON before raising HTTP errors and returns structured dict payloads even for 4xx and 5xx responses; the aiogram adapter renders the join-link button, fresh-check button, and support command, and sends structured callback replies as a new message rather than an `answerCallbackQuery` toast.
+
+**Reason:** a denied Customer must see the configured join link, a fresh membership check, and reachable payment help without exposing protected information, while access policy stays owned by Access. Raising on HTTP errors before parsing would discard the denial and retry payloads, and Telegram callback answers cannot carry inline keyboards, so structured controls need a message reply.
+
+**Rejected alternative:** let the bot hardcode denial and support text, call `raise_for_status()` before reading the response body, or deliver structured views only through callback-answer text. Rejected because the bot would duplicate Access policy, lose the denial controls on 403/503, or omit the join and fresh-check buttons.
+
+## Legacy Persian menu labels translated at the bot seam
+
+**Id:** 41d444d8-0f73-4f06-83e1-4978eb5017e4
+**Type:** workaround
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-04 acceptance criteria and aiogram scenarios; commits c85896d, 8187160
+**Revisit when:** old Persian-label menu buttons are no longer retained in Telegram chats
+
+`handle_callback` maps the Persian menu labels (shop, order history, Wallet, prices, terms, support) to the same `view:*` actions used by new menu buttons before forwarding to the backend.
+
+**Reason:** inline keyboards already delivered to Telegram chats keep their old callback data; ticket-04 requires old menu buttons to trigger a fresh membership check. Mapping the labels routes old presses through the backend gate instead of letting them fall through as unknown actions. The retention constraint is inferred from Telegram behavior and the ticket-04 scenario.
+
+**Rejected alternative:** accept only `view:*` callback data or rely on updating previously sent messages. Rejected because the bot cannot retroactively rewrite keyboards already stored in Telegram clients.
+
+## Referrals serves ticket-04 views with spec-07 rules deferred
+
+**Id:** 460a1033-bd57-45a5-8534-5e1e0e133442
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** ticket-04 acceptance criteria; spec-07 implementation decisions; commits 7d77cc0, 9b758f2, 623a4ad
+**Revisit when:** spec-07 implements attribution serialization, eligibility cutoffs and reward settlement, or another spec needs Referrals interfaces
+
+A minimal `referrals` app provides stable personal invitation links, invited Customer counts, reward totals, and `/start <token>` attribution by creating Referrals records; ticket-04 routes invitations and statistics to its services and records the inviter without changing the sender's Customer identity. Spec-07 rules — first-Deposit cutoff, cycle and late-attribution rejection beyond the basic self-link guard, replacement links, and 100-Star reward granting during Final Payment settlement — are not implemented in ticket-04.
+
+**Reason:** ticket-04 only needs the navigation entry points and the owning module's interface, while ticket-04 explicitly leaves business rules to the corresponding specs and spec-07 owns invitation eligibility, settlement integration, and race scenarios. Implementing those rules early would mix specs and preempt spec-07's concurrency design.
+
+**Rejected alternative:** place Referrals logic in Access navigation code or implement full spec-07 attribution and reward rules in ticket-04. Rejected because spec-07 assigns those rules to the Referrals module and its settlement integration and race scenarios.
