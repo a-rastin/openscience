@@ -29,6 +29,9 @@ async def handle_message(message: Message, backend: Backend) -> None:
     if command and command[0] == "/paysupport":
         await message.answer(_support_message())
         return
+    if message.chat.type != "private":
+        await message.answer(PRIVATE_CHAT_PROMPT)
+        return
     acknowledgement = await backend.acknowledge(
         sender.id, "message", message.text or ""
     )
