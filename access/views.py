@@ -26,10 +26,10 @@ class UpdateView(APIView):
             request.headers.get("X-Telegram-Sender-Id")
         )
         customer = resolve_customer(sender_id, request.data.get("display_name", ""))
-        require_channel_membership(sender_id)
         require_private_chat(request.data.get("chat_type"))
         kind = request.data.get("kind")
         if kind not in {"successful_payment", "refund_request"}:
+            require_channel_membership(sender_id)
             if kind == "callback":
                 text = request.data.get("text", "")
                 action, separator, referenced = text.partition(":")
