@@ -64,6 +64,7 @@ One line per topic file; load only the topics needed.
 ## T
 
 ## U
+- [updates.md](updates.md): durable Telegram update inbox, per-Customer ordering, synchronous pre-checkout bypass, and poll-offset gating.
 
 ## V
 

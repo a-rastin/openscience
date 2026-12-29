@@ -35,6 +35,12 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[test]** Five ticket-06 scenarios covering awaiting-review detail and accepted deadline, title edit lock and version conflicts, payment action availability and Revision deadline, aiogram Tehran Solar Hijri formatting, and membership/ownership rechecks. (`tests/tdd/`)
 - **[payments]** Payments module with durable incoming `successful_payment` and `refund_request` event records, recorded before acknowledgement and independently of channel membership while preserving complete evidence. (`payments/models.py`, `payments/services.py`, `payments/migrations/0001_initial.py`, `access/views.py`, `openscience/settings.py`)
 - **[bot]** Explicit Telegram `successful_payment` forwarding as kind `successful_payment` and `refunded_payment` as `refund_request` without exposing evidence in replies. (`bot/handlers.py`, `bot/backend.py`)
+- **[access]** Durable Telegram update inbox keyed by unique update ID that stores results for replay and preserves per-Customer ordering, returning 202 `pending` for later updates while an earlier same-Customer update is unfinished. (`access/models.py`, `access/migrations/0004_updateinbox.py`, `access/inbox.py`, `access/views.py`)
+- **[bot]** Single aiogram update poller that forwards update IDs and senders to the private HTTP endpoint, advances the Telegram offset only through durably completed updates, processes updates concurrently, and routes pre-checkout queries synchronously. (`bot/poller.py`, `bot/handlers.py`, `bot/backend.py`, `bot/main.py`)
+- **[test]** Six spec-02 ticket-01 scenarios covering durable replay, failed transactions, restart ordering across Customers, poller offsets, stalled transfers, and synchronous pre-checkout, plus a harness restart control. (`tests/harness/global-setup.ts`, `tests/tdd/`)
+
+### Changed
+- **[bot]** Replaced `aiogram.Dispatcher` polling with the explicit `UpdatePoller` so unfinished updates can hold the Telegram offset while other activity continues. (`bot/main.py`, `bot/poller.py`)
 
 ### Fixed
 - **[payments]** Incoming payment evidence was discarded by generic private-message handling and ignored payment/refund updates → bot now forwards complete payment evidence explicitly and the backend durably records it before acknowledging. (`bot/handlers.py`, `bot/backend.py`, `access/views.py`, `payments/services.py`)
@@ -63,3 +69,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec01-bug03-test01.test.ts` (Vitest, passes with `spec01-ticket05-test02.test.ts`, `spec01-ticket05-test03.test.ts`, and `spec01-bug02-test01.test.ts`); full `npx vitest run --no-file-parallelism` has a pre-existing unrelated failure in `tests/tdd/spec01-ticket05-test01.test.ts` due to a Telegram ID collision with `tests/tdd/spec01-ticket03-test04.test.ts`
 - `tests/tdd/spec01-bug04-test01.py` (pytest, `1 passed`)
 - `tests/tdd/spec01-bug05-test01.test.ts` (Vitest, `1 passed`); `tests/tdd/spec01-bug05-test02.py` (pytest, `1 passed`, with `spec01-ticket01-test05.py` and `spec01-ticket06-test04.py` also passing: `3 passed`)
+- `tests/tdd/spec02-ticket01-test01.test.ts`, `tests/tdd/spec02-ticket01-test02.test.ts`, `tests/tdd/spec02-ticket01-test03.test.ts`, `tests/tdd/spec02-ticket01-test06.test.ts` (Vitest, `4 passed`); `tests/tdd/spec02-ticket01-test04.py`, `tests/tdd/spec02-ticket01-test05.py` (pytest, `2 passed`)
