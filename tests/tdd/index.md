@@ -27,3 +27,4 @@
 | `spec01-ticket04-test06` | Denied access renders safe membership controls and menus avoid support chat or private channel links |
 | `spec01-ticket05-test01` | Customer with no Orders sees a Persian empty state without pagination controls even when another Customer has Orders |
 | `spec01-ticket05-test02` | Interleaved Orders with equal timestamps paginate owner-scoped history until a last page without next |
+| `spec01-ticket05-test03` | Replaying another Customer's history cursor returns 404 and malformed cursors fail safely |
