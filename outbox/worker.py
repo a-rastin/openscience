@@ -4,9 +4,20 @@ from datetime import timedelta
 from django.conf import settings
 from django.db import transaction
 
+from access.membership import (
+    ChannelMembershipRequired,
+    require_channel_membership,
+)
+from orders.models import Order
 from outbox import clock
 from outbox.models import OutboxWork
 from outbox.telegram import TelegramAdapter
+
+RELEASE_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
+
+
+class WorkSkipped(Exception):
+    pass
 
 
 def claim_work(work_id, *, now=None, lease_seconds=None):
@@ -16,7 +27,7 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
     token = secrets.token_hex(16)
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
-        if work.completed_at is not None:
+        if work.completed_at is not None or work.status != "pending":
             return None, work
         if (
             work.claim_token
@@ -33,7 +44,11 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
 def record_work_outcome(work_id, *, token, outcome):
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
-        if work.completed_at is not None or work.claim_token != token:
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
             return None
         work.outcome = outcome
         work.save(update_fields=["outcome"])
@@ -43,16 +58,70 @@ def record_work_outcome(work_id, *, token, outcome):
 def complete_work(work_id, *, token, now):
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
-        if work.completed_at is not None or work.claim_token != token:
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
             return work
         if work.outcome is None:
             raise ValueError("cannot complete work without an outcome")
+        work.status = "completed"
         work.attempt_count += 1
         work.completed_at = now
         work.lease_expires_at = None
         work.claim_token = None
         work.save(
             update_fields=[
+                "status",
+                "attempt_count",
+                "completed_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        return work
+
+
+def _check_eligibility(work):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    reference = payload.get("order_reference") or payload.get("reference")
+    order = None
+    if isinstance(reference, str) and reference:
+        order = Order.objects.filter(reference=reference).first()
+        if order is None or order.version != work.target_version:
+            raise WorkSkipped("target_version_changed")
+    if work.work_type == "file_release":
+        if order is None or order.state not in RELEASE_ELIGIBLE_STATES:
+            raise WorkSkipped("release_ineligible")
+        telegram_id = payload.get("telegram_id")
+        if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+            telegram_id = order.customer.telegram_id
+        try:
+            require_channel_membership(telegram_id)
+        except ChannelMembershipRequired:
+            raise WorkSkipped("release_ineligible")
+
+
+def _record_skipped(work_id, *, token, reason, now):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return work
+        work.status = "skipped"
+        work.outcome = {"state": "skipped", "reason": reason}
+        work.attempt_count += 1
+        work.completed_at = now
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "status",
+                "outcome",
                 "attempt_count",
                 "completed_at",
                 "lease_expires_at",
@@ -67,6 +136,14 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
     token, work = claim_work(work_id, now=now)
     if token is None:
         return work
+    if work.outcome is not None:
+        return complete_work(work_id, token=token, now=now)
+    try:
+        _check_eligibility(work)
+    except WorkSkipped as skipped:
+        return _record_skipped(
+            work_id, token=token, reason=str(skipped), now=now
+        )
     if work.work_type not in {"notification", "file_release"}:
         raise ValueError(f"unsupported work type: {work.work_type}")
 

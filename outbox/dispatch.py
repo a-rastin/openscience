@@ -16,7 +16,11 @@ def lease_due_work(*, now=None, lease_seconds=None, limit=100):
     with transaction.atomic():
         rows = list(
             OutboxWork.objects.select_for_update(skip_locked=True)
-            .filter(completed_at__isnull=True, next_retry_at__lte=now)
+            .filter(
+                status="pending",
+                completed_at__isnull=True,
+                next_retry_at__lte=now,
+            )
             .filter(Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lte=now))
             .order_by("next_retry_at", "id")[:limit]
         )

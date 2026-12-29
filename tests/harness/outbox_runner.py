@@ -43,6 +43,7 @@ class HttpQueue:
 
 def _example(args):
     payload = json.loads(args.payload)
+    payload.setdefault("order_reference", args.order_reference)
     try:
         with transaction.atomic():
             order = Order.objects.select_for_update().get(

@@ -371,6 +371,7 @@ def _dispatch_update(data, sender_id, customer):
                             ),
                             target_version=order.version,
                             payload={
+                                "order_reference": order.reference,
                                 "customer_id": customer.id,
                                 "telegram_id": customer.telegram_id,
                                 "text": (

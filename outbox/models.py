@@ -10,8 +10,17 @@ class OutboxWork(models.Model):
         ("file_release", "File release"),
         ("refund", "Refund"),
     )
+    STATUSES = (
+        ("pending", "Pending"),
+        ("completed", "Completed"),
+        ("uncertain", "Uncertain"),
+        ("skipped", "Skipped"),
+    )
 
     work_type = models.CharField(max_length=32, choices=WORK_TYPES)
+    status = models.CharField(
+        max_length=32, choices=STATUSES, default="pending"
+    )
     effect_key = models.CharField(max_length=255, unique=True)
     target_version = models.PositiveIntegerField()
     payload = models.JSONField(default=dict)
