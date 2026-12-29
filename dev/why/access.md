@@ -165,3 +165,18 @@ A minimal `referrals` app provides stable personal invitation links, invited Cus
 **Reason:** ticket-04 only needs the navigation entry points and the owning module's interface, while ticket-04 explicitly leaves business rules to the corresponding specs and spec-07 owns invitation eligibility, settlement integration, and race scenarios. Implementing those rules early would mix specs and preempt spec-07's concurrency design.
 
 **Rejected alternative:** place Referrals logic in Access navigation code or implement full spec-07 attribution and reward rules in ticket-04. Rejected because spec-07 assigns those rules to the Referrals module and its settlement integration and race scenarios.
+
+## Order history uses signed owner-bound keyset cursors
+
+**Id:** 2b21aab4-7868-402e-8a12-3c15abe49c40
+**Type:** decision
+**Status:** active
+**Evidence:** inferred
+**Source:** ticket-05 acceptance criteria; commits 39a3648, a6b5b33, 6eb9953
+**Revisit when:** Order history needs jump-to-page navigation, Order ordering changes, or history moves beyond the single bot endpoint
+
+Order history pages newest-first by `created_at` then `pk`. The next-page button carries a Django `signing` token containing `customer_id`, `created_at`, and `order_id`; later pages filter strictly after that `(created_at, pk)` pair for the owning Customer, and foreign, tampered, or malformed cursors raise the same safe `order_not_found` 404 used for unknown Order references.
+
+**Reason:** equal timestamps across a page break need a tie-break beyond `created_at` so traversing all pages returns each owned Order exactly once. Binding the cursor to `customer_id` inside the signature and failing closed on decode prevents another Customer from replaying a cursor and prevents malformed input from falling back to an unrestricted query; the ticket criteria confirm the ownership and fail-safe behavior. Reusing the safe 404 keeps cursor and Order existence indistinguishable. The keyset tie-break and signing mechanism are inferred from the implementation rather than stated verbatim in the criteria.
+
+**Rejected alternative:** offset or page-number pagination, or an unsigned cursor. Rejected because offset pages can duplicate or skip Orders when timestamps tie or rows interleave, and an unsigned cursor can be forged or replayed across Customers.
