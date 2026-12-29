@@ -5,6 +5,8 @@ from django.utils import timezone
 from rest_framework.exceptions import APIException
 from rest_framework.response import Response
 
+from access.chat import require_private_chat
+from access.membership import require_channel_membership
 from access.models import UpdateInbox
 
 COMPLETED_HEADER = {"X-Telegram-Update-Status": "completed"}
@@ -53,6 +55,26 @@ def _stored_response(row):
     )
 
 
+def _recheck_replay_access(row):
+    require_private_chat(row.payload.get("chat_type"))
+    if row.payload.get("kind") in {
+        "successful_payment",
+        "refund_request",
+        "pre_checkout_query",
+    }:
+        return
+    require_channel_membership(row.sender_id)
+
+
+def _completed_response(row):
+    try:
+        _recheck_replay_access(row)
+    except APIException as exc:
+        result_status, result = _api_exception_result(exc)
+        return Response(result, status=result_status, headers=COMPLETED_HEADER)
+    return _stored_response(row)
+
+
 def _receive(update_id, sender_id, customer, payload):
     try:
         with transaction.atomic():
@@ -69,12 +91,12 @@ def _receive(update_id, sender_id, customer, payload):
 def receive_and_process(update_id, sender_id, customer, payload, process):
     inbox_row = _receive(update_id, sender_id, customer, payload)
     if inbox_row.completed_at is not None:
-        return _stored_response(inbox_row)
+        return _completed_response(inbox_row)
 
     with transaction.atomic():
         row = UpdateInbox.objects.select_for_update().get(pk=inbox_row.pk)
         if row.completed_at is not None:
-            return _stored_response(row)
+            return _completed_response(row)
         if row.payload.get("kind") != "pre_checkout_query":
             if _has_earlier_pending(row):
                 return _pending_response(row)
