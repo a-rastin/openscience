@@ -8,12 +8,15 @@ from access.customers import parse_telegram_sender_id, resolve_customer
 from access.membership import require_channel_membership
 from access.models import Configuration
 from orders.models import FileReference, Order
+from referrals import services as referrals
 
 MENU_BUTTONS = [
     {"text": "فروشگاه", "action": "view:shop"},
     {"text": "سفارش‌های من", "action": "view:order_history"},
     {"text": "کیف پول", "action": "view:wallet"},
     {"text": "قیمت‌ها", "action": "view:prices"},
+    {"text": "دعوت‌ها", "action": "view:invitations"},
+    {"text": "آمار دعوت", "action": "view:statistics"},
     {"text": "شرایط استفاده", "action": "view:terms"},
     {"text": "پشتیبانی", "action": "view:support"},
 ]
@@ -79,6 +82,10 @@ class UpdateView(APIView):
                 action, separator, referenced = text.partition(":")
                 if separator:
                     if action == "view":
+                        if referenced == "invitations":
+                            return Response(referrals.personal_invitations(customer))
+                        if referenced == "statistics":
+                            return Response(referrals.statistics(customer))
                         if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
                             return view_response(referenced)
                         raise OrderNotFound()
@@ -115,7 +122,10 @@ class UpdateView(APIView):
                     raise OrderNotFound()
         if kind == "message":
             text = request.data.get("text", "")
-            if text == "/start":
+            if text == "/start" or text.startswith("/start "):
+                token = text[len("/start "):].strip() if text.startswith("/start ") else ""
+                if token:
+                    referrals.attribute_invitation(token, customer)
                 return Response(
                     {
                         "view": "menu",
