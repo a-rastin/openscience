@@ -30,3 +30,4 @@
 | `spec01-ticket05-test02` | Interleaved Orders with equal timestamps paginate owner-scoped history until a last page without next |
 | `spec01-ticket05-test03` | Replaying another Customer's history cursor returns 404 and malformed cursors fail safely |
 | `spec01-ticket05-test04` | Order history lists opaque Order controls and a forwarded Order reference reveals nothing to another Customer |
+| `spec01-ticket06-test01` | Awaiting review Order shows settled Deposit and outstanding Final Payment without a delivery deadline, then shows the agreed deadline after Manager Acceptance |
