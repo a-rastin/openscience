@@ -39,3 +39,8 @@ class Quote(models.Model):
                 name="quote_duration_positive",
             ),
         ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Quote is immutable")
+        return super().save(*args, **kwargs)

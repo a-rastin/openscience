@@ -30,6 +30,22 @@ class PaymentObligation(models.Model):
             ),
         ]
 
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            existing = (
+                type(self)
+                .objects.filter(pk=self.pk)
+                .values("quote_id", "kind", "amount")
+                .first()
+            )
+            if existing is not None and (
+                existing["quote_id"] != self.quote_id
+                or existing["kind"] != self.kind
+                or existing["amount"] != self.amount
+            ):
+                raise ValueError("Payment obligation terms are immutable")
+        return super().save(*args, **kwargs)
+
 
 class PaymentEvent(models.Model):
     customer = models.ForeignKey("access.Customer", on_delete=models.CASCADE)
