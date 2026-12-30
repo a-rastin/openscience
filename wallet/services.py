@@ -34,6 +34,13 @@ class CreditReservation:
     stars_due: int
 
 
+@dataclass(frozen=True)
+class CreditRelease:
+    attempt_reference: str
+    released: int
+    balance: WalletBalance
+
+
 class InvalidGrant(ValueError):
     pass
 
@@ -494,6 +501,39 @@ def reserve_installment_credit(
                 "attempt_reference already belongs to a different installment"
             )
         return _reservation_result(existing)
+
+
+def release_installment_credit(customer, attempt_reference):
+    attempt_reference = _validate_attempt_reference(attempt_reference)
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        reservation = (
+            WalletReservation.objects.select_for_update()
+            .filter(attempt_reference=attempt_reference)
+            .first()
+        )
+        if reservation is None:
+            raise InvalidReservation("reservation not found")
+        if reservation.customer_id != locked.pk:
+            raise ReservationConflict(
+                "attempt_reference belongs to a different customer"
+            )
+        allocations = list(
+            WalletAllocation.objects.select_for_update().filter(
+                grant__customer=locked,
+                attempt_reference=attempt_reference,
+                status="allocated",
+            )
+        )
+        released = sum(allocation.amount for allocation in allocations)
+        WalletAllocation.objects.filter(
+            pk__in=[allocation.pk for allocation in allocations]
+        ).update(status="released")
+        return CreditRelease(
+            attempt_reference=attempt_reference,
+            released=released,
+            balance=wallet_balance(locked),
+        )
 
 
 def wallet_view(customer):

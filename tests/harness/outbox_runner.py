@@ -186,6 +186,37 @@ def _wallet_reserve(args):
         return 2
 
 
+def _wallet_release(args):
+    from access.models import Customer
+    from wallet.services import (
+        InvalidReservation,
+        ReservationConflict,
+        release_installment_credit,
+    )
+
+    payload = json.loads(args.payload)
+    try:
+        customer = Customer.objects.get(telegram_id=int(payload["telegram_id"]))
+        result = release_installment_credit(
+            customer,
+            payload["attempt_reference"],
+        )
+        print(
+            json.dumps(
+                {
+                    "attempt_reference": result.attempt_reference,
+                    "released": result.released,
+                    "available": result.balance.available,
+                    "allocated": result.balance.allocated,
+                }
+            )
+        )
+        return 0
+    except (InvalidReservation, ReservationConflict) as error:
+        print(json.dumps({"error": type(error).__name__, "message": str(error)}))
+        return 2
+
+
 def _manager_session(args):
     from django.contrib.auth import get_user_model
     from django.contrib.sessions.backends.db import SessionStore
@@ -255,6 +286,10 @@ def main():
     wallet_reserve = subparsers.add_parser("wallet-reserve")
     wallet_reserve.add_argument("--payload", required=True)
     wallet_reserve.set_defaults(handler=_wallet_reserve)
+
+    wallet_release = subparsers.add_parser("wallet-release")
+    wallet_release.add_argument("--payload", required=True)
+    wallet_release.set_defaults(handler=_wallet_release)
 
     manager_session = subparsers.add_parser("manager-session")
     manager_session.add_argument("--username", required=True)
