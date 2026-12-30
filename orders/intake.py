@@ -55,7 +55,14 @@ OFFERING_STEPS = {
         "other_researchers",
     ],
     "proposal_editing": ["proposal", "comments"],
-    "thesis": ["university", "degree", "major", "proposal", "findings"],
+    "thesis": [
+        "university",
+        "degree",
+        "major",
+        "proposal",
+        "findings",
+        "findings_file",
+    ],
     "thesis_editing": ["thesis", "comments"],
     "paper": ["source_type", "source"],
 }
@@ -90,6 +97,15 @@ STEP_DEFS = {
     "findings": {
         "kind": "choice",
         "prompt": "آیا فصل یافته‌های پایان‌نامه شما نوشته شده است؟",
+        "options": "yes_no",
+    },
+    "findings_file": {
+        "kind": "file",
+        "prompt": "فایل فصل یافته‌ها را ارسال کنید.",
+    },
+    "data": {
+        "kind": "choice",
+        "prompt": "آیا داده‌های مطالعه شما آماده می‌باشد؟",
         "options": "yes_no",
     },
     "thesis": {"kind": "file", "prompt": "فایل پایان‌نامه خود را بارگذاری کنید"},
@@ -311,7 +327,16 @@ def resume_intake(customer, reference):
     return intake_view(draft)
 
 
-def _next_step(draft, step):
+def _next_step(draft, step, value=None):
+    if draft.offering == "thesis":
+        if step == "findings":
+            return "findings_file" if value == "yes" else "data"
+        if step == "findings_file":
+            return None
+        if step == "data":
+            return "data_file" if value == "yes" else "consent"
+        if step == "data_file":
+            return None
     steps = OFFERING_STEPS[draft.offering]
     position = steps.index(step)
     if position + 1 < len(steps):
@@ -393,6 +418,11 @@ def _validate_answer(draft, step, answer, file_reference=None):
                 if value in {key, label}:
                     return key
             raise ValueError("unknown source type")
+        if step in {"findings", "data"}:
+            for key, label in (("yes", "بله"), ("no", "خیر")):
+                if value in {key, label}:
+                    return key
+            raise ValueError("unknown yes/no choice")
         raise ValueError("unknown choice step")
     raise ValueError("unsupported answer kind")
 
@@ -464,7 +494,7 @@ def answer_intake(
             elif step == "main_researcher":
                 draft.order.researcher_name = value
                 draft.order.save(update_fields=["researcher_name"])
-            next_step = _next_step(draft, step)
+            next_step = _next_step(draft, step, value)
             if next_step is None:
                 draft.status = "completed"
                 draft.current_step = "completed"

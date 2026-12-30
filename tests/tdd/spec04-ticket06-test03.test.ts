@@ -322,7 +322,7 @@ test("Thesis findings yes requires a findings file, skips data and completes wit
       [reference],
     );
     expect(stored.rows).toEqual([
-      { status: "completed", intake_completed: true, answers: 5 },
+      { status: "completed", intake_completed: true, answers: 6 },
     ]);
   } finally {
     await client.end();
