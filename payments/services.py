@@ -578,6 +578,28 @@ def start_top_up(customer, amount):
         return _top_up_checkout_view(attempt)
 
 
+def _revision_fee_view(revision):
+    return {
+        "view": "revision_fee",
+        "message": (
+            "هزینه اصلاحیه با موفقیت پرداخت شد.\n"
+            f"مبلغ: {revision.fee} استار\n"
+            "وضعیت: در انتظار تأیید مدیر"
+        ),
+        "revision": {
+            "reference": revision.reference,
+            "order_reference": revision.order.reference,
+            "fee": revision.fee,
+            "status": revision.status,
+            "fee_settled_at": (
+                revision.fee_settled_at.isoformat()
+                if revision.fee_settled_at is not None
+                else None
+            ),
+        },
+    }
+
+
 def start_revision_fee(customer, revision_reference, *, amount=None):
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)
@@ -924,6 +946,36 @@ def _settle_final_payment_locked(
     return order_detail(customer, order.reference)
 
 
+def _settle_revision_fee_locked(
+    customer, attempt, revision, *, receipt_payload=None
+):
+    if receipt_payload is not None:
+        PaymentReceipt.objects.create(
+            customer=customer,
+            obligation=None,
+            attempt=attempt,
+            purpose=attempt.purpose,
+            currency=attempt.currency,
+            amount=attempt.external_amount,
+            credit_applied=attempt.credit_applied,
+            invoice_payload=attempt.invoice_payload,
+            telegram_payment_charge_id=_text(
+                receipt_payload, "telegram_payment_charge_id"
+            ),
+            provider_payment_charge_id=_text(
+                receipt_payload, "provider_payment_charge_id"
+            ),
+            evidence=receipt_payload,
+        )
+    revision.status = "awaiting_confirmation"
+    revision.fee_settled_at = clock_now()
+    revision.save(update_fields=["status", "fee_settled_at"])
+    attempt.status = "settled"
+    attempt.save(update_fields=["status", "updated_at"])
+    _resolve_attempt_cases(attempt)
+    return _revision_fee_view(revision)
+
+
 def _settle_top_up_locked(customer, attempt, receipt_payload):
     receipt = PaymentReceipt.objects.create(
         customer=customer,
@@ -1059,6 +1111,8 @@ def handle_successful_payment(customer, evidence):
             if _receipt_matches_evidence(existing, locked, payload):
                 if existing.purpose == "top_up":
                     return wallet_view(locked)
+                if existing.purpose == "revision_fee":
+                    return _revision_fee_view(existing.attempt.revision)
                 return _order_detail_for_attempt(locked, existing.attempt)
             _record_evidence_case(
                 locked,
@@ -1092,7 +1146,12 @@ def handle_successful_payment(customer, evidence):
                 attempt=attempt,
             )
             return None
-        if attempt.purpose not in {"deposit", "final_payment", "top_up"}:
+        if attempt.purpose not in {
+            "deposit",
+            "final_payment",
+            "top_up",
+            "revision_fee",
+        }:
             _record_evidence_case(
                 locked,
                 payload,
@@ -1154,6 +1213,49 @@ def handle_successful_payment(customer, evidence):
             if attempt.status not in {"active", "pending"}:
                 return None
             return _settle_top_up_locked(locked, attempt, payload)
+        if attempt.purpose == "revision_fee":
+            accepted = (
+                PaymentReceipt.objects.select_for_update()
+                .filter(attempt=attempt)
+                .first()
+            )
+            revision = (
+                Revision.objects.select_for_update()
+                .select_related("order")
+                .filter(pk=attempt.revision_id)
+                .first()
+            )
+            if revision is None:
+                _record_evidence_case(
+                    locked,
+                    payload,
+                    event,
+                    kind="unmatched_payment",
+                    reason="payload_mismatch",
+                    attempt=attempt,
+                )
+                return None
+            if (
+                accepted is not None
+                or attempt.status == "settled"
+                or revision.fee_settled_at is not None
+                or revision.status != "awaiting_fee"
+            ):
+                _record_evidence_case(
+                    locked,
+                    payload,
+                    event,
+                    kind="conflicting_payment",
+                    reason="revision_fee_already_settled",
+                    attempt=attempt,
+                    receipt=accepted,
+                )
+                return None
+            if attempt.status not in {"active", "pending"}:
+                return None
+            return _settle_revision_fee_locked(
+                locked, attempt, revision, receipt_payload=payload
+            )
         obligation = PaymentObligation.objects.select_for_update().get(
             pk=attempt.obligation_id
         )

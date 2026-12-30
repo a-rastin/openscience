@@ -199,7 +199,7 @@ test("Revision fee approval stays unpaid and verified success settles fee and re
     expect(String(settled.body.message)).toMatch(/پرداخت/);
 
     const afterSettlement = await client.query(
-      `SELECT rev.status, rev.fee_settled_at IS NOT NULL AS fee_settled,
+      `SELECT rev.status, rev.fee_settled_at, rev.fee_settled_at IS NOT NULL AS fee_settled,
               att.status AS attempt_status,
               rec.purpose AS receipt_purpose,
               rec.obligation_id,
@@ -245,7 +245,7 @@ test("Revision fee approval stays unpaid and verified success settles fee and re
       revision_confirmed_at: null,
       revision_due_at: null,
     });
-    expect(typeof row.fee_settled_at).toBe("string");
+    expect(row.fee_settled_at).toBeInstanceOf(Date);
   } finally {
     await client.query(
       "DROP TRIGGER IF EXISTS fail_revision_settle_966301 ON revisions_revision",
