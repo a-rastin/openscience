@@ -129,3 +129,4 @@
 | `spec03-bug02-test01` | Base price validation and database constraint require at least two Stars |
 | `spec03-bug03-test01` | Price Offers are rejected for Orders beyond awaiting selection |
 | `spec03-bug04-test01` | Quote and obligation financial fields reject bulk writes and deletion while obligation status remains updateable |
+| `spec03-bug05-test01` | Rate validation and the database reject combined Rush totals above 10,000 Stars |

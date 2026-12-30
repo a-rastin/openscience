@@ -108,6 +108,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[quotes]** Price Offer presentation created new offers for Orders already awaiting deposit, accepted, or delivered, showing conflicting prices after a Quote was fixed → `present_price_offer()` now rejects Orders outside `intake` or `awaiting_selection` with `SelectionUnavailable` before reading rates or creating an offer, mapped to the existing 409 `price_offer_unavailable` response. (`quotes/services.py`, `access/views.py`)
 - **[quotes]** Quote immutability relied only on the model `save()` override, so `QuerySet.update()`, `bulk_update()` and deletion could rewrite fixed financial terms → database triggers now reject Quote updates and deletions on PostgreSQL and SQLite. (`quotes/migrations/0003_quote_immutability_triggers.py`)
 - **[payments]** Payment Obligation immutability relied only on the model `save()` override, so `QuerySet.update()`, `bulk_update()` and deletion could rewrite fixed amounts or remove obligations → database triggers now reject financial field changes and deletion while keeping `status` transitions updateable. (`payments/migrations/0005_paymentobligation_immutability_triggers.py`)
+- **[catalog]** Individually valid base prices and Rush surcharges could combine above Telegram Stars' 10,000-Star total limit and overflow persistence → rate validation and the database Rate constraint now require `base_price + rush_surcharge <= 10,000`. (`catalog/models.py`, `catalog/services.py`, `catalog/migrations/0004_rate_rush_total_within_stars_limit.py`)
 
 ### Security
 - **[access]** Reject missing, incorrect, and Telegram-only bot credentials with 401 before Customer creation; ignore form identity claims; sanitize errors and logs to exclude credentials, exceptions, and private paths. (`access/authentication.py`, `access/customers.py`, `openscience/exceptions.py`)
@@ -156,3 +157,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec03-bug02-test01.py` (pytest, `2 passed`); full pytest 53 passed
 - `tests/tdd/spec03-bug03-test01.py` (pytest, `4 passed`); full pytest 57 passed
 - `tests/tdd/spec03-bug04-test01.py` (pytest, `3 passed`); full pytest 60 passed
+- `tests/tdd/spec03-bug05-test01.py` (pytest, `2 passed`); full pytest 62 passed
