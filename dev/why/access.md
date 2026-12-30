@@ -171,16 +171,32 @@ A minimal `referrals` app provides stable personal invitation links, invited Cus
 **Id:** 0757432b-ef7b-465b-98de-0b659db7385d
 **Type:** decision
 **Type:** constraint
-**Status:** active
+**Status:** superseded
 **Evidence:** confirmed
 **Source:** spec-07 ticket-02 acceptance criteria; commits 431adbd, 4e8538b
-**Revisit when:** invitation graph queries move to a materialized structure, or attribution no longer serializes on Customer rows
+**Revisit when:** already superseded by the participating-Customer attribution lock entry below
 
-Invitation attribution locks Customer rows in ascending primary-key order inside its transaction before checking the first-Deposit cutoff, resolving the token and checking the invitation graph. Before creating an attribution it walks existing invitation edges from the invited Customer and rejects any link that would make the inviter reachable, covering self-links, reciprocal links and transitive cycles while preserving every accepted invitation. Failed access checks, unknown tokens, invalid links and a settled first-Deposit cutoff leave the Customer eligible for a later valid link.
+Invitation attribution locked Customer rows in ascending primary-key order inside its transaction before checking the first-Deposit cutoff, resolving the token and checking the invitation graph. Before creating an attribution it walked existing invitation edges from the invited Customer and rejected any link that would make the inviter reachable, covering self-links, reciprocal links and transitive cycles while preserving every accepted invitation. Failed access checks, unknown tokens, invalid links and a settled first-Deposit cutoff left the Customer eligible for a later valid link.
 
-**Reason:** a reciprocal pair entered concurrently can otherwise let two transactions each see an acyclic graph and both create an edge, so locking the participating Customers in deterministic order gives the two requests one shared serialization point and prevents deadlocks between opposite lock orders. Walking the existing edges detects longer cycles without deleting prior valid invitations, and refusing invalid entries without writing keeps eligibility intact.
+**Reason:** a reciprocal pair entered concurrently could otherwise let two transactions each see an acyclic graph and both create an edge, so locking the participating Customers in deterministic order gives the two requests one shared serialization point and prevents deadlocks between opposite lock orders. Walking the existing edges detects longer cycles without deleting prior valid invitations, and refusing invalid entries without writing keeps eligibility intact.
 
 **Rejected alternative:** guard only against self-links or check cycles without shared Customer locks, or remove earlier accepted invitations to break a cycle. Unlocked cycle checks race in PostgreSQL, and deleting accepted edges would erase valid attribution and change inviter counts.
+
+## Invitation attribution locks only participating Customers
+
+**Id:** bf75ad94-0a11-4a4e-b99f-6c3d117ac8e1
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-07 ticket-03 acceptance criteria; commits 1f594d5, bdd5773; `tests/tdd/spec07-ticket03-test01.test.ts` through `tests/tdd/spec07-ticket03-test05.test.ts`
+**Revisit when:** invitation attribution moves off Customer row locks, or another transaction must serialize with attribution without locking a Customer row
+
+Invitation attribution resolves the invitation token first, then locks only the participating inviter and invited Customer rows in ascending primary-key order before checking the first-Deposit cutoff and invitation cycles. First Deposit settlement keeps locking the invited Customer through `close_invitation_eligibility`, so attribution and settlement share that row as their serialization point. The first-Deposit cutoff is stored on the Customer independently of payment or fulfillment state, so a completed refund and a server restart do not reopen attribution.
+
+**Reason:** locking every Customer row serialized unrelated invitation attempts and could stall first Deposit settlement for unrelated Customers, while locking only the participating rows still gives reciprocal links, competing inviters and settlement one shared deterministic lock order with no deadlock between opposite lock orders. Keeping the cutoff on the Customer rather than deriving it from payment state preserves eligibility closure across refunds and restarts.
+
+**Rejected alternative:** continue locking all Customer rows in primary-key order, or lock only the invited Customer without the inviter. The global order was safe but blocked unrelated Customers; locking only the invited row would let concurrent reciprocal requests lock different rows and each see an acyclic graph.
 
 ## Order history uses signed owner-bound keyset cursors
 
