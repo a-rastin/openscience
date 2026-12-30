@@ -441,6 +441,11 @@ def _validate_answer(draft, step, answer, file_reference=None):
             raise ValueError("missing comments")
         return parts
     if kind == "text":
+        if step in {"instructions", "discount_code"} and file_reference not in (
+            None,
+            "",
+        ):
+            raise ValueError("optional answer must be text only")
         if answer is None or (isinstance(answer, str) and not answer.strip()):
             if definition.get("optional"):
                 return ""
@@ -448,6 +453,14 @@ def _validate_answer(draft, step, answer, file_reference=None):
         if not isinstance(answer, str):
             raise ValueError("text answer must be a string")
         value = answer.strip()
+        if step == "instructions":
+            if len(value.split()) > 500:
+                raise ValueError("instructions are too long")
+            return value
+        if step == "discount_code":
+            if len(value) > 255:
+                raise ValueError("discount code is too long")
+            return value
         if len(value) > 500:
             raise ValueError("text answer is too long")
         if step == "title" and len(value) > 255:
