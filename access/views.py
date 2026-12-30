@@ -708,24 +708,25 @@ def _dispatch_update(data, sender_id, customer):
         if telegram_document is None and text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
         candidate_retry_key = data.get("retry_key")
-        has_active_intake = IntakeDraft.objects.filter(
-            customer=customer, status="active"
-        ).exists()
-        has_intake_replay = (
-            isinstance(candidate_retry_key, str)
-            and MutationRetry.objects.filter(
-                customer=customer,
-                action="intake_answer",
-                retry_key=candidate_retry_key,
-            ).exists()
+        retries = (
+            MutationRetry.objects.filter(
+                customer=customer, retry_key=candidate_retry_key
+            )
+            if isinstance(candidate_retry_key, str)
+            else MutationRetry.objects.none()
         )
+        has_intake_replay = retries.filter(action="intake_answer").exists()
         file_reference = data.get("file_reference") or data.get("document_reference")
         if (
             telegram_document is None
+            and not file_reference
             and text
             and not text.startswith("/")
-            and not (has_active_intake or has_intake_replay)
-            and has_wallet_redemption_prompt(customer)
+            and not has_intake_replay
+            and (
+                has_wallet_redemption_prompt(customer)
+                or retries.filter(action="wallet_redeem").exists()
+            )
         ):
             retry_key = _require_retry_key(data)
             try:
@@ -735,6 +736,9 @@ def _dispatch_update(data, sender_id, customer):
             except WalletRetryConflict:
                 raise RetryKeyConflict()
             return Response(result, status=status)
+        has_active_intake = IntakeDraft.objects.filter(
+            customer=customer, status="active"
+        ).exists()
         if (
             (
                 telegram_document is not None
