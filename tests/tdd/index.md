@@ -101,3 +101,4 @@
 | `spec02-bug06-test01` | File release binds recipient and document to the Order and skips mismatches |
 | `spec02-bug07-test01` | Completed poller update states are pruned below the acknowledged offset while unfinished and later updates remain |
 | `spec03-ticket01-test01` | A member opening prices sees all six offerings in Persian with standard and Rush totals and durations |
+| `spec03-ticket01-test02` | Initial Catalog contains all fourteen rates and rejects duplicates while allowing equal prices for distinct Degrees |
