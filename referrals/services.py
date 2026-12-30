@@ -40,7 +40,7 @@ def statistics(customer):
         "message": (
             f"آمار دعوت‌های شما:\n"
             f"تعداد مشتریان دعوت‌شده: {invited_count}\n"
-            f"پاداش دعوت: {rewards}"
+            f"پاداش دعوت: {rewards} استار"
         ),
         "invited_customer_count": invited_count,
         "rewards": rewards,
