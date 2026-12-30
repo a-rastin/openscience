@@ -109,6 +109,13 @@ class WalletLedgerEntry(models.Model):
         on_delete=models.PROTECT,
         related_name="ledger_entries",
     )
+    allocation = models.ForeignKey(
+        "WalletAllocation",
+        on_delete=models.PROTECT,
+        related_name="ledger_entries",
+        null=True,
+        blank=True,
+    )
     amount = models.IntegerField()
     created_at = models.DateTimeField(default=timezone.now, db_default=Now())
 
@@ -117,6 +124,16 @@ class WalletLedgerEntry(models.Model):
             models.CheckConstraint(
                 condition=~Q(amount=0),
                 name="wallet_ledger_entry_amount_nonzero",
+            ),
+            models.UniqueConstraint(
+                fields=["allocation"],
+                condition=Q(amount__lt=0, allocation__isnull=False),
+                name="unique_wallet_spend_per_allocation",
+            ),
+            models.UniqueConstraint(
+                fields=["allocation"],
+                condition=Q(amount__gt=0, allocation__isnull=False),
+                name="unique_wallet_reversal_per_allocation",
             ),
         ]
 

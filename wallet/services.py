@@ -41,6 +41,13 @@ class CreditRelease:
     balance: WalletBalance
 
 
+@dataclass(frozen=True)
+class CreditSpend:
+    attempt_reference: str
+    spent: int
+    balance: WalletBalance
+
+
 class InvalidGrant(ValueError):
     pass
 
@@ -72,6 +79,10 @@ class InvalidReservation(ValueError):
 
 
 class ReservationConflict(ValueError):
+    pass
+
+
+class AllocationConflict(ValueError):
     pass
 
 
@@ -532,6 +543,56 @@ def release_installment_credit(customer, attempt_reference):
         return CreditRelease(
             attempt_reference=attempt_reference,
             released=released,
+            balance=wallet_balance(locked),
+        )
+
+
+def spend_installment_credit(customer, attempt_reference, *, retry_key):
+    attempt_reference = _validate_attempt_reference(attempt_reference)
+    if (
+        not isinstance(retry_key, str)
+        or not retry_key
+        or len(retry_key) > 255
+    ):
+        raise InvalidReservation("retry_key must be a non-empty string")
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        reservation = (
+            WalletReservation.objects.select_for_update()
+            .filter(attempt_reference=attempt_reference)
+            .first()
+        )
+        if reservation is None:
+            raise InvalidReservation("reservation not found")
+        if reservation.customer_id != locked.pk:
+            raise ReservationConflict(
+                "attempt_reference belongs to a different customer"
+            )
+        allocations = list(
+            WalletAllocation.objects.select_for_update()
+            .filter(
+                grant__customer=locked,
+                attempt_reference=attempt_reference,
+            )
+            .order_by("id")
+        )
+        if any(allocation.status != "allocated" for allocation in allocations):
+            raise AllocationConflict("allocation is not spendable")
+        spent = 0
+        for allocation in allocations:
+            WalletLedgerEntry.objects.create(
+                customer=locked,
+                grant_id=allocation.grant_id,
+                allocation=allocation,
+                amount=-allocation.amount,
+            )
+            spent += allocation.amount
+        WalletAllocation.objects.filter(
+            pk__in=[allocation.pk for allocation in allocations]
+        ).update(status="spent")
+        return CreditSpend(
+            attempt_reference=attempt_reference,
+            spent=spent,
             balance=wallet_balance(locked),
         )
 
