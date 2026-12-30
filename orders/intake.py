@@ -87,6 +87,21 @@ class IntakeInProgress(Exception):
         self.state = state
 
 
+class InvalidAnswer(Exception):
+    def __init__(self, state):
+        self.state = state
+
+
+class IntakeStale(Exception):
+    def __init__(self, state):
+        self.state = state
+
+
+class IntakeStepMismatch(Exception):
+    def __init__(self, state):
+        self.state = state
+
+
 def _question(draft):
     definition = STEP_DEFS[draft.current_step]
     prompt = definition.get("prompt") or UNIVERSITY_PROMPTS.get(
@@ -216,3 +231,148 @@ def start_intake(customer, offering_key, *, retry_key):
             pending_work_ids=[],
         )
         return result
+
+
+def resume_intake(customer, reference):
+    draft = IntakeDraft.objects.filter(
+        reference=reference, customer=customer, status="active"
+    ).first()
+    if draft is None:
+        raise IntakeNotFound()
+    return intake_view(draft)
+
+
+def _next_step(draft, step):
+    steps = OFFERING_STEPS[draft.offering]
+    position = steps.index(step)
+    if position + 1 < len(steps):
+        return steps[position + 1]
+    return None
+
+
+def _validate_answer(draft, step, answer):
+    definition = STEP_DEFS[step]
+    kind = definition["kind"]
+    if kind == "text":
+        if answer is None or (isinstance(answer, str) and not answer.strip()):
+            if definition.get("optional"):
+                return ""
+            raise ValueError("missing text answer")
+        if not isinstance(answer, str):
+            raise ValueError("text answer must be a string")
+        value = answer.strip()
+        if len(value) > 500:
+            raise ValueError("text answer is too long")
+        return value
+    if kind == "choice":
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError("missing choice answer")
+        value = answer.strip()
+        if step == "degree":
+            degree = (
+                Degree.objects.filter(key=value).first()
+                or Degree.objects.filter(title=value).first()
+            )
+            if degree is None:
+                raise ValueError("unknown degree")
+            return degree
+        if step == "study_type":
+            for key, label in STUDY_TYPES:
+                if value in {key, label}:
+                    return key
+            raise ValueError("unknown study type")
+        raise ValueError("unknown choice step")
+    raise ValueError("unsupported answer kind")
+
+
+def answer_intake(
+    customer, reference, step, version, answer, *, retry_key
+):
+    mutation_input = {
+        "reference": reference,
+        "step": step,
+        "version": version,
+        "answer": answer,
+    }
+    try:
+        with transaction.atomic():
+            _lock_customer(customer)
+            replayed = _existing_retry(
+                customer, "intake_answer", retry_key, mutation_input
+            )
+            if replayed is not None:
+                return replayed
+            draft = (
+                IntakeDraft.objects.select_for_update()
+                .filter(reference=reference, customer=customer)
+                .first()
+            )
+            if draft is None or draft.status != "active":
+                raise IntakeNotFound()
+            if draft.version != version:
+                raise IntakeStale(intake_view(draft))
+            if draft.current_step != step:
+                raise IntakeStepMismatch(intake_view(draft))
+            try:
+                value = _validate_answer(draft, step, answer)
+            except ValueError:
+                raise InvalidAnswer(intake_view(draft)) from None
+            stored_value = value.key if isinstance(value, Degree) else value
+            IntakeAnswer.objects.update_or_create(
+                draft=draft,
+                field=step,
+                defaults={"value": stored_value},
+            )
+            if isinstance(value, Degree):
+                draft.order.degree = value
+                draft.order.save(update_fields=["degree"])
+            next_step = _next_step(draft, step)
+            if next_step is None:
+                draft.status = "completed"
+                draft.current_step = "completed"
+                draft.version += 1
+                draft.save(
+                    update_fields=["status", "current_step", "version"]
+                )
+                result = {
+                    "view": "intake_completed",
+                    "message": "فرم سفارش تکمیل شد.",
+                    "draft": {
+                        "reference": draft.reference,
+                        "offering": draft.offering,
+                        "step": draft.current_step,
+                        "version": draft.version,
+                        "answers": {
+                            item.field: item.value
+                            for item in draft.answers.order_by("field")
+                        },
+                    },
+                }
+            else:
+                draft.current_step = next_step
+                draft.version += 1
+                draft.save(
+                    update_fields=["current_step", "version"]
+                )
+                result = intake_view(draft)
+            MutationRetry.objects.create(
+                customer=customer,
+                action="intake_answer",
+                retry_key=retry_key,
+                input=mutation_input,
+                result=result,
+                result_status=200,
+                pending_work_ids=[],
+            )
+            return result
+    except IntegrityError:
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="intake_answer",
+            retry_key=retry_key,
+        ).first()
+        if existing is None:
+            raise
+        if existing.input != mutation_input:
+            raise IntakeRetryConflict()
+        return existing.result

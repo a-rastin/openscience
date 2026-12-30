@@ -17,8 +17,14 @@ from access.models import Configuration, MutationRetry, OrderHistoryCursor
 from catalog.services import prices_view
 from orders.intake import (
     IntakeInProgress,
+    IntakeNotFound,
     IntakeRetryConflict,
+    IntakeStale,
+    IntakeStepMismatch,
+    InvalidAnswer,
     InvalidOffering,
+    answer_intake,
+    resume_intake,
     start_intake,
 )
 from orders.models import FileReference, Order
@@ -200,6 +206,10 @@ class InvalidSelection(APIException):
         )
 
 
+class InvalidIntakeAction(Exception):
+    pass
+
+
 def _order_version_body(order):
     return {
         "reference": order.reference,
@@ -283,6 +293,15 @@ def _parse_update_id(request):
     raise InvalidUpdateId()
 
 
+class DraftNotFound(APIException):
+    status_code = 404
+
+    def __init__(self):
+        super().__init__(
+            {"reason": "draft_not_found", "action": "return_to_main_menu"}
+        )
+
+
 def _require_retry_key(data):
     retry_key = data.get("retry_key")
     if not isinstance(retry_key, str) or not retry_key or len(retry_key) > 255:
@@ -290,30 +309,79 @@ def _require_retry_key(data):
     return retry_key
 
 
+def _intake_state_error(state, reason):
+    return Response(
+        {**state, "reason": reason, "action": "resume_intake"},
+        status=400 if reason == "invalid_answer" else 409,
+    )
+
+
 def _intake_action(customer, referenced, data):
-    if referenced.startswith("start:"):
-        offering_key = referenced.partition(":")[2]
-        retry_key = _require_retry_key(data)
-        try:
+    try:
+        if referenced.startswith("start:"):
+            offering_key = referenced.partition(":")[2]
+            retry_key = _require_retry_key(data)
             return Response(
                 start_intake(customer, offering_key, retry_key=retry_key)
             )
-        except InvalidOffering:
+        if referenced.startswith("resume:"):
+            reference = referenced.partition(":")[2]
+            return Response(resume_intake(customer, reference))
+        if referenced.startswith("answer:"):
+            parts = referenced.split(":")
+            if len(parts) < 4:
+                raise InvalidIntakeAction()
+            reference, step, version_text = parts[1], parts[2], parts[3]
+            if not version_text.isascii() or not version_text.isdigit():
+                raise InvalidIntakeAction()
+            version = int(version_text)
+            if version < 1:
+                raise InvalidIntakeAction()
+            inline_value = ":".join(parts[4:]) if len(parts) > 4 else None
+            if "answer" in data:
+                answer = data.get("answer")
+            else:
+                answer = inline_value
+            retry_key = _require_retry_key(data)
             return Response(
-                {"reason": "invalid_offering", "action": "view_shop"},
-                status=400,
+                answer_intake(
+                    customer,
+                    reference,
+                    step,
+                    version,
+                    answer,
+                    retry_key=retry_key,
+                )
             )
-        except IntakeInProgress as exc:
-            return Response(
-                {
-                    **exc.state,
-                    "reason": "intake_in_progress",
-                    "action": "resume_active_intake",
-                },
-                status=409,
-            )
-        except IntakeRetryConflict:
-            raise RetryKeyConflict()
+    except InvalidOffering:
+        return Response(
+            {"reason": "invalid_offering", "action": "view_shop"},
+            status=400,
+        )
+    except InvalidIntakeAction:
+        return Response(
+            {"reason": "invalid_intake_action", "action": "view_shop"},
+            status=400,
+        )
+    except IntakeNotFound:
+        raise DraftNotFound()
+    except IntakeInProgress as exc:
+        return Response(
+            {
+                **exc.state,
+                "reason": "intake_in_progress",
+                "action": "resume_active_intake",
+            },
+            status=409,
+        )
+    except InvalidAnswer as exc:
+        return _intake_state_error(exc.state, "invalid_answer")
+    except IntakeStale as exc:
+        return _intake_state_error(exc.state, "intake_version_conflict")
+    except IntakeStepMismatch as exc:
+        return _intake_state_error(exc.state, "intake_step_mismatch")
+    except IntakeRetryConflict:
+        raise RetryKeyConflict()
     raise OrderNotFound()
 
 
