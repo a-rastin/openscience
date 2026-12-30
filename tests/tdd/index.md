@@ -98,3 +98,4 @@
 | `spec02-bug05-test02` | Transient delivery failure retries only the response without repeating business handling |
 | `spec02-bug05-test03` | Transient update failures back off exponentially up to a cap |
 | `spec02-bug05-test04` | Polling transport failure keeps the poller alive and recovers |
+| `spec02-bug06-test01` | File release binds recipient and document to the Order and skips mismatches |
