@@ -141,10 +141,10 @@ The membership-denial payload includes `reason`, `action`, `join_url`, `button`,
 **Type:** workaround
 **Status:** active
 **Evidence:** inferred
-**Source:** ticket-04 acceptance criteria and aiogram scenarios; commits c85896d, 8187160
+**Source:** ticket-04 and spec-07 ticket-01 acceptance criteria and aiogram scenarios; commits c85896d, 8187160, 8d24ca8
 **Revisit when:** old Persian-label menu buttons are no longer retained in Telegram chats
 
-`handle_callback` maps the Persian menu labels (shop, order history, Wallet, prices, terms, support) to the same `view:*` actions used by new menu buttons before forwarding to the backend.
+`handle_callback` maps the Persian menu labels (shop, order history, Wallet, prices, invitations, statistics, terms, support) to the same `view:*` actions used by new menu buttons before forwarding to the backend.
 
 **Reason:** inline keyboards already delivered to Telegram chats keep their old callback data; ticket-04 requires old menu buttons to trigger a fresh membership check. Mapping the labels routes old presses through the backend gate instead of letting them fall through as unknown actions. The retention constraint is inferred from Telegram behavior and the ticket-04 scenario.
 
@@ -155,16 +155,48 @@ The membership-denial payload includes `reason`, `action`, `join_url`, `button`,
 **Id:** 460a1033-bd57-45a5-8534-5e1e0e133442
 **Type:** decision
 **Type:** constraint
-**Status:** active
+**Status:** superseded
 **Evidence:** confirmed
 **Source:** ticket-04 acceptance criteria; spec-07 implementation decisions; commits 7d77cc0, 9b758f2, 623a4ad
-**Revisit when:** spec-07 implements attribution serialization, eligibility cutoffs and reward settlement, or another spec needs Referrals interfaces
+**Revisit when:** already superseded by the first-eligible-attribution entry below
 
-A minimal `referrals` app provides stable personal invitation links, invited Customer counts, reward totals, and `/start <token>` attribution by creating Referrals records; ticket-04 routes invitations and statistics to its services and records the inviter without changing the sender's Customer identity. Spec-07 rules — first-Deposit cutoff, cycle and late-attribution rejection beyond the basic self-link guard, replacement links, and 100-Star reward granting during Final Payment settlement — are not implemented in ticket-04.
+A minimal `referrals` app provides stable personal invitation links, invited Customer counts, reward totals, and `/start <token>` attribution by creating Referrals records; ticket-04 routes invitations and statistics to its services and records the inviter without changing the sender's Customer identity. Spec-07 rules — first-Deposit cutoff, cycle and late-attribution rejection beyond the basic self-link guard, replacement links, and 100-Star reward granting during Final Payment settlement — were not implemented in ticket-04 and were deferred to later spec-07 tickets.
 
 **Reason:** ticket-04 only needs the navigation entry points and the owning module's interface, while ticket-04 explicitly leaves business rules to the corresponding specs and spec-07 owns invitation eligibility, settlement integration, and race scenarios. Implementing those rules early would mix specs and preempt spec-07's concurrency design.
 
 **Rejected alternative:** place Referrals logic in Access navigation code or implement full spec-07 attribution and reward rules in ticket-04. Rejected because spec-07 assigns those rules to the Referrals module and its settlement integration and race scenarios.
+
+## First eligible invitation attribution rejects cycles under a Customer lock order
+
+**Id:** 0757432b-ef7b-465b-98de-0b659db7385d
+**Type:** decision
+**Type:** constraint
+**Status:** superseded
+**Evidence:** confirmed
+**Source:** spec-07 ticket-02 acceptance criteria; commits 431adbd, 4e8538b
+**Revisit when:** already superseded by the participating-Customer attribution lock entry below
+
+Invitation attribution locked Customer rows in ascending primary-key order inside its transaction before checking the first-Deposit cutoff, resolving the token and checking the invitation graph. Before creating an attribution it walked existing invitation edges from the invited Customer and rejected any link that would make the inviter reachable, covering self-links, reciprocal links and transitive cycles while preserving every accepted invitation. Failed access checks, unknown tokens, invalid links and a settled first-Deposit cutoff left the Customer eligible for a later valid link.
+
+**Reason:** a reciprocal pair entered concurrently could otherwise let two transactions each see an acyclic graph and both create an edge, so locking the participating Customers in deterministic order gives the two requests one shared serialization point and prevents deadlocks between opposite lock orders. Walking the existing edges detects longer cycles without deleting prior valid invitations, and refusing invalid entries without writing keeps eligibility intact.
+
+**Rejected alternative:** guard only against self-links or check cycles without shared Customer locks, or remove earlier accepted invitations to break a cycle. Unlocked cycle checks race in PostgreSQL, and deleting accepted edges would erase valid attribution and change inviter counts.
+
+## Invitation attribution locks only participating Customers
+
+**Id:** bf75ad94-0a11-4a4e-b99f-6c3d117ac8e1
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-07 ticket-03 acceptance criteria; commits 1f594d5, bdd5773; `tests/tdd/spec07-ticket03-test01.test.ts` through `tests/tdd/spec07-ticket03-test05.test.ts`
+**Revisit when:** invitation attribution moves off Customer row locks, or another transaction must serialize with attribution without locking a Customer row
+
+Invitation attribution resolves the invitation token first, then locks only the participating inviter and invited Customer rows in ascending primary-key order before checking the first-Deposit cutoff and invitation cycles. First Deposit settlement keeps locking the invited Customer through `close_invitation_eligibility`, so attribution and settlement share that row as their serialization point. The first-Deposit cutoff is stored on the Customer independently of payment or fulfillment state, so a completed refund and a server restart do not reopen attribution.
+
+**Reason:** locking every Customer row serialized unrelated invitation attempts and could stall first Deposit settlement for unrelated Customers, while locking only the participating rows still gives reciprocal links, competing inviters and settlement one shared deterministic lock order with no deadlock between opposite lock orders. Keeping the cutoff on the Customer rather than deriving it from payment state preserves eligibility closure across refunds and restarts.
+
+**Rejected alternative:** continue locking all Customer rows in primary-key order, or lock only the invited Customer without the inviter. The global order was safe but blocked unrelated Customers; locking only the invited row would let concurrent reciprocal requests lock different rows and each see an acyclic graph.
 
 ## Order history uses signed owner-bound keyset cursors
 
