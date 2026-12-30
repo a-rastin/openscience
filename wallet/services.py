@@ -4,6 +4,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Sum
 
 from access.models import Customer
+from audit.models import ManagerAction
 from catalog.models import Offering
 from wallet.models import WalletAllocation, WalletGrant, WalletLedgerEntry
 
@@ -20,6 +21,102 @@ class InvalidGrant(ValueError):
 
 class GrantConflict(ValueError):
     pass
+
+
+class InvalidAdjustment(ValueError):
+    pass
+
+
+class AdjustmentConflict(ValueError):
+    pass
+
+
+class AdjustmentStale(Exception):
+    def __init__(self, customer):
+        self.customer = customer
+        super().__init__("wallet changed since it was last read")
+
+
+class InsufficientCredit(ValueError):
+    pass
+
+
+def _validate_reason(reason):
+    if not isinstance(reason, str) or not reason.strip() or len(reason) > 1000:
+        raise InvalidAdjustment("reason must be a non-empty string")
+    return reason.strip()
+
+
+def adjust_wallet(
+    customer,
+    amount,
+    *,
+    reason,
+    actor,
+    correlation_key,
+    expected_version,
+):
+    reason = _validate_reason(reason)
+    if (
+        isinstance(amount, bool)
+        or not isinstance(amount, int)
+        or amount == 0
+    ):
+        raise InvalidAdjustment("amount must be a nonzero whole number of Stars")
+    if amount < 0:
+        raise InvalidAdjustment("debit adjustments are not implemented yet")
+    if (
+        isinstance(expected_version, bool)
+        or not isinstance(expected_version, int)
+        or expected_version < 0
+    ):
+        raise InvalidAdjustment("expected_version must be a whole number")
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise InvalidAdjustment("correlation_key must be a non-empty string")
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        if locked.wallet_version != expected_version:
+            raise AdjustmentStale(locked)
+        before_balance = wallet_balance(locked)
+        before = {
+            "available": before_balance.available,
+            "allocated": before_balance.allocated,
+            "wallet_version": locked.wallet_version,
+        }
+        grant = WalletGrant.objects.create(
+            customer=locked,
+            source_reference=f"manager-adjustment:{correlation_key}",
+            amount=amount,
+            offering_scope=[],
+        )
+        WalletLedgerEntry.objects.create(
+            customer=locked,
+            grant=grant,
+            amount=amount,
+        )
+        locked.wallet_version += 1
+        locked.save(update_fields=["wallet_version"])
+        after_balance = wallet_balance(locked)
+        after = {
+            "available": after_balance.available,
+            "allocated": after_balance.allocated,
+            "wallet_version": locked.wallet_version,
+        }
+        ManagerAction.objects.create(
+            manager=actor,
+            target_type="customer",
+            target_id=str(locked.pk),
+            operation="adjust_wallet",
+            correlation_key=correlation_key,
+            reason=reason,
+            before=before,
+            after=after,
+        )
+        return after_balance
 
 
 def _validate_amount(amount):
