@@ -4,6 +4,31 @@ from django.db.models.functions import Now
 from django.utils import timezone
 
 
+class DiscountCode(models.Model):
+    code = models.CharField(max_length=64, unique=True)
+    amount = models.PositiveIntegerField()
+    offering_scope = models.ManyToManyField(
+        "catalog.Offering",
+        related_name="discount_codes",
+        blank=True,
+    )
+    deadline = models.DateTimeField(null=True, blank=True)
+    version = models.PositiveIntegerField(default=1)
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+    updated_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(amount__gt=0),
+                name="wallet_discount_code_amount_positive",
+            ),
+        ]
+
+    def __str__(self):
+        return self.code
+
+
 class WalletGrant(models.Model):
     customer = models.ForeignKey(
         "access.Customer",

@@ -1,7 +1,152 @@
+from django import forms
 from django.contrib import admin
 from unfold.admin import ModelAdmin
 
-from wallet.models import WalletAllocation, WalletGrant, WalletLedgerEntry
+from catalog.models import Offering
+from wallet.models import (
+    DiscountCode,
+    WalletAllocation,
+    WalletGrant,
+    WalletLedgerEntry,
+)
+from wallet.promotions import issue_discount_code, update_discount_code
+
+
+class DiscountCodeAdminForm(forms.ModelForm):
+    scope = forms.ChoiceField(
+        choices=[("shop", "Shop-wide"), ("selected", "Selected offerings")],
+        required=False,
+        label="Offering scope",
+    )
+    offering_scope = forms.ModelMultipleChoiceField(
+        queryset=Offering.objects.all(),
+        required=False,
+        widget=forms.CheckboxSelectMultiple,
+        label="Selected offerings",
+    )
+    deadline = forms.DateTimeField(required=False, label="Redemption deadline")
+    version = forms.IntegerField(min_value=1, initial=1, label="Last seen version")
+
+    class Meta:
+        model = DiscountCode
+        fields = [
+            "code",
+            "amount",
+            "scope",
+            "offering_scope",
+            "deadline",
+            "version",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        instance = self.instance
+        if instance is not None and instance.pk:
+            initial_scope = (
+                "selected" if instance.offering_scope.exists() else "shop"
+            )
+            self.fields["scope"].initial = initial_scope
+            self.initial.setdefault("scope", initial_scope)
+        else:
+            self.fields["version"].initial = 1
+            self.initial.setdefault("version", 1)
+            self.initial.setdefault("scope", "shop")
+
+    def clean_code(self):
+        code = self.cleaned_data["code"].strip()
+        if not code:
+            raise forms.ValidationError("Code cannot be blank.")
+        duplicate = DiscountCode.objects.filter(code__iexact=code)
+        if self.instance.pk:
+            duplicate = duplicate.exclude(pk=self.instance.pk)
+        if duplicate.exists():
+            raise forms.ValidationError("A Discount Code with this code already exists.")
+        return code
+
+    def clean_amount(self):
+        amount = self.cleaned_data["amount"]
+        if amount <= 0:
+            raise forms.ValidationError(
+                "Amount must be a positive whole number of Stars."
+            )
+        return amount
+
+    def clean(self):
+        cleaned_data = super().clean()
+        scope = cleaned_data.get("scope") or (
+            "selected" if cleaned_data.get("offering_scope") else "shop"
+        )
+        if scope not in {"shop", "selected"}:
+            raise forms.ValidationError("Choose shop-wide or selected offerings.")
+        offerings = cleaned_data.get("offering_scope")
+        if scope == "selected":
+            if not offerings:
+                raise forms.ValidationError(
+                    "Select at least one offering for a selected Discount Code."
+                )
+        else:
+            if offerings:
+                raise forms.ValidationError(
+                    "A shop-wide Discount Code cannot select offerings."
+                )
+        cleaned_data["scope"] = scope
+        return cleaned_data
+
+
+@admin.register(DiscountCode)
+class DiscountCodeAdmin(ModelAdmin):
+    form = DiscountCodeAdminForm
+    list_display = (
+        "code",
+        "amount",
+        "scope_display",
+        "deadline_display",
+        "version",
+    )
+    fields = (
+        "code",
+        "amount",
+        "scope",
+        "offering_scope",
+        "deadline",
+        "version",
+    )
+    search_fields = ("code",)
+
+    @admin.display(description="Offering scope")
+    def scope_display(self, obj):
+        keys = sorted(obj.offering_scope.values_list("key", flat=True))
+        return ", ".join(keys) if keys else "Shop-wide"
+
+    @admin.display(description="Deadline")
+    def deadline_display(self, obj):
+        return obj.deadline
+
+    def save_form(self, request, form, change):
+        terms = {
+            "code": form.cleaned_data["code"],
+            "amount": form.cleaned_data["amount"],
+            "offering_scope": (
+                None
+                if form.cleaned_data["scope"] == "shop"
+                else list(form.cleaned_data["offering_scope"])
+            ),
+            "deadline": form.cleaned_data["deadline"],
+            "actor": request.user,
+        }
+        if change:
+            return update_discount_code(
+                form.instance.pk,
+                expected_version=form.cleaned_data["version"],
+                **terms,
+            )
+        return issue_discount_code(**terms)
+
+    def save_model(self, request, obj, form, change):
+        pass
+
+    def save_related(self, request, form, formsets, change):
+        pass
 
 
 class ReadOnlyWalletAdmin(ModelAdmin):

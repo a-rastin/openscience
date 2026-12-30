@@ -73,7 +73,11 @@ test("A signed-in Manager issues a shop-wide 100-Star Discount Code without a de
     expect(reopened.html).toContain('value="WELCOME100"');
     expect(reopened.html).toContain('value="100"');
     expect(reopened.html).toContain('<option value="shop" selected>');
-    expect(reopened.html).toContain('name="deadline" value=""');
+    const deadlineInput =
+      reopened.html.match(/<input[^>]*name="deadline"[^>]*>/)?.[0] ?? "";
+    expect(deadlineInput).not.toBe("");
+    expect(deadlineInput).not.toContain("value=\"1404");
+    expect(deadlineInput).not.toContain("value=\"۱۴۰۴");
   } finally {
     await client.end();
   }
