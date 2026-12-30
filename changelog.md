@@ -14,6 +14,8 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 
 - **[wallet]** Customers have a Wallet with credit that is usable only at Open Science and cannot be withdrawn. The Wallet shows available and allocated Star amounts separately, records grants with their source, Customer, offering scope and time, keeps an append-only signed ledger, and ignores a repeated grant source. (`wallet/models.py`, `wallet/services.py`, `wallet/migrations/0001_initial.py`, `access/views.py`)
 - **[wallet]** Managers can add or deduct whole-Star Wallet credit from a Customer record with a required reason, correlation key and last-seen version. Adjustments run under a Customer lock, record signed ledger entries tied to grants, write a redacted Manager audit entry in the same transaction, replay identical retries once, reject conflicting or stale edits and keep credit grants, ledger entries and audit history read-only in the dashboard. (`wallet/services.py`, `wallet/admin.py`, `access/admin.py`, `audit/models.py`)
+- **[wallet]** Managers can issue and edit Discount Codes for positive whole-Star amounts, shop-wide or scoped to one or more selected offerings, with an optional deadline and case-insensitive duplicate rejection. Edits lock the record, require the last-seen version, retain the code identity and return the current terms when stale; issuance and edits commit redacted Manager audit entries in the same transaction and roll back on audit failure. (`wallet/models.py`, `wallet/promotions.py`, `wallet/admin.py`, `wallet/migrations/0002_discountcode.py`)
+- **[wallet]** Discount Code deadlines are displayed and parsed in Tehran local time using the Solar Hijri calendar while persisted as UTC instants, and removing an optional deadline survives reload. (`orders/services.py`, `wallet/admin.py`)
 
 ### Fixed
 
@@ -31,3 +33,4 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 - All 74 pytest tests passed, including the bot-to-Django regression for a proposal and its comments attachment. Django found no migration drift. See the [Bug 04 progress record](dev/progress-tracker/spec-04-bug-04.md).
 - Targeted Wallet Vitest scenarios passed (3 files / 3 tests) and targeted pytest scenarios passed (9 tests). See the [Ticket 01 progress record](dev/progress-tracker/spec-05-ticket-01.md).
 - Targeted Wallet Vitest scenarios passed (3 files / 3 tests) and targeted pytest scenarios passed (6 tests). See the [Ticket 02 progress record](dev/progress-tracker/spec-05-ticket-02.md).
+- Targeted Discount Code Vitest scenarios passed (3 files / 3 tests) and targeted pytest scenarios passed (4 tests). See the [Ticket 03 progress record](dev/progress-tracker/spec-05-ticket-03.md).
