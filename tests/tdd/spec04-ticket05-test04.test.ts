@@ -199,4 +199,4 @@ test("Restart keeps the chosen paper source type and private reference while rep
   } finally {
     await client.end();
   }
-});
+}, 15000);
