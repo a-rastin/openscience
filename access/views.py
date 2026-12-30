@@ -19,6 +19,7 @@ from catalog.services import prices_view
 from orders.intake import (
     DiscountCodeRejected,
     DiscountRedemptionUncertain,
+    DiscountRedemptionUnavailable,
     IntakeInProgress,
     IntakeNotFound,
     IntakeRetryConflict,
@@ -385,6 +386,8 @@ def _intake_response(operation):
             status=503,
             headers={"X-Telegram-Update-Status": "failed"},
         )
+    except DiscountRedemptionUnavailable as exc:
+        return _intake_state_error(exc.state, "discount_redemption_unavailable")
     except IntakeStale as exc:
         return _intake_state_error(exc.state, "intake_version_conflict")
     except IntakeStepMismatch as exc:

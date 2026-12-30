@@ -17,7 +17,7 @@ class RedemptionOutcome:
 class UnavailableRedemptionAction:
     def redeem(self, customer, code, *, idempotency_key):
         return RedemptionOutcome(
-            status="uncertain", code=code, message=UNAVAILABLE_MESSAGE
+            status="unavailable", code=code, message=UNAVAILABLE_MESSAGE
         )
 
 
@@ -30,7 +30,13 @@ def get_redemption_action():
 
 def redeem_discount_code(customer, code, *, idempotency_key):
     try:
-        outcome = get_redemption_action().redeem(
+        action = get_redemption_action()
+    except Exception:
+        return UnavailableRedemptionAction().redeem(
+            customer, code, idempotency_key=idempotency_key
+        )
+    try:
+        outcome = action.redeem(
             customer, code, idempotency_key=idempotency_key
         )
     except Exception:
@@ -39,7 +45,7 @@ def redeem_discount_code(customer, code, *, idempotency_key):
         )
     if (
         not isinstance(outcome, RedemptionOutcome)
-        or outcome.status not in {"confirmed", "rejected", "uncertain"}
+        or outcome.status not in {"confirmed", "rejected", "uncertain", "unavailable"}
     ):
         return RedemptionOutcome(
             status="uncertain", code=code, message=UNAVAILABLE_MESSAGE

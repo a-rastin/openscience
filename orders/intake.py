@@ -194,9 +194,13 @@ class DiscountCodeRejected(Exception):
         self.redemption = redemption
 
 
-class DiscountRedemptionUncertain(Exception):
+class DiscountRedemptionUnavailable(Exception):
     def __init__(self, state):
         self.state = state
+
+
+class DiscountRedemptionUncertain(DiscountRedemptionUnavailable):
+    pass
 
 
 class IntakeStale(Exception):
@@ -617,6 +621,8 @@ def answer_intake(
                                 "message": outcome.message,
                             },
                         )
+                    if outcome.status == "unavailable":
+                        raise DiscountRedemptionUnavailable(intake_view(draft))
                     if outcome.status != "confirmed":
                         raise DiscountRedemptionUncertain(
                             intake_view(draft)
