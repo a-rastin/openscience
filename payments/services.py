@@ -565,12 +565,22 @@ def _settle_deposit_locked(
     obligation.save(update_fields=["status"])
     attempt.status = "settled"
     attempt.save(update_fields=["status", "updated_at"])
+    current = clock_now()
+    pending_cases = PaymentReconciliationCase.objects.select_for_update().filter(
+        kind="attempt_uncertain",
+        attempt=attempt,
+        status="pending",
+    )
+    for case in pending_cases:
+        case.status = "resolved"
+        case.resolved_at = current
+        case.save(update_fields=["status", "resolved_at"])
     order = Order.objects.select_for_update().get(
         pk=obligation.quote.order_id
     )
     order.state = "awaiting_review"
     order.save(update_fields=["state"])
-    close_invitation_eligibility(customer, at=clock_now())
+    close_invitation_eligibility(customer, at=current)
     return order_detail(customer, order.reference)
 
 
@@ -770,7 +780,7 @@ def handle_successful_payment(customer, evidence):
                 receipt=accepted,
             )
             return None
-        if attempt.status != "active":
+        if attempt.status not in {"active", "pending"}:
             return None
         return _settle_deposit_locked(
             locked, attempt, obligation, receipt_payload=payload

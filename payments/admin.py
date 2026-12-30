@@ -3,8 +3,86 @@ from unfold.admin import ModelAdmin
 
 from payments.models import (
     PaymentAttempt,
+    PaymentObligation,
+    PaymentReceipt,
     PaymentReconciliationCase,
 )
+
+
+@admin.register(PaymentObligation)
+class PaymentObligationAdmin(ModelAdmin):
+    list_display = (
+        "id",
+        "order_reference",
+        "kind",
+        "amount",
+        "status",
+        "created_at",
+    )
+    list_filter = ("kind", "status")
+    search_fields = ("quote__order__reference",)
+
+    @admin.display(description="Order")
+    def order_reference(self, obj):
+        return obj.quote.order.reference
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related("quote__order")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(PaymentReceipt)
+class PaymentReceiptAdmin(ModelAdmin):
+    list_display = (
+        "id",
+        "customer_identity",
+        "obligation",
+        "attempt",
+        "purpose",
+        "amount",
+        "credit_applied",
+        "currency",
+        "invoice_payload",
+        "telegram_payment_charge_id",
+        "provider_payment_charge_id",
+        "created_at",
+    )
+    list_filter = ("purpose", "currency")
+    search_fields = (
+        "customer__telegram_id",
+        "telegram_payment_charge_id",
+        "provider_payment_charge_id",
+        "invoice_payload",
+        "attempt__reference",
+    )
+
+    @admin.display(description="Customer")
+    def customer_identity(self, obj):
+        return f"{obj.customer.telegram_id} - {obj.customer.display_name}"
+
+    def get_queryset(self, request):
+        return (
+            super()
+            .get_queryset(request)
+            .select_related("customer", "attempt", "obligation")
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(PaymentAttempt)
