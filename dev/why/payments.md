@@ -110,3 +110,19 @@ Final Payment reuses the installment checkout split and fixed Quote obligation o
 **Reason:** a Final Payment can race or replay under different retry keys and can settle after membership lapses, so one transaction with database uniqueness on the Order, obligation and receipt must decide all financial and fulfillment consequences together; otherwise a failure in reward or release could leave a paid Order with missing consequences or retry into duplicates. Queueing release instead of sending directly keeps access re-verification and file delivery in Spec-09, while binding the request to the Order version prevents an older settlement from releasing stale content after a later change.
 
 **Rejected alternative:** send the file from settlement or start the Revision period on payment, recompute the reward per attempt or allow multiple rewards per Order, or commit release and reward in separate transactions. Sending directly would bypass Spec-09's fresh access check and could deliver to a lapsed member while also starting the free Revision period prematurely; per-attempt or unlinked rewards could duplicate under races and lose the settlement evidence link; separate transactions could leave partial financial effects after a failure.
+
+## Revision fee is funded externally and settles into awaiting Manager confirmation
+
+**Id:** c1f8e7fa-9bce-40cf-b52b-a2c7b0b7503d
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-06 and spec-10 implementation decisions; ticket-06 acceptance criteria; commits 328558c, 88faa28, 4fc2e3c, 39a7042
+**Revisit when:** Spec-10 replaces the payable-Revision fixture or Manager confirmation seam, Revision fees may use Wallet credit, or fee settlement begins to confirm the Revision or start a turnaround
+
+A Revision fee is always funded externally in XTR for the stored `Revision.fee` with zero applied Wallet credit and the full amount due, even when the Customer has sufficient Wallet credit. Checkout derives the amount and owner from the locked Revision, rejects free, already-settled, inaccessible or amount-mismatched requests and shares the single active-attempt guard per Customer with other purposes. Verified success records one obligation-less `revision_fee` receipt, marks the Revision `awaiting_confirmation` with `fee_settled_at`, settles the attempt and resolves matching uncertainty cases in one transaction; replays change nothing, distinct charges become reconciliation cases, and settlement leaves the Order unconfirmed, starts no turnaround and creates no Wallet, Order obligation, Referral Reward or release request.
+
+**Reason:** spec-06 limits Wallet credit to installments and treats the stored Revision fee as authoritative, so collecting it externally keeps the full fee due and prevents a caller or current balance from changing the amount. Payment only proves the fee is settled and exposes that status to the Manager confirmation seam in Spec-10; confirming the Revision or starting turnaround during settlement would bypass that separate decision. One transaction with the receipt makes retries and concurrent evidence safe and keeps failed settlement retryable without stray financial or fulfillment effects.
+
+**Rejected alternative:** apply available Wallet credit to the Revision fee, accept a caller-supplied amount as authoritative, settle through an Order payment obligation, or confirm the Revision and start turnaround on payment. Wallet credit would conflict with installment-only eligibility and reduce the externally collected fee; a caller amount could collect a different amount from the stored fee; an Order obligation would attach Order settlement and fulfillment consequences to a fee-only payment; and confirming on payment would bypass the Manager confirmation seam and prematurely start turnaround.
