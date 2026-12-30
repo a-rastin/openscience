@@ -1,7 +1,6 @@
 from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
-from django.db.models import Q
 
 from access.models import Customer, MutationRetry
 from outbox import clock
@@ -153,15 +152,6 @@ def clear_wallet_redemption_prompt(customer):
 
 def has_wallet_redemption_prompt(customer):
     return WalletRedemptionPrompt.objects.filter(customer=customer).exists()
-
-
-def _redemption_body(outcome):
-    return {
-        "status": outcome.status,
-        "code": outcome.code,
-        "credit": outcome.credit,
-        "message": outcome.message,
-    }
 
 
 def _wallet_redemption_response(customer, code, outcome):
