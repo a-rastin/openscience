@@ -105,19 +105,22 @@ def _closes_invitation_cycle(inviter_id, invited_id):
 
 def attribute_invitation(token, invited_customer):
     with transaction.atomic():
-        locked = next(
-            customer
-            for customer in Customer.objects.select_for_update().order_by("pk")
-            if customer.pk == invited_customer.pk
-        )
-        if locked.first_deposit_settled_at is not None:
-            return None
         link = InvitationLink.objects.filter(token=token).first()
-        if link is None or link.customer_id == locked.id:
+        if link is None or link.customer_id == invited_customer.pk:
             return None
-        if _closes_invitation_cycle(link.customer_id, locked.id):
+        participant_ids = sorted({link.customer_id, invited_customer.pk})
+        locked = {
+            customer.pk: customer
+            for customer in Customer.objects.select_for_update()
+            .filter(pk__in=participant_ids)
+            .order_by("pk")
+        }
+        invited = locked.get(invited_customer.pk)
+        if invited is None or invited.first_deposit_settled_at is not None:
+            return None
+        if _closes_invitation_cycle(link.customer_id, invited.pk):
             return None
         invitation, _ = Invitation.objects.get_or_create(
-            invited=locked, defaults={"inviter_id": link.customer_id}
+            invited=invited, defaults={"inviter_id": link.customer_id}
         )
         return invitation

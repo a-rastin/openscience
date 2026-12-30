@@ -195,13 +195,13 @@ test("Concurrent reciprocal invitations serialize on the pair without waiting fo
       expect(response.status).toBe(200);
       return response.body as { invited_customer_count: number };
     };
-    expect((await statisticsFor(inviterP)).invited_customer_count).toBe(
-      hasRtoP ? 2 : 1,
-    );
+    expect((await statisticsFor(inviterP)).invited_customer_count).toBe(1);
     expect((await statisticsFor(invitedQ)).invited_customer_count).toBe(
       hasQtoR ? 1 : 0,
     );
-    expect((await statisticsFor(thirdR)).invited_customer_count).toBe(0);
+    expect((await statisticsFor(thirdR)).invited_customer_count).toBe(
+      hasRtoP ? 1 : 0,
+    );
   } finally {
     await blocker.end().catch(() => {});
     await client.end();
