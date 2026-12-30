@@ -1,8 +1,11 @@
+from datetime import datetime as datetime_type
+
 from django import forms
 from django.contrib import admin
 from unfold.admin import ModelAdmin
 
 from catalog.models import Offering
+from orders.services import format_tehran_datetime, parse_tehran_datetime
 from wallet.models import (
     DiscountCode,
     WalletAllocation,
@@ -10,6 +13,33 @@ from wallet.models import (
     WalletLedgerEntry,
 )
 from wallet.promotions import issue_discount_code, update_discount_code
+
+
+class TehranSolarHijriDateTimeField(forms.CharField):
+    def prepare_value(self, value):
+        if value in self.empty_values:
+            return ""
+        if isinstance(value, datetime_type):
+            return format_tehran_datetime(value)
+        return super().prepare_value(value)
+
+    def to_python(self, value):
+        if value in self.empty_values:
+            return None
+        if isinstance(value, datetime_type):
+            return value
+        try:
+            return parse_tehran_datetime(value)
+        except ValueError as exc:
+            raise forms.ValidationError(
+                "Enter a Tehran Solar Hijri date and time like 1404/01/01 00:30."
+            ) from exc
+
+    def clean(self, value):
+        value = super().clean(value)
+        if value is not None and value.tzinfo is None:
+            raise forms.ValidationError("Deadline must be a timezone-aware instant.")
+        return value
 
 
 class DiscountCodeAdminForm(forms.ModelForm):
@@ -24,7 +54,9 @@ class DiscountCodeAdminForm(forms.ModelForm):
         widget=forms.CheckboxSelectMultiple,
         label="Selected offerings",
     )
-    deadline = forms.DateTimeField(required=False, label="Redemption deadline")
+    deadline = TehranSolarHijriDateTimeField(
+        required=False, label="Redemption deadline (Tehran Solar Hijri)"
+    )
     version = forms.IntegerField(min_value=1, initial=1, label="Last seen version")
 
     class Meta:
@@ -120,7 +152,11 @@ class DiscountCodeAdmin(ModelAdmin):
 
     @admin.display(description="Deadline")
     def deadline_display(self, obj):
-        return obj.deadline
+        return (
+            format_tehran_datetime(obj.deadline)
+            if obj.deadline is not None
+            else "—"
+        )
 
     def save_form(self, request, form, change):
         terms = {
