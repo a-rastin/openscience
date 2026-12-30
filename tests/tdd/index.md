@@ -234,3 +234,4 @@
 | `spec06-ticket02-test04` | A fully credit-funded Deposit settles directly with one spend and no invoice or charge receipt across retries |
 | `spec06-ticket02-test05` | First Deposit settlement preserves prior invitation attribution and keeps a cutoff that rejects later attribution after refunds |
 | `spec06-ticket03-test01` | An uncertain approved attempt stays pending across restart and blocks cancellation expiry and replacement checkout |
+| `spec06-ticket03-test02` | Unmatched successful payment evidence records pending reconciliation cases independently of membership without financial effects |
