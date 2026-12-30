@@ -212,6 +212,102 @@ def start_deposit(customer, order_reference):
         return _checkout_view(attempt, quote, order)
 
 
+def _precheckout_reject(reason):
+    return {"ok": False, "reason": reason}
+
+
+def _approval_identity(query_id, customer, currency, amount, payload):
+    if isinstance(query_id, str) and query_id:
+        return f"query:{query_id}"
+    return (
+        f"fields:{customer.telegram_id}:{currency}:{amount}:{payload}"
+    )
+
+
+def handle_precheckout(customer, data):
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        payload = data.get("invoice_payload")
+        currency = data.get("currency")
+        amount = data.get("total_amount")
+        query_id = data.get("id") or data.get("pre_checkout_query_id") or ""
+
+        payer_id = data.get("payer_id")
+        if isinstance(payer_id, bool) or (
+            payer_id is not None and payer_id != locked.telegram_id
+        ):
+            return _precheckout_reject("payer_mismatch")
+        payer = data.get("from")
+        if isinstance(payer, dict):
+            source_payer = payer.get("id")
+            if (
+                source_payer is not None
+                and source_payer != locked.telegram_id
+            ):
+                return _precheckout_reject("payer_mismatch")
+
+        if not isinstance(payload, str) or not payload:
+            return _precheckout_reject("invalid_payload")
+        attempt = (
+            PaymentAttempt.objects.select_for_update()
+            .filter(customer=locked, invoice_payload=payload)
+            .first()
+        )
+        if attempt is None:
+            return _precheckout_reject("invalid_payload")
+        if attempt.status == "cancelled":
+            return _precheckout_reject("attempt_cancelled")
+        if attempt.status == "expired":
+            return _precheckout_reject("attempt_expired")
+        if attempt.status != "active":
+            return _precheckout_reject("attempt_inactive")
+        if attempt.obligation_id is not None:
+            obligation = PaymentObligation.objects.select_for_update().get(
+                pk=attempt.obligation_id
+            )
+            if obligation.status != "unpaid":
+                return _precheckout_reject("obligation_already_paid")
+
+        current = clock_now()
+        if attempt.approved_at is None and current >= attempt.expires_at:
+            _expire_locked(locked, attempt)
+            return _precheckout_reject("attempt_expired")
+
+        if currency != "XTR" or currency != attempt.currency:
+            return _precheckout_reject("currency_mismatch")
+        if isinstance(amount, bool) or not isinstance(amount, int):
+            return _precheckout_reject("amount_mismatch")
+        if amount <= 0 or amount != attempt.external_amount:
+            return _precheckout_reject("amount_mismatch")
+
+        identity = _approval_identity(
+            query_id, locked, currency, amount, payload
+        )
+        if attempt.approved_at is not None:
+            if attempt.approval_identity == identity:
+                return {"ok": True}
+            return _precheckout_reject("competing_approval")
+
+        attempt.approved_at = current
+        attempt.approval_identity = identity
+        attempt.approval_evidence = {
+            "query_id": query_id if isinstance(query_id, str) else "",
+            "payer_id": locked.telegram_id,
+            "currency": currency,
+            "total_amount": amount,
+            "invoice_payload": payload,
+        }
+        attempt.save(
+            update_fields=[
+                "approved_at",
+                "approval_identity",
+                "approval_evidence",
+                "updated_at",
+            ]
+        )
+        return {"ok": True}
+
+
 def _text(payload, key):
     value = payload.get(key)
     return value if isinstance(value, str) else ""
