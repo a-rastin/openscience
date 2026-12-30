@@ -185,3 +185,4 @@
 | `spec05-ticket01-test04` | Wallet shows 60 available and 40 allocated from credited and reserved fixture after a restart |
 | `spec05-ticket01-test05` | Wallet derives the Customer from the verified sender checks membership and isolates balances |
 | `spec05-ticket02-test01` | A signed-in Manager adds 100 Stars with a reason and the Customer sees traceable Wallet credit and Manager audit |
+| `spec05-ticket02-test02` | A signed-in Manager deducts 40 Stars with a reason and the Customer sees 60 available with a traceable ledger debit |
