@@ -24,7 +24,16 @@ class WalletGrant(models.Model):
         ]
 
 
+class ImmutableLedgerQuerySet(models.QuerySet):
+    def update(self, **kwargs):
+        raise ValueError("Wallet ledger entries are immutable")
+
+    def delete(self):
+        raise ValueError("Wallet ledger entries are immutable")
+
+
 class WalletLedgerEntry(models.Model):
+    objects = ImmutableLedgerQuerySet.as_manager()
     customer = models.ForeignKey(
         "access.Customer",
         on_delete=models.PROTECT,
