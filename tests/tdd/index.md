@@ -94,3 +94,7 @@
 | `spec02-bug02-test01` | Same-customer updates submit in order while another customer is not blocked |
 | `spec02-bug03-test01` | Conflicting update receipt replays return 409 and preserve the original receipt |
 | `spec02-bug04-test01` | Delayed Celery messages cannot claim or execute work before its persisted retry deadline |
+| `spec02-bug05-test01` | Permanent Telegram delivery errors complete the update and record a review log |
+| `spec02-bug05-test02` | Transient delivery failure retries only the response without repeating business handling |
+| `spec02-bug05-test03` | Transient update failures back off exponentially up to a cap |
+| `spec02-bug05-test04` | Polling transport failure keeps the poller alive and recovers |
