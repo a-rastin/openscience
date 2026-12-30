@@ -129,6 +129,32 @@ class WalletLedgerEntry(models.Model):
         raise ValueError("Wallet ledger entries are immutable")
 
 
+class WalletReservation(models.Model):
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="wallet_reservations",
+    )
+    attempt_reference = models.CharField(max_length=255, unique=True)
+    kind = models.CharField(max_length=32)
+    offering = models.CharField(max_length=64)
+    amount_due = models.PositiveIntegerField()
+    stars_due = models.PositiveIntegerField()
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(kind__in=["deposit", "final_payment"]),
+                name="wallet_reservation_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=Q(amount_due__gt=0),
+                name="wallet_reservation_amount_due_positive",
+            ),
+        ]
+
+
 class WalletAllocation(models.Model):
     grant = models.ForeignKey(
         WalletGrant,
@@ -151,5 +177,9 @@ class WalletAllocation(models.Model):
             models.CheckConstraint(
                 condition=Q(status__in=["allocated", "spent", "released"]),
                 name="wallet_allocation_status_valid",
+            ),
+            models.UniqueConstraint(
+                fields=["grant", "attempt_reference"],
+                name="unique_wallet_allocation_grant_attempt",
             ),
         ]

@@ -6,13 +6,32 @@ from django.db.models import Sum
 from access.models import Customer
 from audit.models import ManagerAction
 from catalog.models import Offering
-from wallet.models import WalletAllocation, WalletGrant, WalletLedgerEntry
+from wallet.models import (
+    WalletAllocation,
+    WalletGrant,
+    WalletLedgerEntry,
+    WalletReservation,
+)
 
 
 @dataclass(frozen=True)
 class WalletBalance:
     available: int
     allocated: int
+
+
+@dataclass(frozen=True)
+class ReservationAllocation:
+    grant_id: int
+    amount: int
+
+
+@dataclass(frozen=True)
+class CreditReservation:
+    attempt_reference: str
+    allocations: tuple[ReservationAllocation, ...]
+    credit_applied: int
+    stars_due: int
 
 
 class InvalidGrant(ValueError):
@@ -38,6 +57,14 @@ class AdjustmentStale(Exception):
 
 
 class InsufficientCredit(ValueError):
+    pass
+
+
+class InvalidReservation(ValueError):
+    pass
+
+
+class ReservationConflict(ValueError):
     pass
 
 
@@ -319,6 +346,154 @@ def wallet_balance(customer):
         or 0
     )
     return WalletBalance(available=credited - allocated, allocated=allocated)
+
+
+def _validate_attempt_reference(attempt_reference):
+    if (
+        not isinstance(attempt_reference, str)
+        or not attempt_reference.strip()
+        or len(attempt_reference) > 255
+    ):
+        raise InvalidReservation("attempt_reference must be a non-empty string")
+    return attempt_reference
+
+
+def _validate_offering(offering):
+    key = offering.key if hasattr(offering, "key") else offering
+    if not isinstance(key, str) or not key or not Offering.objects.filter(
+        key=key
+    ).exists():
+        raise InvalidReservation("offering must be a known offering")
+    return key
+
+
+def _validate_installment(kind, amount_due):
+    if kind not in {"deposit", "final_payment"}:
+        raise InvalidReservation("Wallet credit applies only to installments")
+    if (
+        isinstance(amount_due, bool)
+        or not isinstance(amount_due, int)
+        or amount_due <= 0
+    ):
+        raise InvalidReservation("amount_due must be a positive whole number of Stars")
+    return amount_due
+
+
+def _reservation_result(reservation):
+    allocations = tuple(
+        ReservationAllocation(grant_id=row.grant_id, amount=row.amount)
+        for row in WalletAllocation.objects.filter(
+            grant__customer_id=reservation.customer_id,
+            attempt_reference=reservation.attempt_reference,
+        ).order_by("id")
+    )
+    return CreditReservation(
+        attempt_reference=reservation.attempt_reference,
+        allocations=allocations,
+        credit_applied=reservation.amount_due - reservation.stars_due,
+        stars_due=reservation.stars_due,
+    )
+
+
+def _reservation_matches(existing, customer, kind, offering, amount_due):
+    return (
+        existing.customer_id == customer.pk
+        and existing.kind == kind
+        and existing.offering == offering
+        and existing.amount_due == amount_due
+    )
+
+
+def reserve_installment_credit(
+    customer, attempt_reference, *, kind, offering, amount_due
+):
+    attempt_reference = _validate_attempt_reference(attempt_reference)
+    kind = kind if isinstance(kind, str) else ""
+    offering = _validate_offering(offering)
+    amount_due = _validate_installment(kind, amount_due)
+    try:
+        with transaction.atomic():
+            locked = Customer.objects.select_for_update().get(pk=customer.pk)
+            existing = (
+                WalletReservation.objects.select_for_update()
+                .filter(attempt_reference=attempt_reference)
+                .first()
+            )
+            if existing is not None:
+                if not _reservation_matches(
+                    existing, locked, kind, offering, amount_due
+                ):
+                    raise ReservationConflict(
+                        "attempt_reference already belongs to a different installment"
+                    )
+                return _reservation_result(existing)
+            grants = list(
+                WalletGrant.objects.select_for_update()
+                .filter(customer=locked)
+                .order_by("id")
+            )
+            credited = {
+                row["grant_id"]: row["total"]
+                for row in WalletLedgerEntry.objects.filter(customer=locked)
+                .values("grant_id")
+                .annotate(total=Sum("amount"))
+            }
+            held = {
+                row["grant_id"]: row["total"]
+                for row in WalletAllocation.objects.filter(
+                    grant__customer=locked, status="allocated"
+                )
+                .values("grant_id")
+                .annotate(total=Sum("amount"))
+            }
+            shop_size = Offering.objects.count()
+            candidates = []
+            for grant in grants:
+                scope = grant.offering_scope or []
+                if scope and offering not in scope:
+                    continue
+                available = credited.get(grant.pk, 0) - held.get(grant.pk, 0)
+                if available <= 0:
+                    continue
+                scope_size = len(scope) if scope else shop_size
+                candidates.append(
+                    (scope_size, grant.created_at, grant.pk, grant, available)
+                )
+            candidates.sort(key=lambda item: item[:3])
+            remaining = amount_due
+            for _size, _created, _id, grant, available in candidates:
+                if remaining == 0:
+                    break
+                take = min(remaining, available)
+                WalletAllocation.objects.create(
+                    grant=grant,
+                    attempt_reference=attempt_reference,
+                    amount=take,
+                    status="allocated",
+                )
+                remaining -= take
+            reservation = WalletReservation.objects.create(
+                customer=locked,
+                attempt_reference=attempt_reference,
+                kind=kind,
+                offering=offering,
+                amount_due=amount_due,
+                stars_due=remaining,
+            )
+            return _reservation_result(reservation)
+    except IntegrityError:
+        existing = WalletReservation.objects.filter(
+            attempt_reference=attempt_reference
+        ).first()
+        if existing is None:
+            raise
+        if not _reservation_matches(
+            existing, customer, kind, offering, amount_due
+        ):
+            raise ReservationConflict(
+                "attempt_reference already belongs to a different installment"
+            )
+        return _reservation_result(existing)
 
 
 def wallet_view(customer):

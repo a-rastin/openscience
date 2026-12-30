@@ -146,6 +146,46 @@ def _refund_evidence(args):
     return 0
 
 
+def _wallet_reserve(args):
+    from access.models import Customer
+    from wallet.services import (
+        InvalidReservation,
+        ReservationConflict,
+        reserve_installment_credit,
+    )
+
+    payload = json.loads(args.payload)
+    try:
+        customer = Customer.objects.get(telegram_id=int(payload["telegram_id"]))
+        result = reserve_installment_credit(
+            customer,
+            payload["attempt_reference"],
+            kind=payload["kind"],
+            offering=payload["offering"],
+            amount_due=payload["amount_due"],
+        )
+        print(
+            json.dumps(
+                {
+                    "attempt_reference": result.attempt_reference,
+                    "allocations": [
+                        {
+                            "grant_id": allocation.grant_id,
+                            "amount": allocation.amount,
+                        }
+                        for allocation in result.allocations
+                    ],
+                    "credit_applied": result.credit_applied,
+                    "stars_due": result.stars_due,
+                }
+            )
+        )
+        return 0
+    except (InvalidReservation, ReservationConflict) as error:
+        print(json.dumps({"error": type(error).__name__, "message": str(error)}))
+        return 2
+
+
 def _manager_session(args):
     from django.contrib.auth import get_user_model
     from django.contrib.sessions.backends.db import SessionStore
@@ -211,6 +251,10 @@ def main():
     )
     refund_evidence.add_argument("--evidence", default=None)
     refund_evidence.set_defaults(handler=_refund_evidence)
+
+    wallet_reserve = subparsers.add_parser("wallet-reserve")
+    wallet_reserve.add_argument("--payload", required=True)
+    wallet_reserve.set_defaults(handler=_wallet_reserve)
 
     manager_session = subparsers.add_parser("manager-session")
     manager_session.add_argument("--username", required=True)
