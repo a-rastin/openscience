@@ -496,12 +496,11 @@ async def handle_pre_checkout_query(
             )
         )
         return None
-    ok = True
-    if isinstance(acknowledgement, dict):
-        if "ok" in acknowledgement:
-            ok = bool(acknowledgement["ok"])
-        elif _is_incomplete(acknowledgement) or "reason" in acknowledgement:
-            ok = False
+    ok = (
+        isinstance(acknowledgement, dict)
+        and not _is_incomplete(acknowledgement)
+        and acknowledgement.get("ok") is True
+    )
     error_message = None if ok else "پرداخت قابل تایید نیست."
     await _deliver(
         lambda: query.bot.answer_pre_checkout_query(
