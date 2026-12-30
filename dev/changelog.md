@@ -80,6 +80,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[access]** Private `intake:start`, `intake:resume`, `intake:answer` and `intake:discard` actions, Persian `shop` view listing all six offerings, plain-message answers to the active draft, and failure reasons/actions for invalid offering, invalid answer, stale version, step mismatch and active-draft conflict. (`access/views.py`)
 - **[bot]** Persian shop, intake question prompt, state buttons and safe error prompts for intake and draft failures. (`bot/handlers.py`)
 - **[test]** Eight spec-04 ticket-01 scenarios covering concurrent starts and resume, restart/cache-loss persistence at Degree, step/version rejection and retry replay/conflicts, access control and explicit discard, Persian shop conversation, and aiogram intake rendering and stale recovery. (`tests/tdd/`)
+- **[orders]** Research project proposal intake asks for university, project title, study type, main researcher and optional other researchers in that order with a research-project Persian title prompt and skip control for other researchers; unknown study-type callbacks and blank required answers leave the step, version and prior answers unchanged. (`orders/intake.py`)
+- **[test]** Four spec-04 ticket-03 scenarios covering ordered research project questions and ten study types with unknown rejection, required main researcher with blank-answer preservation, optional other researchers across restart and ownership, and the Persian aiogram conversation. (`tests/tdd/`)
 
 ### Changed
 - **[bot]** Replaced `aiogram.Dispatcher` polling with the explicit `UpdatePoller` so unfinished updates can hold the Telegram offset while other activity continues. (`bot/main.py`, `bot/poller.py`)
@@ -167,3 +169,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec03-bug05-test01.py` (pytest, `2 passed`); full pytest 62 passed
 - `tests/tdd/spec03-bug06-test01.py` (pytest, `1 passed`); full pytest 63 passed
 - `tests/tdd/spec04-ticket01-test01.test.ts`, `tests/tdd/spec04-ticket01-test02.test.ts`, `tests/tdd/spec04-ticket01-test03.test.ts`, `tests/tdd/spec04-ticket01-test04.test.ts`, `tests/tdd/spec04-ticket01-test05.test.ts`, `tests/tdd/spec04-ticket01-test06.test.ts` (Vitest); `tests/tdd/spec04-ticket01-test07.py`, `tests/tdd/spec04-ticket01-test08.py` (pytest); full suite 89 Vitest / 65 pytest passed
+- `tests/tdd/spec04-ticket03-test01.test.ts`, `tests/tdd/spec04-ticket03-test02.test.ts`, `tests/tdd/spec04-ticket03-test03.test.ts` (Vitest, targeted `3 files / 3 tests passed`); `tests/tdd/spec04-ticket03-test04.py` (pytest, `1 passed`)
