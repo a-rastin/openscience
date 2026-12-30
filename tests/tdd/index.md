@@ -250,3 +250,24 @@
 | `spec06-ticket06-test02` | Revision fee checkout rejects free settled inaccessible and mismatched requests and shares the active attempt guard |
 | `spec06-ticket06-test03` | Revision fee approval stays unpaid and verified success settles fee and receipt atomically without confirmation |
 | `spec06-ticket06-test04` | Revision fee replay changes nothing and a distinct charge enters reconciliation without other payment effects |
+| `spec07-ticket01-test01` | Concurrent first requests and a restart keep one stable configured invitation link per Customer |
+| `spec07-ticket01-test02` | Persian invitation and statistics menu labels route to Referrals views through the bot adapter |
+| `spec07-ticket01-test03` | Invitation and statistics views check membership each time and derive the Customer from the sender |
+| `spec07-ticket01-test04` | Statistics show invited Customers and earned Stars from Referrals after spending while isolating other Customers and logs |
+| `spec07-ticket02-test01` | Invitation attribution rejects reciprocal and transitive invitation cycles while preserving accepted invitations |
+| `spec07-ticket02-test02` | Racing reciprocal invitations never create a cycle and accept one direction per pair |
+| `spec07-ticket02-test03` | Invitation link entry keeps the signed-in Customer, attributes the inviter with UTC time and grants no Wallet credit |
+| `spec07-ticket02-test04` | Failed access checks, unknown tokens and self-links create no attribution and leave the Customer eligible |
+| `spec07-ticket02-test05` | Replaying the original link or opening a replacement link preserves the first inviter, time and counts |
+| `spec07-ticket02-test06` | Checkout and pre-checkout approval leave attribution open until the first Deposit settles and closes eligibility on another Order |
+| `spec07-ticket03-test01` | Concurrent reciprocal invitations serialize on the pair without waiting for unrelated Customers and never form a cycle |
+| `spec07-ticket03-test02` | Two eligible inviters racing for one Customer leave one winner and replay preserves attribution time |
+| `spec07-ticket03-test03` | Racing both invitations against an external first Deposit settles once and keeps only the winning outcome |
+| `spec07-ticket03-test04` | Racing both invitations against a fully Wallet-funded first Deposit settles once and keeps only the winning outcome |
+| `spec07-ticket03-test05` | Refunding the first Deposit keeps the original cutoff and blocks new links after restart |
+| `spec07-ticket04-test01` | A real invitation before Deposits earns 200 Stars from two Final Payments and shows in Persian statistics |
+| `spec07-ticket04-test02` | Referral Rewards link each Order to its Final Payment and distinct grant while strangers and indirect inviters earn nothing |
+| `spec07-ticket04-test03` | Racing and replaying both Final Payment modes keeps one reward per Order and rolls back a failed reward write |
+| `spec07-ticket04-test04` | Link opening, Deposit settlement, top-up, paid Revision and redelivery add no Referral Rewards |
+| `spec07-bug01-test01` | Concurrent disjoint invitation races leave exactly one new invitation and no cycle |
+| `spec07-bug02-test01` | Already-attributed Customer link openings return the existing attribution without loading the invitation graph |

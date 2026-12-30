@@ -1,7 +1,7 @@
 import secrets
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -10,6 +10,11 @@ from referrals.models import Invitation, InvitationLink, Reward
 from wallet.services import grant_credit
 
 REFERRAL_REWARD_CREDITS = 100
+
+# PostgreSQL advisory lock namespace 7 is reserved for invitation graph
+# mutations; key 1 serializes all invitation edge creation.
+INVITATION_GRAPH_LOCK_NAMESPACE = 7
+INVITATION_GRAPH_LOCK_KEY = 1
 
 
 def invitation_link(customer):
@@ -40,7 +45,7 @@ def statistics(customer):
         "message": (
             f"آمار دعوت‌های شما:\n"
             f"تعداد مشتریان دعوت‌شده: {invited_count}\n"
-            f"پاداش دعوت: {rewards}"
+            f"پاداش دعوت: {rewards} استار"
         ),
         "invited_customer_count": invited_count,
         "rewards": rewards,
@@ -82,17 +87,61 @@ def record_final_payment_reward(order, obligation):
     )
 
 
+def _closes_invitation_cycle(inviter_id, invited_id):
+    if inviter_id == invited_id:
+        return True
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH RECURSIVE ancestors(customer_id) AS (
+                SELECT inviter_id
+                FROM referrals_invitation
+                WHERE invited_id = %s
+                UNION
+                SELECT invitation.inviter_id
+                FROM referrals_invitation invitation
+                JOIN ancestors
+                  ON invitation.invited_id = ancestors.customer_id
+            )
+            SELECT 1
+            FROM ancestors
+            WHERE customer_id = %s
+            LIMIT 1
+            """,
+            [inviter_id, invited_id],
+        )
+        return cursor.fetchone() is not None
+
+
 def attribute_invitation(token, invited_customer):
     with transaction.atomic():
-        locked = Customer.objects.select_for_update().get(
-            pk=invited_customer.pk
-        )
-        if locked.first_deposit_settled_at is not None:
-            return None
+        existing = Invitation.objects.filter(
+            invited_id=invited_customer.pk
+        ).first()
+        if existing is not None:
+            return existing
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(%s, %s)",
+                    [INVITATION_GRAPH_LOCK_NAMESPACE, INVITATION_GRAPH_LOCK_KEY],
+                )
         link = InvitationLink.objects.filter(token=token).first()
-        if link is None or link.customer_id == locked.id:
+        if link is None or link.customer_id == invited_customer.pk:
+            return None
+        participant_ids = sorted({link.customer_id, invited_customer.pk})
+        locked = {
+            customer.pk: customer
+            for customer in Customer.objects.select_for_update()
+            .filter(pk__in=participant_ids)
+            .order_by("pk")
+        }
+        invited = locked.get(invited_customer.pk)
+        if invited is None or invited.first_deposit_settled_at is not None:
+            return None
+        if _closes_invitation_cycle(link.customer_id, invited.pk):
             return None
         invitation, _ = Invitation.objects.get_or_create(
-            invited=locked, defaults={"inviter_id": link.customer_id}
+            invited=invited, defaults={"inviter_id": link.customer_id}
         )
         return invitation
