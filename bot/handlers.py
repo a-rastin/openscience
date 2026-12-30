@@ -95,6 +95,10 @@ _ERROR_MESSAGES = {
     "attempt_already_approved": "این پرداخت قبلاً تأیید شده است.",
     "payment_not_found": "پرداخت مورد نظر پیدا نشد.",
     "invalid_top_up_amount": "مبلغ شارژ کیف پول باید یک عدد صحیح مثبت باشد.",
+    "revision_not_found": "اصلاحیه مورد نظر پیدا نشد.",
+    "revision_fee_not_required": "برای این اصلاحیه پرداخت هزینه لازم نیست.",
+    "revision_fee_already_paid": "هزینه این اصلاحیه قبلاً پرداخت شده است.",
+    "amount_mismatch": "مبلغ پرداخت با هزینه اصلاحیه یکسان نیست.",
 }
 _DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
 

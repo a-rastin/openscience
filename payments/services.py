@@ -589,6 +589,12 @@ def start_revision_fee(customer, revision_reference, *, amount=None):
         )
         if revision is None or revision.order.customer_id != locked.pk:
             raise RevisionNotFound()
+        if revision.fee <= 0:
+            raise RevisionFeeNotRequired()
+        if revision.fee_settled_at is not None or revision.status != "awaiting_fee":
+            raise RevisionFeeAlreadyPaid()
+        if amount is not None and amount != revision.fee:
+            raise RevisionAmountMismatch()
         expire_due_attempts(locked)
         existing = (
             PaymentAttempt.objects.select_for_update()

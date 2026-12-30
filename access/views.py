@@ -603,11 +603,80 @@ def _dispatch_update(data, sender_id, customer):
                         )
                     )
                 if purpose == "revision_fee":
+                    revision_reference, amount_separator, amount_text = (
+                        order_reference.partition(":")
+                    )
+                    requested_amount = None
+                    if amount_separator:
+                        if (
+                            not amount_text.isascii()
+                            or not amount_text.isdigit()
+                        ):
+                            return Response(
+                                {
+                                    "reason": "amount_mismatch",
+                                    "action": "return_to_main_menu",
+                                },
+                                status=400,
+                            )
+                        requested_amount = int(amount_text)
+                    if "amount" in data:
+                        body_amount = data.get("amount")
+                        if (
+                            isinstance(body_amount, bool)
+                            or not isinstance(body_amount, int)
+                            or (
+                                requested_amount is not None
+                                and body_amount != requested_amount
+                            )
+                        ):
+                            return Response(
+                                {
+                                    "reason": "amount_mismatch",
+                                    "action": "return_to_main_menu",
+                                },
+                                status=400,
+                            )
+                        requested_amount = body_amount
                     try:
                         return Response(
                             payments.start_revision_fee(
-                                customer, order_reference
+                                customer,
+                                revision_reference,
+                                amount=requested_amount,
                             )
+                        )
+                    except payments.RevisionNotFound:
+                        return Response(
+                            {
+                                "reason": "revision_not_found",
+                                "action": "return_to_main_menu",
+                            },
+                            status=404,
+                        )
+                    except payments.RevisionFeeNotRequired:
+                        return Response(
+                            {
+                                "reason": "revision_fee_not_required",
+                                "action": "return_to_main_menu",
+                            },
+                            status=409,
+                        )
+                    except payments.RevisionFeeAlreadyPaid:
+                        return Response(
+                            {
+                                "reason": "revision_fee_already_paid",
+                                "action": "return_to_main_menu",
+                            },
+                            status=409,
+                        )
+                    except payments.RevisionAmountMismatch:
+                        return Response(
+                            {
+                                "reason": "amount_mismatch",
+                                "action": "return_to_main_menu",
+                            },
+                            status=400,
                         )
                     except payments.ActiveAttemptExists as exc:
                         summary = payments.attempt_summary(exc.attempt)
@@ -619,8 +688,6 @@ def _dispatch_update(data, sender_id, customer):
                             },
                             status=409,
                         )
-                    except payments.CheckoutUnavailable:
-                        raise OrderNotFound()
                 if purpose in {"deposit", "final_payment"}:
                     start = (
                         payments.start_deposit
