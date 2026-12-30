@@ -259,3 +259,4 @@
 | `spec07-ticket02-test03` | Invitation link entry keeps the signed-in Customer, attributes the inviter with UTC time and grants no Wallet credit |
 | `spec07-ticket02-test04` | Failed access checks, unknown tokens and self-links create no attribution and leave the Customer eligible |
 | `spec07-ticket02-test05` | Replaying the original link or opening a replacement link preserves the first inviter, time and counts |
+| `spec07-ticket02-test06` | Checkout and pre-checkout approval leave attribution open until the first Deposit settles and closes eligibility on another Order |
