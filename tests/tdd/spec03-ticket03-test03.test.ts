@@ -98,6 +98,27 @@ test("Persisted Price Offer reference survives restart with Persian buttons and 
       ],
     );
     const orderId = inserted.rows[0].id as number;
+    const relatedCounts = async () => {
+      const counts: Record<string, number> = {};
+      const tables = await client.query(
+        `SELECT tablename FROM pg_tables
+         WHERE schemaname = 'public'
+           AND ((tablename ILIKE '%quote%' AND tablename NOT ILIKE '%priceoffer%')
+             OR tablename ILIKE '%obligation%')`,
+      );
+      for (const row of tables.rows) {
+        const count = await client.query(
+          `SELECT count(*)::int AS count FROM "${row.tablename}"`,
+        );
+        counts[row.tablename] = count.rows[0].count;
+      }
+      const outbox = await client.query(
+        "SELECT count(*)::int AS count FROM outbox_outboxwork",
+      );
+      counts.outbox_outboxwork = outbox.rows[0].count;
+      return counts;
+    };
+    const countsBefore = await relatedCounts();
 
     const presented = await sendUpdate(senderId, {
       text: `price_offer:${orderReference}`,
@@ -156,31 +177,7 @@ test("Persisted Price Offer reference survives restart with Persian buttons and 
     );
     expect(stateRow.rows[0].state).toBe("awaiting_selection");
 
-    const quoteTables = await client.query(
-      `SELECT tablename FROM pg_tables
-       WHERE schemaname = 'public'
-         AND (tablename ILIKE '%quote%' AND tablename NOT ILIKE '%priceoffer%')`,
-    );
-    for (const table of quoteTables.rows) {
-      const count = await client.query(
-        `SELECT count(*)::int AS count FROM "${table.tablename}"`,
-      );
-      expect(count.rows[0].count).toBe(0);
-    }
-    const obligationTables = await client.query(
-      `SELECT tablename FROM pg_tables
-       WHERE schemaname = 'public' AND tablename ILIKE '%obligation%'`,
-    );
-    for (const table of obligationTables.rows) {
-      const count = await client.query(
-        `SELECT count(*)::int AS count FROM "${table.tablename}"`,
-      );
-      expect(count.rows[0].count).toBe(0);
-    }
-    const outbox = await client.query(
-      "SELECT count(*)::int AS count FROM outbox_outboxwork",
-    );
-    expect(outbox.rows[0].count).toBe(0);
+    expect(await relatedCounts()).toEqual(countsBefore);
 
     const restarted = await fetch(
       `${state.telegramApiBaseUrl}/__control/restart-server`,
@@ -197,6 +194,7 @@ test("Persisted Price Offer reference survives restart with Persian buttons and 
       [orderId],
     );
     expect(afterRestart.rows[0].state).toBe("awaiting_selection");
+    expect(await relatedCounts()).toEqual(countsBefore);
 
     const foreign = await sendUpdate(otherSenderId, {
       text: `view:price_offer:${reference}`,

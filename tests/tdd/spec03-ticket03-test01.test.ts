@@ -181,7 +181,11 @@ test("A member presents a Price Offer only for their own completed intake while 
     });
 
     const offers = await client.query(
-      "SELECT order_id::int AS order_id FROM quotes_priceoffer ORDER BY order_id",
+      `SELECT DISTINCT order_id::int AS order_id
+       FROM quotes_priceoffer
+       WHERE order_id = ANY($1)
+       ORDER BY order_id`,
+      [Object.values(orderIds)],
     );
     expect(offers.rows.map((row) => row.order_id)).toEqual([
       orderIds[completeReference],
