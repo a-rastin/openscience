@@ -180,3 +180,4 @@
 | `spec04-ticket09-test05` | Discarded drafts cannot acquire a Quote and selection survives a slower discard race |
 | `spec04-ticket09-test06` | Persian completed conversation shows Price Offer and selects Rush |
 | `spec05-ticket01-test01` | A new Customer sees zero available and zero allocated Wallet credit in Persian with non-withdrawable explanation |
+| `spec05-ticket01-test02` | Grant credit persists owner source scope time and signed ledger while replaying the same source adds nothing |
