@@ -1,3 +1,4 @@
+import hashlib
 import secrets
 
 from django.db import IntegrityError, transaction
@@ -17,6 +18,7 @@ from orders.models import (
     Order,
     SyntheticDataConsent,
 )
+from wallet import redemption
 
 UNIVERSITY_PROMPTS = {
     "thesis_proposal": "نام دانشگاه محل تحصیل خود را وارد کنید",
@@ -552,6 +554,26 @@ def answer_intake(
                 )
             except ValueError:
                 raise InvalidAnswer(intake_view(draft)) from None
+            redemption_outcome = None
+            if step == "discount_code" and value:
+                idempotency_key = (
+                    f"intake:{draft.reference}:"
+                    f"{hashlib.sha256(value.encode()).hexdigest()[:32]}"
+                )
+                outcome = redemption.redeem_discount_code(
+                    customer, value, idempotency_key=idempotency_key
+                )
+                if outcome.status != "confirmed":
+                    raise InvalidAnswer(intake_view(draft))
+                redemption_outcome = {
+                    "idempotency_key": idempotency_key,
+                    "status": "confirmed",
+                    "code": value,
+                    "credit": outcome.credit,
+                    "message": outcome.message,
+                }
+                draft.discount_redemption = redemption_outcome
+                draft.save(update_fields=["discount_redemption"])
             if step == "comments":
                 for field, part in value.items():
                     IntakeAnswer.objects.update_or_create(
@@ -601,9 +623,9 @@ def answer_intake(
                 )
                 draft.order.intake_completed = True
                 draft.order.save(update_fields=["intake_completed"])
+                completion_message = "فرم سفارش تکمیل شد."
                 result = {
                     "view": "intake_completed",
-                    "message": "فرم سفارش تکمیل شد.",
                     "draft": {
                         "reference": draft.reference,
                         "offering": draft.offering,
@@ -615,6 +637,18 @@ def answer_intake(
                         },
                     },
                 }
+                if redemption_outcome is not None:
+                    if redemption_outcome["message"]:
+                        completion_message = (
+                            f"{redemption_outcome['message']}\n"
+                            f"{completion_message}"
+                        )
+                    result["redemption"] = {
+                        key: value
+                        for key, value in redemption_outcome.items()
+                        if key != "idempotency_key"
+                    }
+                result["message"] = completion_message
             else:
                 draft.current_step = next_step
                 draft.version += 1

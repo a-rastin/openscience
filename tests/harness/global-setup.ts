@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -121,6 +121,11 @@ export default async function setup(): Promise<() => Promise<void>> {
   const tempDir = mkdtempSync(join(tmpdir(), "openscience-harness-"));
   const logFile = join(tempDir, "django.log");
   const clockFile = join(tempDir, "clock.json");
+  const walletStateFile = join(tempDir, "wallet.json");
+  writeFileSync(
+    walletStateFile,
+    JSON.stringify({ codes: {}, calls: [], idempotent: {}, grants: 0 }),
+  );
   const suffix = `${process.pid}-${randomBytes(4).toString("hex")}`;
   const containerName = `openscience-test-pg-${suffix}`;
   const database = {
@@ -451,6 +456,26 @@ export default async function setup(): Promise<() => Promise<void>> {
           }
           return;
         }
+        if (url.pathname === "/__control/wallet") {
+          if (request.method === "PUT") {
+            const payload = await readRequestBody(request);
+            writeFileSync(
+              walletStateFile,
+              JSON.stringify({
+                codes: payload.codes ?? {},
+                calls: [],
+                idempotent: {},
+                grants: 0,
+              }),
+            );
+            send(200, { ok: true });
+            return;
+          }
+          if (request.method === "GET") {
+            send(200, JSON.parse(readFileSync(walletStateFile, "utf8")));
+            return;
+          }
+        }
         if (url.pathname === "/__control/restart-server" && request.method === "POST") {
           if (!restartDjango) {
             send(503, { ok: false });
@@ -509,6 +534,9 @@ export default async function setup(): Promise<() => Promise<void>> {
       DB_HOST: database.host,
       DB_PORT: String(database.port),
       OPENSCIENCE_CLOCK_FILE: clockFile,
+      WALLET_REDEMPTION_ACTION:
+        "tests.harness.wallet_adapter.TestRedemptionAdapter",
+      WALLET_ADAPTER_STATE_FILE: walletStateFile,
       PYTHONUNBUFFERED: "1",
     };
 
