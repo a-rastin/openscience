@@ -7,7 +7,11 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from access.models import Customer
-from orders.models import FileReference, Order
+from orders.models import (
+    DELIVERY_ARCHIVE_PURPOSES,
+    FileReference,
+    Order,
+)
 from orders.services import order_detail
 from outbox.clock import now as clock_now
 from outbox.services import commit_obligation
@@ -90,6 +94,10 @@ class ObligationAlreadyPaid(CheckoutUnavailable):
 
 
 class FinalPaymentNotReady(CheckoutUnavailable):
+    pass
+
+
+class ReleaseTargetMissing(CheckoutUnavailable):
     pass
 
 
@@ -499,12 +507,23 @@ def _start_installment(customer, order_reference, *, purpose):
             raise ActiveAttemptExists(existing)
 
         reference = secrets.token_urlsafe(18)
+        release_document = None
+        release_version = None
+        if purpose == "final_payment":
+            release_document = _delivery_archive_for(order, lock=True)
+            if release_document is None:
+                raise ReleaseTargetMissing()
+            release_version = order.version
         attempt = PaymentAttempt.objects.create(
             customer=locked,
             purpose=purpose,
             obligation=obligation,
             reference=reference,
             amount_due=obligation.amount,
+            release_document_reference=(
+                release_document.reference if release_document is not None else ""
+            ),
+            release_version=release_version,
             expires_at=clock_now() + PAYMENT_ATTEMPT_TTL,
         )
         reservation = reserve_installment_credit(
@@ -935,15 +954,15 @@ def _settle_deposit_locked(
     return order_detail(customer, order.reference)
 
 
-def _release_document_for(order):
-    files = FileReference.objects.filter(order=order, available=True).order_by(
-        "-id"
-    )
-    preferred = files.filter(
-        purpose__in=["archive", "delivery", "delivery_archive"]
-    ).first()
-    document = preferred or files.first()
-    return document.reference if document is not None else ""
+def _delivery_archive_for(order, *, lock=False):
+    files = FileReference.objects.filter(
+        order=order,
+        available=True,
+        purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+    ).order_by("-id")
+    if lock:
+        files = files.select_for_update()
+    return files.first()
 
 
 def _settle_final_payment_locked(
@@ -983,19 +1002,36 @@ def _settle_final_payment_locked(
     order.state = "paid_awaiting_delivery"
     order.save(update_fields=["state"])
     record_final_payment_reward(order, obligation)
+    release_reference = attempt.release_document_reference
+    release_version = attempt.release_version or order.version
+    if not release_reference:
+        archive = _delivery_archive_for(order)
+        release_reference = archive.reference if archive is not None else ""
+    deliverable = bool(release_reference) and FileReference.objects.filter(
+        order=order,
+        reference=release_reference,
+        available=True,
+        purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+    ).exists()
     payload = {
         "order_reference": order.reference,
         "telegram_id": customer.telegram_id,
     }
-    document_reference = _release_document_for(order)
-    if document_reference:
-        payload["document_reference"] = document_reference
-    commit_obligation(
+    if release_reference:
+        payload["document_reference"] = release_reference
+    work = commit_obligation(
         work_type="file_release",
-        effect_key=f"release:{order.reference}:v{order.version}",
-        target_version=order.version,
+        effect_key=f"release:{order.reference}:v{release_version}",
+        target_version=release_version,
         payload=payload,
     )
+    if not deliverable or order.version != release_version:
+        work.failure_reason = (
+            "release_archive_unavailable"
+            if not deliverable
+            else "release_version_changed"
+        )
+        work.save(update_fields=["failure_reason"])
     return order_detail(customer, order.reference)
 
 

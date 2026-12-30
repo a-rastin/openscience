@@ -83,6 +83,10 @@ class PaymentAttempt(models.Model):
     approval_delivery = models.CharField(
         max_length=16, default="", blank=True
     )
+    release_document_reference = models.CharField(
+        max_length=255, default="", blank=True
+    )
+    release_version = models.PositiveIntegerField(null=True, blank=True)
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(default=timezone.now, db_default=Now())
     updated_at = models.DateTimeField(auto_now=True)

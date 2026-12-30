@@ -19,7 +19,7 @@ from payments.services import (
 from quotes.models import Quote
 from wallet.models import WalletGrant, WalletLedgerEntry
 
-NOW = datetime.datetime(2026, 12, 30, 12, 0, tzinfo=datetime.UTC)
+NOW = datetime.datetime(2027, 1, 1, 12, 0, tzinfo=datetime.UTC)
 
 
 class RecordingTelegram:

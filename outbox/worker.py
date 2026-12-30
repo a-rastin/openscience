@@ -8,7 +8,7 @@ from access.membership import (
     ChannelMembershipRequired,
     require_channel_membership,
 )
-from orders.models import FileReference, Order
+from orders.models import DELIVERY_ARCHIVE_PURPOSES, FileReference, Order
 from outbox import clock
 from outbox.models import OutboxWork, RefundPortion
 from outbox.refunds import ensure_refund_portions
@@ -18,6 +18,10 @@ RELEASE_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
 
 
 class WorkSkipped(Exception):
+    pass
+
+
+class WorkDeferred(Exception):
     pass
 
 
@@ -110,9 +114,19 @@ def _check_eligibility(work):
         document = payload.get("document_reference") or payload.get("document")
         if not isinstance(document, str) or not document:
             raise WorkSkipped("release_ineligible")
-        if not FileReference.objects.filter(
+        document_reference = FileReference.objects.filter(
             order=order, reference=document
-        ).exists():
+        ).first()
+        if document_reference is None:
+            if not FileReference.objects.filter(reference=document).exists():
+                raise WorkDeferred("release_archive_unavailable")
+            raise WorkSkipped("release_ineligible")
+        if not document_reference.available:
+            raise WorkDeferred("release_archive_unavailable")
+        if (
+            document_reference.purpose
+            and document_reference.purpose not in DELIVERY_ARCHIVE_PURPOSES
+        ):
             raise WorkSkipped("release_ineligible")
         try:
             require_channel_membership(telegram_id)
@@ -405,6 +419,10 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
     except WorkSkipped as skipped:
         return _record_skipped(
             work_id, token=token, reason=str(skipped), now=now
+        )
+    except WorkDeferred as deferred:
+        return _record_retry(
+            work_id, token=token, now=now, reason=str(deferred)
         )
     telegram = telegram or TelegramAdapter()
     if work.work_type == "refund":

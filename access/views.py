@@ -722,6 +722,14 @@ def _dispatch_update(data, sender_id, customer):
                             },
                             status=409,
                         )
+                    except payments.ReleaseTargetMissing:
+                        return Response(
+                            {
+                                "reason": "checkout_unavailable",
+                                "action": "open_order_detail",
+                            },
+                            status=409,
+                        )
                     except payments.ActiveAttemptExists as exc:
                         summary = payments.attempt_summary(exc.attempt)
                         return Response(
