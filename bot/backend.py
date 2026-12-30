@@ -69,7 +69,11 @@ class HttpBackend:
                 except (aiohttp.ContentTypeError, ValueError):
                     response.raise_for_status()
                     raise
-                if response.status >= 400 and not isinstance(payload, dict):
+                if response.status >= 400 and not (
+                    isinstance(payload, dict)
+                    and isinstance(payload.get("reason"), str)
+                    and isinstance(payload.get("action"), str)
+                ):
                     response.raise_for_status()
                 if isinstance(payload, dict):
                     return BackendResult(
