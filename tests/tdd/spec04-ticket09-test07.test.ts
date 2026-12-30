@@ -2,9 +2,11 @@ import pg from "pg";
 import { expect, test } from "vitest";
 import { readHarnessState } from "../harness/state";
 
-test("Intake returns to the missing private document before presenting a Price Offer", async () => {
+test.each([
+  { transition: "on the final answer", senderId: "940907", resumeCompleted: false },
+  { transition: "on resume after false completion", senderId: "940908", resumeCompleted: true },
+])("Intake returns to the missing private document $transition", async ({ senderId, resumeCompleted }) => {
   const state = readHarnessState();
-  const senderId = "940907";
   const membership = await fetch(`${state.telegramApiBaseUrl}/__control`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -45,8 +47,8 @@ test("Intake returns to the missing private document before presenting a Price O
     await send("/start", "start");
     const started = await send("intake:start:paper", "start-paper");
     const reference = started.draft.reference;
-    const original = "paper-original-940907";
-    const replacement = "paper-replacement-940907";
+    const original = `paper-original-${senderId}`;
+    const replacement = `paper-replacement-${senderId}`;
     await client.query(
       `INSERT INTO orders_filereference (order_id, reference, purpose)
        SELECT id, document, 'source' FROM orders_order
@@ -63,10 +65,30 @@ test("Intake returns to the missing private document before presenting a Price O
       [original],
     );
 
-    const blocked = await send(`${answer}:discount_code:4`, "skip-discount");
+    if (resumeCompleted) {
+      await client.query(
+        `UPDATE orders_intakedraft SET status = 'completed', current_step = 'completed', version = 5
+         WHERE reference = $1`,
+        [reference],
+      );
+      await client.query(
+        "UPDATE orders_order SET intake_completed = true WHERE reference = $1",
+        [reference],
+      );
+      await client.query(
+        `INSERT INTO orders_intakeanswer (draft_id, field, value)
+         SELECT id, 'discount_code', to_jsonb(''::text)
+         FROM orders_intakedraft WHERE reference = $1`,
+        [reference],
+      );
+    }
+    const blocked = resumeCompleted
+      ? await send(`intake:resume:${reference}`, "resume-completed")
+      : await send(`${answer}:discount_code:4`, "skip-discount");
+    const version = resumeCompleted ? 6 : 5;
     expect(blocked).toMatchObject({
       view: "intake",
-      draft: { reference, step: "source", version: 5, answers: { source_type: "thesis" } },
+      draft: { reference, step: "source", version, answers: { source_type: "thesis" } },
       question: { step: "source", kind: "file" },
     });
     expect(blocked.price_offer).toBeUndefined();
@@ -84,7 +106,7 @@ test("Intake returns to the missing private document before presenting a Price O
 
     const resumed = await send(`intake:resume:${reference}`, "resume");
     expect(resumed).toEqual(blocked);
-    const completed = await send(`${answer}:source:5`, "replacement-source", replacement);
+    const completed = await send(`${answer}:source:${version}`, "replacement-source", replacement);
     expect(completed).toMatchObject({
       view: "intake_completed",
       draft: { answers: { source: replacement, source_type: "thesis" } },

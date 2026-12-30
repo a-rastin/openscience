@@ -1,13 +1,7 @@
 from zoneinfo import ZoneInfo
 
-from catalog.models import Degree
-from orders.models import (
-    FileReference,
-    IntakeAnswer,
-    IntakeDraft,
-    Order,
-    SyntheticDataConsent,
-)
+from orders.intake import intake_missing_step
+from orders.models import IntakeDraft, Order
 
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
@@ -65,104 +59,10 @@ def _persian_digits(value):
 
 
 def intake_is_complete(order):
-    draft = IntakeDraft.objects.filter(order=order).first()
+    draft = IntakeDraft.objects.select_related("order").filter(order=order).first()
     if draft is None:
         return bool(order.intake_completed)
-    if draft.status != "completed":
-        return False
-    answers = dict(
-        IntakeAnswer.objects.filter(draft=draft).values_list("field", "value")
-    )
-
-    def has_text(field):
-        value = answers.get(field)
-        return isinstance(value, str) and bool(value.strip())
-
-    def has_file(field, purpose=None):
-        value = answers.get(field)
-        if not isinstance(value, str) or not value.strip():
-            return False
-        return FileReference.objects.filter(
-            order=order,
-            reference=value.strip(),
-            purpose=purpose or field,
-            available=True,
-        ).exists()
-
-    def has_degree():
-        value = answers.get("degree")
-        if not isinstance(value, str) or not value.strip():
-            return False
-        degree = (
-            Degree.objects.filter(key=value.strip()).first()
-            or Degree.objects.filter(title=value.strip()).first()
-        )
-        return degree is not None and order.degree_id == degree.pk
-
-    def has_study_type():
-        from orders.intake import STUDY_TYPES
-
-        value = answers.get("study_type")
-        if not isinstance(value, str):
-            return False
-        allowed = {
-            choice for key, label in STUDY_TYPES for choice in (key, label)
-        }
-        return value.strip() in allowed
-
-    def has_comments():
-        return has_text("comments") or has_file("comments_file", "comments")
-
-    if order.offering == "thesis_proposal":
-        return (
-            has_text("university")
-            and has_degree()
-            and has_text("major")
-            and has_text("title")
-            and has_study_type()
-            and has_text("student")
-            and has_text("supervisors")
-        )
-    if order.offering == "research_proposal":
-        return (
-            has_text("university")
-            and has_text("title")
-            and has_study_type()
-            and has_text("main_researcher")
-        )
-    if order.offering == "proposal_editing":
-        return has_file("proposal") and has_comments()
-    if order.offering == "thesis_editing":
-        return has_file("thesis") and has_comments()
-    if order.offering == "paper":
-        return answers.get("source_type") in {
-            "thesis",
-            "research_project",
-        } and has_file("source")
-    if order.offering == "thesis":
-        if not (
-            has_text("university")
-            and has_degree()
-            and has_text("major")
-            and has_file("proposal")
-        ):
-            return False
-        findings = answers.get("findings")
-        if findings == "yes":
-            return has_file("findings_file")
-        if findings != "no":
-            return False
-        data = answers.get("data")
-        if data == "yes":
-            return has_file("data_file")
-        if data != "no":
-            return False
-        return answers.get("consent") == "yes" and (
-            SyntheticDataConsent.objects.filter(
-                order=order, customer_id=order.customer_id
-            ).exists()
-        )
-    return False
+    return draft.status == "completed" and intake_missing_step(draft) is None
 
 
 def title_is_editable(order):

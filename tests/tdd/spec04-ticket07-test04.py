@@ -119,7 +119,9 @@ async def click(bot: Bot, backend, sender_id: int, data: str) -> SendMessage:
 @pytest.mark.django_db
 async def test_persian_consent_conversation_renders_terms_rejects_stale_and_records_affirmative():
     from access.models import Configuration, Customer
+    from catalog.models import Degree
     from orders.models import (
+        FileReference,
         IntakeAnswer,
         IntakeDraft,
         Order,
@@ -144,12 +146,14 @@ async def test_persian_consent_conversation_renders_terms_rejects_stale_and_reco
         telegram_id=sender_id, display_name="مشتری ۹۴۰۷۰۷"
     )
     reference = "draft-consent-940707"
+    degree = await sync_to_async(Degree.objects.get)(key="masters")
     order = await sync_to_async(Order.objects.create)(
         customer=customer,
         reference=reference,
         title="عنوان پایان‌نامه",
         offering="thesis",
         state="intake",
+        degree=degree,
     )
     draft = await sync_to_async(IntakeDraft.objects.create)(
         customer=customer,
@@ -160,8 +164,20 @@ async def test_persian_consent_conversation_renders_terms_rejects_stale_and_reco
         version=6,
         status="active",
     )
-    await sync_to_async(IntakeAnswer.objects.create)(
-        draft=draft, field="findings", value="no"
+    proposal = await sync_to_async(FileReference.objects.create)(
+        order=order, reference="consent-proposal-940707", purpose="proposal"
+    )
+    await sync_to_async(IntakeAnswer.objects.bulk_create)(
+        [
+            IntakeAnswer(draft=draft, field=field, value=value)
+            for field, value in {
+                "university": "دانشگاه تهران",
+                "degree": degree.key,
+                "major": "آمار",
+                "proposal": proposal.reference,
+                "findings": "no",
+            }.items()
+        ]
     )
 
     session = RecordingTelegramSession()

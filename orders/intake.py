@@ -376,7 +376,9 @@ def start_intake(customer, offering_key, *, retry_key):
         return result
 
 
+@transaction.atomic
 def resume_intake(customer, reference):
+    _lock_customer(customer)
     draft = (
         IntakeDraft.objects.select_related("order")
         .filter(reference=reference, customer=customer)
@@ -394,6 +396,21 @@ def resume_intake(customer, reference):
     if offer is not None:
         result = quotes_services.price_offer_view(customer, offer.reference)
     else:
+        draft.order = Order.objects.select_for_update().get(pk=draft.order_id)
+        missing_step = intake_missing_step(draft, lock_files=True)
+        if missing_step is not None:
+            active = IntakeDraft.objects.filter(
+                customer=customer, status="active"
+            ).first()
+            if active is not None:
+                raise IntakeInProgress(intake_view(active))
+            draft.status = "active"
+            draft.current_step = missing_step
+            draft.version += 1
+            draft.save(update_fields=["status", "current_step", "version"])
+            draft.order.intake_completed = False
+            draft.order.save(update_fields=["intake_completed"])
+            return intake_view(draft)
         result = quotes_services.present_price_offer(
             customer, draft.reference
         )
@@ -430,6 +447,55 @@ def _next_step(draft, step, value=None):
     position = steps.index(step)
     if position + 1 < len(steps):
         return steps[position + 1]
+    return None
+
+
+def intake_missing_step(draft, *, lock_files=False):
+    order = draft.order
+    steps = OFFERING_STEPS.get(order.offering)
+    if steps is None:
+        return draft.current_step
+    answers = dict(draft.answers.values_list("field", "value"))
+    files = FileReference.objects.filter(order=order, available=True)
+    if lock_files:
+        files = files.select_for_update()
+
+    def has_text(value):
+        return isinstance(value, str) and bool(value.strip())
+
+    def has_file(value, purpose):
+        return has_text(value) and files.filter(
+            reference=value.strip(), purpose=purpose
+        ).exists()
+
+    def valid(step, value):
+        kind = STEP_DEFS[step]["kind"]
+        if kind == "file":
+            return has_file(value, step)
+        if kind == "comments":
+            return has_text(value) or has_file(answers.get("comments_file"), step)
+        if kind == "consent":
+            return value == "yes" and SyntheticDataConsent.objects.filter(
+                order=order, customer_id=order.customer_id
+            ).exists()
+        if kind == "text":
+            return has_text(value)
+        if step in {"findings", "data"}:
+            return value in ("yes", "no")
+        if step == "source_type":
+            return any(value == key for key, _ in SOURCE_TYPES)
+        try:
+            choice = _validate_answer(draft, step, value)
+        except ValueError:
+            return False
+        return step != "degree" or choice.pk == order.degree_id
+
+    step = steps[0]
+    while step is not None and not STEP_DEFS[step].get("optional"):
+        value = answers.get(step)
+        if not valid(step, value):
+            return step
+        step = _next_step(draft, step, value)
     return None
 
 
@@ -701,7 +767,18 @@ def answer_intake(
                 draft.order.researcher_name = value
                 draft.order.save(update_fields=["researcher_name"])
             next_step = _next_step(draft, step, value)
+            if next_step is not None:
+                saved = dict(draft.answers.values_list("field", "value"))
+                while next_step in saved or (
+                    next_step == "comments" and "comments_file" in saved
+                ):
+                    next_step = _next_step(draft, next_step, saved.get(next_step))
             if next_step is None:
+                draft.order = Order.objects.select_for_update().get(pk=draft.order_id)
+                next_step = intake_missing_step(draft, lock_files=True)
+            if next_step is None:
+                from quotes import services as quotes_services
+
                 draft.status = "completed"
                 draft.current_step = "completed"
                 draft.version += 1
@@ -716,22 +793,14 @@ def answer_intake(
                         f"{redemption_outcome['message']}\n"
                         f"{completion_message}"
                     )
-                price_result = None
-                from orders.services import intake_is_complete
-
-                if intake_is_complete(draft.order):
-                    from quotes import services as quotes_services
-
-                    price_result = quotes_services.present_price_offer(
-                        customer, draft.reference
-                    )
+                price_result = quotes_services.present_price_offer(
+                    customer, draft.reference
+                )
                 result = {
                     "view": "intake_completed",
-                    "message": (
-                        f"{completion_message}\n\n{price_result['message']}"
-                        if price_result is not None
-                        else completion_message
-                    ),
+                    "message": f"{completion_message}\n\n{price_result['message']}",
+                    "price_offer": price_result["price_offer"],
+                    "buttons": price_result["buttons"],
                     "draft": {
                         "reference": draft.reference,
                         "offering": draft.offering,
@@ -743,9 +812,6 @@ def answer_intake(
                         },
                     },
                 }
-                if price_result is not None:
-                    result["price_offer"] = price_result["price_offer"]
-                    result["buttons"] = price_result["buttons"]
                 if redemption_outcome is not None:
                     result["redemption"] = {
                         key: value
