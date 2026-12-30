@@ -206,3 +206,4 @@
 | `spec05-ticket04-test04` | Grant snapshots amount and scope while later edits or deadline passage neither change it nor reopen redemption |
 | `spec05-ticket04-test05` | Confirmed Wallet redemption shows Persian credit, refreshes balance and leaves Price Offer, Quote and installments unchanged |
 | `spec05-ticket04-test06` | Intake and Wallet redemption check membership and credit the verified sender only |
+| `spec05-ticket05-test01` | Reserving 120 thesis credits from 80 thesis-only and 100 unrestricted allocates 80 and 40 with 120 allocated and 60 available |
