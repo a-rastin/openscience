@@ -5,7 +5,7 @@ from django.utils import timezone
 
 from access.models import Customer, MutationRetry
 from catalog.models import Degree, Offering
-from orders.models import IntakeAnswer, IntakeDraft, Order
+from orders.models import FileReference, IntakeAnswer, IntakeDraft, Order
 
 UNIVERSITY_PROMPTS = {
     "thesis_proposal": "نام دانشگاه محل تحصیل خود را وارد کنید",
@@ -44,9 +44,9 @@ OFFERING_STEPS = {
         "main_researcher",
         "other_researchers",
     ],
-    "proposal_editing": ["proposal"],
-    "thesis": ["university"],
-    "thesis_editing": ["thesis"],
+    "proposal_editing": ["proposal", "comments"],
+    "thesis": ["university", "degree", "major", "proposal"],
+    "thesis_editing": ["thesis", "comments"],
     "paper": ["source"],
 }
 
@@ -78,6 +78,10 @@ STEP_DEFS = {
     },
     "proposal": {"kind": "file", "prompt": "فایل پروپوزال خود را بارگذاری کنید"},
     "thesis": {"kind": "file", "prompt": "فایل پایان‌نامه خود را بارگذاری کنید"},
+    "comments": {
+        "kind": "comments",
+        "prompt": "اصلاحات مدنظر خود را بنویسید یا در قالب فایل بارگذاری نمایید.",
+    },
     "source": {
         "kind": "file",
         "prompt": "فایل پایان‌نامه یا طرح تحقیقاتی خود را بارگذاری کنید",
@@ -272,9 +276,22 @@ def _next_step(draft, step):
     return None
 
 
-def _validate_answer(draft, step, answer):
+def _validate_answer(draft, step, answer, file_reference=None):
     definition = STEP_DEFS[step]
     kind = definition["kind"]
+    if kind == "file":
+        reference = file_reference if file_reference is not None else answer
+        if not isinstance(reference, str) or not reference.strip():
+            raise ValueError("missing file reference")
+        reference = reference.strip()
+        if not FileReference.objects.filter(
+            reference=reference,
+            order=draft.order,
+            purpose=step,
+            available=True,
+        ).exists():
+            raise ValueError("invalid file reference")
+        return reference
     if kind == "text":
         if answer is None or (isinstance(answer, str) and not answer.strip()):
             if definition.get("optional"):
@@ -310,13 +327,21 @@ def _validate_answer(draft, step, answer):
 
 
 def answer_intake(
-    customer, reference, step, version, answer, *, retry_key
+    customer,
+    reference,
+    step,
+    version,
+    answer,
+    *,
+    retry_key,
+    file_reference=None,
 ):
     mutation_input = {
         "reference": reference,
         "step": step,
         "version": version,
         "answer": answer,
+        "file_reference": file_reference,
     }
     try:
         with transaction.atomic():
@@ -338,7 +363,9 @@ def answer_intake(
             if draft.current_step != step:
                 raise IntakeStepMismatch(intake_view(draft))
             try:
-                value = _validate_answer(draft, step, answer)
+                value = _validate_answer(
+                    draft, step, answer, file_reference=file_reference
+                )
             except ValueError:
                 raise InvalidAnswer(intake_view(draft)) from None
             stored_value = value.key if isinstance(value, Degree) else value
@@ -470,7 +497,9 @@ def discard_intake(customer, reference, version, *, retry_key):
         return existing.result
 
 
-def answer_active_intake(customer, text, *, retry_key):
+def answer_active_intake(
+    customer, text, *, retry_key, file_reference=None
+):
     draft = IntakeDraft.objects.filter(
         customer=customer, status="active"
     ).first()
@@ -483,4 +512,5 @@ def answer_active_intake(customer, text, *, retry_key):
         draft.version,
         text,
         retry_key=retry_key,
+        file_reference=file_reference,
     )
