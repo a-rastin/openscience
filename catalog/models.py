@@ -40,8 +40,8 @@ class Rate(models.Model):
     class Meta:
         constraints = [
             models.CheckConstraint(
-                condition=Q(base_price__gt=0),
-                name="catalog_rate_base_price_positive",
+                condition=Q(base_price__gte=2),
+                name="catalog_rate_base_price_at_least_two",
             ),
             models.CheckConstraint(
                 condition=Q(rush_surcharge__gt=0),

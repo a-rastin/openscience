@@ -27,8 +27,8 @@ def validate_rate_terms(base_price, rush_surcharge, standard_days, rush_days):
     rush_surcharge = _whole_number(rush_surcharge, "rush_surcharge")
     standard_days = _whole_number(standard_days, "standard_days")
     rush_days = _whole_number(rush_days, "rush_days")
-    if base_price <= 0:
-        raise InvalidRate("base_price must be positive")
+    if base_price < 2:
+        raise InvalidRate("Base price must be at least 2 Stars")
     if rush_surcharge <= 0:
         raise InvalidRate("rush_surcharge must increase the total")
     if standard_days <= 0:
