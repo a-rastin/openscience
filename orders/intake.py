@@ -376,3 +376,68 @@ def answer_intake(
         if existing.input != mutation_input:
             raise IntakeRetryConflict()
         return existing.result
+
+
+def discard_intake(customer, reference, version, *, retry_key):
+    mutation_input = {"reference": reference, "version": version}
+    try:
+        with transaction.atomic():
+            _lock_customer(customer)
+            replayed = _existing_retry(
+                customer, "intake_discard", retry_key, mutation_input
+            )
+            if replayed is not None:
+                return replayed
+            draft = (
+                IntakeDraft.objects.select_for_update()
+                .filter(
+                    reference=reference,
+                    customer=customer,
+                    status="active",
+                )
+                .first()
+            )
+            if draft is None:
+                raise IntakeNotFound()
+            if draft.version != version:
+                raise IntakeStale(intake_view(draft))
+            draft.status = "discarded"
+            draft.discarded_at = timezone.now()
+            draft.version += 1
+            draft.save(
+                update_fields=["status", "discarded_at", "version"]
+            )
+            result = {
+                "view": "intake_discarded",
+                "message": "فرم سفارش لغو شد.",
+                "draft": {
+                    "reference": draft.reference,
+                    "offering": draft.offering,
+                    "status": draft.status,
+                    "version": draft.version,
+                },
+                "buttons": [
+                    {"text": "فروشگاه", "action": "view:shop"},
+                ],
+            }
+            MutationRetry.objects.create(
+                customer=customer,
+                action="intake_discard",
+                retry_key=retry_key,
+                input=mutation_input,
+                result=result,
+                result_status=200,
+                pending_work_ids=[],
+            )
+            return result
+    except IntegrityError:
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="intake_discard",
+            retry_key=retry_key,
+        ).first()
+        if existing is None:
+            raise
+        if existing.input != mutation_input:
+            raise IntakeRetryConflict()
+        return existing.result

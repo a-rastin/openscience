@@ -24,6 +24,7 @@ from orders.intake import (
     InvalidAnswer,
     InvalidOffering,
     answer_intake,
+    discard_intake,
     resume_intake,
     start_intake,
 )
@@ -351,6 +352,22 @@ def _intake_action(customer, referenced, data):
                     version,
                     answer,
                     retry_key=retry_key,
+                )
+            )
+        if referenced.startswith("discard:"):
+            parts = referenced.split(":")
+            if len(parts) != 3:
+                raise InvalidIntakeAction()
+            reference, version_text = parts[1], parts[2]
+            if not version_text.isascii() or not version_text.isdigit():
+                raise InvalidIntakeAction()
+            version = int(version_text)
+            if version < 1:
+                raise InvalidIntakeAction()
+            retry_key = _require_retry_key(data)
+            return Response(
+                discard_intake(
+                    customer, reference, version, retry_key=retry_key
                 )
             )
     except InvalidOffering:
