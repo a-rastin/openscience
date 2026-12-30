@@ -90,26 +90,36 @@ def record_final_payment_reward(order, obligation):
 def _closes_invitation_cycle(inviter_id, invited_id):
     if inviter_id == invited_id:
         return True
-    children = {}
-    for parent, child in Invitation.objects.values_list(
-        "inviter_id", "invited_id"
-    ):
-        children.setdefault(parent, []).append(child)
-    pending = [invited_id]
-    visited = set()
-    while pending:
-        current = pending.pop()
-        if current == inviter_id:
-            return True
-        if current in visited:
-            continue
-        visited.add(current)
-        pending.extend(children.get(current, ()))
-    return False
+    with connection.cursor() as cursor:
+        cursor.execute(
+            """
+            WITH RECURSIVE ancestors(customer_id) AS (
+                SELECT inviter_id
+                FROM referrals_invitation
+                WHERE invited_id = %s
+                UNION
+                SELECT invitation.inviter_id
+                FROM referrals_invitation invitation
+                JOIN ancestors
+                  ON invitation.invited_id = ancestors.customer_id
+            )
+            SELECT 1
+            FROM ancestors
+            WHERE customer_id = %s
+            LIMIT 1
+            """,
+            [inviter_id, invited_id],
+        )
+        return cursor.fetchone() is not None
 
 
 def attribute_invitation(token, invited_customer):
     with transaction.atomic():
+        existing = Invitation.objects.filter(
+            invited_id=invited_customer.pk
+        ).first()
+        if existing is not None:
+            return existing
         if connection.vendor == "postgresql":
             with connection.cursor() as cursor:
                 cursor.execute(
