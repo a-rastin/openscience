@@ -112,6 +112,11 @@ STEP_DEFS = {
         "kind": "file",
         "prompt": "داده‌های مطالعه را ارسال کنید.",
     },
+    "consent": {
+        "kind": "consent",
+        "prompt": "تمایل دارید که برای مطالعه شما از داده‌های سنتتیک استفاده شود؟",
+        "options": "consent",
+    },
     "thesis": {"kind": "file", "prompt": "فایل پایان‌نامه خود را بارگذاری کنید"},
     "comments": {
         "kind": "comments",
@@ -202,6 +207,8 @@ def _question(draft):
             {"value": "yes", "label": "بله"},
             {"value": "no", "label": "خیر"},
         ]
+    elif definition.get("options") == "consent":
+        options = [{"value": "yes", "label": "بله"}]
     if options is not None:
         question["options"] = options
     return question
