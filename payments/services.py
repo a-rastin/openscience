@@ -207,9 +207,12 @@ def mark_attempt_uncertainty(
             raise AttemptNotFound()
         if attempt.status not in {"active", "pending"} or attempt.approved_at is None:
             raise AttemptNotApproved()
-        if attempt.status == "active":
+        if attempt.status == "active" or attempt.approval_delivery != "unknown":
             attempt.status = "pending"
-            attempt.save(update_fields=["status", "updated_at"])
+            attempt.approval_delivery = "unknown"
+            attempt.save(
+                update_fields=["status", "approval_delivery", "updated_at"]
+            )
         _record_case(
             customer=locked,
             kind="attempt_uncertain",
@@ -234,6 +237,54 @@ def mark_attempt_uncertainty(
             invoice_payload=attempt.invoice_payload or "",
         )
         return attempt
+
+
+def record_precheckout_outcome(customer, data):
+    outcome = data.get("outcome")
+    invoice_payload = data.get("invoice_payload")
+    if outcome not in {"delivered", "unknown"}:
+        return {"ok": True}
+    if not isinstance(invoice_payload, str) or not invoice_payload:
+        return {"ok": True}
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        attempt = (
+            PaymentAttempt.objects.select_for_update()
+            .filter(customer=locked, invoice_payload=invoice_payload)
+            .first()
+        )
+        if attempt is None or attempt.approved_at is None:
+            return {"ok": True}
+        if outcome == "delivered":
+            if (
+                attempt.status == "active"
+                and attempt.approval_delivery != "delivered"
+            ):
+                attempt.approval_delivery = "delivered"
+                attempt.save(
+                    update_fields=["approval_delivery", "updated_at"]
+                )
+            return {"ok": True}
+        if attempt.status not in {"active", "pending"}:
+            return {"ok": True}
+        query_id = data.get("id")
+        evidence = {
+            "reference": (
+                f"pre-checkout:{query_id}"
+                if isinstance(query_id, str) and query_id
+                else f"pre-checkout:{attempt.reference}"
+            ),
+            "delivery_outcome": "unknown",
+            "query_id": query_id if isinstance(query_id, str) else "",
+            "telegram_update_id": data.get("telegram_update_id"),
+        }
+        mark_attempt_uncertainty(
+            locked,
+            attempt.reference,
+            reason="approval_delivery_unknown",
+            evidence=evidence,
+        )
+        return {"ok": True}
 
 
 def _attempt_view(attempt):
@@ -775,11 +826,13 @@ def handle_precheckout(customer, data):
             "total_amount": amount,
             "invoice_payload": payload,
         }
+        attempt.approval_delivery = "pending"
         attempt.save(
             update_fields=[
                 "approved_at",
                 "approval_identity",
                 "approval_evidence",
+                "approval_delivery",
                 "updated_at",
             ]
         )

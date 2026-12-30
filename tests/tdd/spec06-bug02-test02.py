@@ -52,8 +52,7 @@ def make_attempt(telegram_id, *, approved=False):
         credit_applied=0,
         external_amount=325,
         currency="XTR",
-        expires_at=datetime.datetime.now(datetime.UTC)
-        + datetime.timedelta(minutes=30),
+        expires_at=datetime.datetime(2026, 12, 30, 11, 0, tzinfo=datetime.UTC),
     )
     if approved:
         decision = handle_precheckout(

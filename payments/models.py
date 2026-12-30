@@ -80,6 +80,9 @@ class PaymentAttempt(models.Model):
     approved_at = models.DateTimeField(null=True, blank=True)
     approval_identity = models.CharField(max_length=255, blank=True, default="")
     approval_evidence = models.JSONField(null=True, blank=True)
+    approval_delivery = models.CharField(
+        max_length=16, default="", blank=True
+    )
     expires_at = models.DateTimeField()
     created_at = models.DateTimeField(default=timezone.now, db_default=Now())
     updated_at = models.DateTimeField(auto_now=True)
@@ -121,6 +124,17 @@ class PaymentAttempt(models.Model):
             models.CheckConstraint(
                 condition=models.Q(credit_applied__lte=models.F("amount_due")),
                 name="payment_attempt_credit_within_amount_due",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    approval_delivery__in=[
+                        "",
+                        "pending",
+                        "delivered",
+                        "unknown",
+                    ]
+                ),
+                name="payment_attempt_approval_delivery_valid",
             ),
         ]
 

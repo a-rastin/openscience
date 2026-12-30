@@ -491,6 +491,8 @@ def _dispatch_update(data, sender_id, customer):
         return Response({"message": "درخواست شما دریافت شد."})
     if kind == "pre_checkout_query":
         return Response(payments.handle_precheckout(customer, dict(data)))
+    if kind == "pre_checkout_outcome":
+        return Response(payments.record_precheckout_outcome(customer, dict(data)))
     require_channel_membership(sender_id)
     if kind == "callback":
         text = data.get("text", "")
