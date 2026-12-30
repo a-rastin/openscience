@@ -1,7 +1,7 @@
 import secrets
 
 from django.conf import settings
-from django.db import transaction
+from django.db import connection, transaction
 from django.db.models import Sum
 from django.utils import timezone
 
@@ -10,6 +10,11 @@ from referrals.models import Invitation, InvitationLink, Reward
 from wallet.services import grant_credit
 
 REFERRAL_REWARD_CREDITS = 100
+
+# PostgreSQL advisory lock namespace 7 is reserved for invitation graph
+# mutations; key 1 serializes all invitation edge creation.
+INVITATION_GRAPH_LOCK_NAMESPACE = 7
+INVITATION_GRAPH_LOCK_KEY = 1
 
 
 def invitation_link(customer):
@@ -105,6 +110,12 @@ def _closes_invitation_cycle(inviter_id, invited_id):
 
 def attribute_invitation(token, invited_customer):
     with transaction.atomic():
+        if connection.vendor == "postgresql":
+            with connection.cursor() as cursor:
+                cursor.execute(
+                    "SELECT pg_advisory_xact_lock(%s, %s)",
+                    [INVITATION_GRAPH_LOCK_NAMESPACE, INVITATION_GRAPH_LOCK_KEY],
+                )
         link = InvitationLink.objects.filter(token=token).first()
         if link is None or link.customer_id == invited_customer.pk:
             return None
