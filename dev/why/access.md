@@ -155,16 +155,32 @@ The membership-denial payload includes `reason`, `action`, `join_url`, `button`,
 **Id:** 460a1033-bd57-45a5-8534-5e1e0e133442
 **Type:** decision
 **Type:** constraint
-**Status:** active
+**Status:** superseded
 **Evidence:** confirmed
 **Source:** ticket-04 acceptance criteria; spec-07 implementation decisions; commits 7d77cc0, 9b758f2, 623a4ad
-**Revisit when:** spec-07 implements attribution serialization, eligibility cutoffs and reward settlement, or another spec needs Referrals interfaces
+**Revisit when:** already superseded by the first-eligible-attribution entry below
 
-A minimal `referrals` app provides stable personal invitation links, invited Customer counts, reward totals, and `/start <token>` attribution by creating Referrals records; ticket-04 routes invitations and statistics to its services and records the inviter without changing the sender's Customer identity. Spec-07 rules — first-Deposit cutoff, cycle and late-attribution rejection beyond the basic self-link guard, replacement links, and 100-Star reward granting during Final Payment settlement — are not implemented in ticket-04.
+A minimal `referrals` app provides stable personal invitation links, invited Customer counts, reward totals, and `/start <token>` attribution by creating Referrals records; ticket-04 routes invitations and statistics to its services and records the inviter without changing the sender's Customer identity. Spec-07 rules — first-Deposit cutoff, cycle and late-attribution rejection beyond the basic self-link guard, replacement links, and 100-Star reward granting during Final Payment settlement — were not implemented in ticket-04 and were deferred to later spec-07 tickets.
 
 **Reason:** ticket-04 only needs the navigation entry points and the owning module's interface, while ticket-04 explicitly leaves business rules to the corresponding specs and spec-07 owns invitation eligibility, settlement integration, and race scenarios. Implementing those rules early would mix specs and preempt spec-07's concurrency design.
 
 **Rejected alternative:** place Referrals logic in Access navigation code or implement full spec-07 attribution and reward rules in ticket-04. Rejected because spec-07 assigns those rules to the Referrals module and its settlement integration and race scenarios.
+
+## First eligible invitation attribution rejects cycles under a Customer lock order
+
+**Id:** 0757432b-ef7b-465b-98de-0b659db7385d
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-07 ticket-02 acceptance criteria; commits 431adbd, 4e8538b
+**Revisit when:** invitation graph queries move to a materialized structure, or attribution no longer serializes on Customer rows
+
+Invitation attribution locks Customer rows in ascending primary-key order inside its transaction before checking the first-Deposit cutoff, resolving the token and checking the invitation graph. Before creating an attribution it walks existing invitation edges from the invited Customer and rejects any link that would make the inviter reachable, covering self-links, reciprocal links and transitive cycles while preserving every accepted invitation. Failed access checks, unknown tokens, invalid links and a settled first-Deposit cutoff leave the Customer eligible for a later valid link.
+
+**Reason:** a reciprocal pair entered concurrently can otherwise let two transactions each see an acyclic graph and both create an edge, so locking the participating Customers in deterministic order gives the two requests one shared serialization point and prevents deadlocks between opposite lock orders. Walking the existing edges detects longer cycles without deleting prior valid invitations, and refusing invalid entries without writing keeps eligibility intact.
+
+**Rejected alternative:** guard only against self-links or check cycles without shared Customer locks, or remove earlier accepted invitations to break a cycle. Unlocked cycle checks race in PostgreSQL, and deleting accepted edges would erase valid attribution and change inviter counts.
 
 ## Order history uses signed owner-bound keyset cursors
 
