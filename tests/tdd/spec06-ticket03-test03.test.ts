@@ -251,7 +251,8 @@ test("Conflicting payment evidence preserves the accepted receipt and settled ob
     expect(casesAfterReplay.rows).toEqual([{ count: 2 }]);
 
     const receiptsAfter = await client.query(
-      `SELECT id::int AS id, attempt_id::int AS attempt_id,
+      `SELECT id::int AS id, customer_id::int AS customer_id,
+              attempt_id::int AS attempt_id,
               obligation_id::int AS obligation_id, amount, credit_applied,
               currency, invoice_payload, telegram_payment_charge_id,
               provider_payment_charge_id, evidence

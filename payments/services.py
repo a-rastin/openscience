@@ -623,6 +623,27 @@ def _record_evidence_case(
     )
 
 
+def _receipt_matches_evidence(receipt, customer, payload):
+    if receipt.customer_id != customer.pk:
+        return False
+    if not _payer_matches(customer, payload):
+        return False
+    if _text(payload, "invoice_payload") != receipt.invoice_payload:
+        return False
+    if _text(payload, "currency") != receipt.currency:
+        return False
+    if _amount(payload) != receipt.amount:
+        return False
+    provider = _text(payload, "provider_payment_charge_id")
+    if (
+        provider
+        and receipt.provider_payment_charge_id
+        and provider != receipt.provider_payment_charge_id
+    ):
+        return False
+    return True
+
+
 def handle_successful_payment(customer, evidence):
     payload = dict(evidence)
     with transaction.atomic():
@@ -653,9 +674,19 @@ def handle_successful_payment(customer, evidence):
             .first()
         )
         if existing is not None:
-            if existing.customer_id != locked.pk:
-                return None
-            return _order_detail_for_attempt(locked, existing.attempt)
+            if _receipt_matches_evidence(existing, locked, payload):
+                return _order_detail_for_attempt(locked, existing.attempt)
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="conflicting_payment",
+                reason="charge_conflict",
+                attempt=existing.attempt,
+                obligation=existing.obligation,
+                receipt=existing,
+            )
+            return None
         if attempt is None:
             _record_evidence_case(
                 locked,
@@ -723,8 +754,21 @@ def handle_successful_payment(customer, evidence):
             pk=attempt.obligation_id
         )
         if obligation.status != "unpaid":
-            if attempt.status == "settled":
-                return _order_detail_for_attempt(locked, attempt)
+            accepted = (
+                PaymentReceipt.objects.select_for_update()
+                .filter(obligation=obligation)
+                .first()
+            )
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="conflicting_payment",
+                reason="obligation_already_settled",
+                attempt=attempt,
+                obligation=obligation,
+                receipt=accepted,
+            )
             return None
         if attempt.status != "active":
             return None
