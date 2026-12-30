@@ -6,10 +6,37 @@ from audit.models import ManagerAction
 from catalog.models import Offering, Rate
 
 
+class InvalidRate(ValueError):
+    pass
+
+
 class RateVersionConflict(Exception):
     def __init__(self, latest):
         self.latest = latest
         super().__init__(f"rate version conflict: latest is {latest.version}")
+
+
+def _whole_number(value, field):
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise InvalidRate(f"{field} must be a whole number")
+    return value
+
+
+def validate_rate_terms(base_price, rush_surcharge, standard_days, rush_days):
+    base_price = _whole_number(base_price, "base_price")
+    rush_surcharge = _whole_number(rush_surcharge, "rush_surcharge")
+    standard_days = _whole_number(standard_days, "standard_days")
+    rush_days = _whole_number(rush_days, "rush_days")
+    if base_price <= 0:
+        raise InvalidRate("base_price must be positive")
+    if rush_surcharge <= 0:
+        raise InvalidRate("rush_surcharge must increase the total")
+    if standard_days <= 0:
+        raise InvalidRate("standard_days must be positive")
+    if rush_days <= 0:
+        raise InvalidRate("rush_days must be positive")
+    if rush_days >= standard_days:
+        raise InvalidRate("rush_days must be shorter than standard_days")
 
 
 def _rate_terms(rate):
@@ -32,6 +59,13 @@ def update_rate(
     actor,
     correlation_key=None,
 ):
+    validate_rate_terms(base_price, rush_surcharge, standard_days, rush_days)
+    if (
+        isinstance(expected_version, bool)
+        or not isinstance(expected_version, int)
+        or expected_version < 1
+    ):
+        raise InvalidRate("expected_version must be a positive whole number")
     with transaction.atomic():
         rate = Rate.objects.select_for_update().get(pk=rate_id)
         if rate.version != expected_version:

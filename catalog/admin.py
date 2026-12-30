@@ -3,7 +3,12 @@ from django.contrib import admin, messages
 from unfold.admin import ModelAdmin
 
 from catalog.models import Rate
-from catalog.services import RateVersionConflict, update_rate
+from catalog.services import (
+    InvalidRate,
+    RateVersionConflict,
+    update_rate,
+    validate_rate_terms,
+)
 
 
 class RateAdminForm(forms.ModelForm):
@@ -18,6 +23,21 @@ class RateAdminForm(forms.ModelForm):
             "rush_days",
             "version",
         ]
+
+    def clean(self):
+        cleaned_data = super().clean()
+        terms = [
+            cleaned_data.get("base_price"),
+            cleaned_data.get("rush_surcharge"),
+            cleaned_data.get("standard_days"),
+            cleaned_data.get("rush_days"),
+        ]
+        if all(value is not None for value in terms):
+            try:
+                validate_rate_terms(*terms)
+            except InvalidRate as error:
+                raise forms.ValidationError(str(error))
+        return cleaned_data
 
 
 @admin.register(Rate)
