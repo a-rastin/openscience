@@ -15,6 +15,7 @@ from payments.models import (
     PaymentReceipt,
 )
 from quotes.models import Quote
+from referrals.services import close_invitation_eligibility
 from wallet.services import (
     release_installment_credit,
     reserve_installment_credit,
@@ -455,9 +456,7 @@ def _settle_deposit_locked(
     )
     order.state = "awaiting_review"
     order.save(update_fields=["state"])
-    if customer.first_deposit_settled_at is None:
-        customer.first_deposit_settled_at = clock_now()
-        customer.save(update_fields=["first_deposit_settled_at"])
+    close_invitation_eligibility(customer, at=clock_now())
     return order_detail(customer, order.reference)
 
 

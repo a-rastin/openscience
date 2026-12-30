@@ -1,8 +1,11 @@
 import secrets
 
 from django.conf import settings
+from django.db import transaction
 from django.db.models import Sum
+from django.utils import timezone
 
+from access.models import Customer
 from referrals.models import Invitation, InvitationLink, Reward
 
 
@@ -41,10 +44,26 @@ def statistics(customer):
     }
 
 
+def close_invitation_eligibility(customer, at=None):
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        if locked.first_deposit_settled_at is None:
+            locked.first_deposit_settled_at = at or timezone.now()
+            locked.save(update_fields=["first_deposit_settled_at"])
+        return locked.first_deposit_settled_at
+
+
 def attribute_invitation(token, invited_customer):
-    link = InvitationLink.objects.filter(token=token).first()
-    if link is None or link.customer_id == invited_customer.id:
-        return
-    Invitation.objects.get_or_create(
-        invited=invited_customer, defaults={"inviter": link.customer}
-    )
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(
+            pk=invited_customer.pk
+        )
+        if locked.first_deposit_settled_at is not None:
+            return None
+        link = InvitationLink.objects.filter(token=token).first()
+        if link is None or link.customer_id == locked.id:
+            return None
+        invitation, _ = Invitation.objects.get_or_create(
+            invited=locked, defaults={"inviter_id": link.customer_id}
+        )
+        return invitation
