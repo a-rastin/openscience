@@ -45,7 +45,10 @@ def redeem_discount_code(customer, code, *, idempotency_key):
         )
     if (
         not isinstance(outcome, RedemptionOutcome)
-        or outcome.status not in {"confirmed", "rejected", "uncertain", "unavailable"}
+        or outcome.status not in ("confirmed", "rejected", "uncertain", "unavailable")
+        or type(outcome.credit) is not int
+        or outcome.credit < 0
+        or not isinstance(outcome.message, str)
     ):
         return RedemptionOutcome(
             status="uncertain", code=code, message=UNAVAILABLE_MESSAGE

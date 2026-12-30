@@ -28,6 +28,7 @@ test("Rejected codes allow retry or skip without losing instructions and uncerta
     senderId: string,
     body: Record<string, unknown>,
     retryKey: string,
+    updateId?: number,
   ) => {
     const response = await fetch(`${state.baseUrl}/private/v1/updates/`, {
       method: "POST",
@@ -36,6 +37,7 @@ test("Rejected codes allow retry or skip without losing instructions and uncerta
         "Content-Type": "application/json",
         "X-Telegram-Sender-Id": senderId,
         "Idempotency-Key": retryKey,
+        ...(updateId === undefined ? {} : { "X-Telegram-Update-Id": String(updateId) }),
       },
       body: JSON.stringify({
         display_name: `مشتری ${senderId}`,
@@ -256,12 +258,13 @@ test("Rejected codes allow retry or skip without losing instructions and uncerta
       uncertainSender,
       uncertainRequest,
       "uncertain-940833",
+      94083301,
     );
-    expect(uncertain.status).toBe(503);
-    expect(uncertain.updateStatus).toBe("failed");
+    expect(uncertain.status).toBe(409);
+    expect(uncertain.updateStatus).toBe("completed");
     expect(uncertain.body).toMatchObject({
       reason: "discount_redemption_uncertain",
-      action: "retry_with_same_request",
+      action: "resume_intake",
       draft: {
         reference: uncertainReference,
         step: "discount_code",
@@ -275,7 +278,8 @@ test("Rejected codes allow retry or skip without losing instructions and uncerta
     const retriedUncertain = await sendUpdate(
       uncertainSender,
       uncertainRequest,
-      "uncertain-940833",
+      "retry-uncertain-940833",
+      94083302,
     );
     expect(retriedUncertain.status).toBe(200);
     expect(retriedUncertain.body).toMatchObject({

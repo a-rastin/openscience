@@ -150,8 +150,6 @@ class RealOptionalIntakeBackend:
     ):
         from access.models import Customer
         from orders.intake import (
-            DiscountCodeRejected,
-            DiscountRedemptionUncertain,
             IntakeRetryConflict,
             InvalidAnswer,
             answer_active_intake,
@@ -191,14 +189,6 @@ class RealOptionalIntakeBackend:
                 )
             except InvalidAnswer as exc:
                 return error_state(exc, "invalid_answer")
-            except DiscountCodeRejected as exc:
-                return error_state(
-                    exc,
-                    "discount_code_rejected",
-                    redemption=exc.redemption,
-                )
-            except DiscountRedemptionUncertain as exc:
-                return error_state(exc, "discount_redemption_uncertain")
             except IntakeRetryConflict:
                 return {
                     "reason": "retry_key_conflict",
@@ -225,16 +215,6 @@ class RealOptionalIntakeBackend:
                     )
                 except InvalidAnswer as exc:
                     return error_state(exc, "invalid_answer")
-                except DiscountCodeRejected as exc:
-                    return error_state(
-                        exc,
-                        "discount_code_rejected",
-                        redemption=exc.redemption,
-                    )
-                except DiscountRedemptionUncertain as exc:
-                    return error_state(
-                        exc, "discount_redemption_uncertain"
-                    )
         return {"message": "درخواست شما دریافت شد."}
 
 

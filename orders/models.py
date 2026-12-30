@@ -78,6 +78,13 @@ class IntakeDraft(models.Model):
         ]
 
 
+class IntakeDiscountAttempt(models.Model):
+    draft = models.ForeignKey(IntakeDraft, on_delete=models.CASCADE)
+    code = models.CharField(max_length=255)
+    idempotency_key = models.CharField(max_length=255, unique=True)
+    outcome = models.JSONField()
+
+
 class IntakeAnswer(models.Model):
     draft = models.ForeignKey(
         IntakeDraft, on_delete=models.CASCADE, related_name="answers"

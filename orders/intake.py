@@ -14,6 +14,7 @@ from catalog.models import Degree, Offering
 from orders.models import (
     FileReference,
     IntakeAnswer,
+    IntakeDiscountAttempt,
     IntakeDraft,
     Order,
     SyntheticDataConsent,
@@ -186,21 +187,6 @@ class IntakeInProgress(Exception):
 class InvalidAnswer(Exception):
     def __init__(self, state):
         self.state = state
-
-
-class DiscountCodeRejected(Exception):
-    def __init__(self, state, redemption):
-        self.state = state
-        self.redemption = redemption
-
-
-class DiscountRedemptionUnavailable(Exception):
-    def __init__(self, state):
-        self.state = state
-
-
-class DiscountRedemptionUncertain(DiscountRedemptionUnavailable):
-    pass
 
 
 class IntakeStale(Exception):
@@ -556,6 +542,45 @@ def _validate_answer(draft, step, answer, file_reference=None):
     raise ValueError("unsupported answer kind")
 
 
+def retry_intake_discount(attempt):
+    """Retry an attempt while holding its Customer and attempt row locks."""
+    if attempt.outcome["status"] != "uncertain":
+        return redemption.RedemptionOutcome(code=attempt.code, **attempt.outcome)
+
+    outcome = redemption.redeem_discount_code(
+        attempt.draft.customer, attempt.code, idempotency_key=attempt.idempotency_key
+    )
+    if outcome.status in {"confirmed", "rejected"}:
+        attempt.outcome = {
+            "status": outcome.status,
+            "credit": outcome.credit,
+            "message": outcome.message,
+        }
+        attempt.save(update_fields=["outcome"])
+        return outcome
+    return redemption.RedemptionOutcome(status="uncertain", code=attempt.code)
+
+
+def _redeem_intake_discount(draft, code, idempotency_key):
+    attempt = IntakeDiscountAttempt.objects.select_for_update().filter(
+        idempotency_key=idempotency_key
+    ).first()
+    if attempt is not None:
+        return retry_intake_discount(attempt)
+
+    outcome = redemption.redeem_discount_code(
+        draft.customer, code, idempotency_key=idempotency_key
+    )
+    if outcome.status == "uncertain":
+        IntakeDiscountAttempt.objects.create(
+            draft=draft,
+            code=code,
+            idempotency_key=idempotency_key,
+            outcome={"status": "uncertain"},
+        )
+    return outcome
+
+
 def answer_intake(
     customer,
     reference,
@@ -608,25 +633,25 @@ def answer_intake(
                         f"intake:{draft.reference}:"
                         f"{hashlib.sha256(value.encode()).hexdigest()[:32]}"
                     )
-                    outcome = redemption.redeem_discount_code(
-                        customer, value, idempotency_key=idempotency_key
-                    )
+                    outcome = _redeem_intake_discount(draft, value, idempotency_key)
                     if outcome.status == "rejected":
-                        raise DiscountCodeRejected(
-                            intake_view(draft),
-                            {
+                        return {
+                            **intake_view(draft),
+                            "reason": "discount_code_rejected",
+                            "action": "resume_intake",
+                            "redemption": {
                                 "status": "rejected",
                                 "code": value,
                                 "credit": outcome.credit,
                                 "message": outcome.message,
                             },
-                        )
-                    if outcome.status == "unavailable":
-                        raise DiscountRedemptionUnavailable(intake_view(draft))
+                        }
                     if outcome.status != "confirmed":
-                        raise DiscountRedemptionUncertain(
-                            intake_view(draft)
-                        )
+                        return {
+                            **intake_view(draft),
+                            "reason": f"discount_redemption_{outcome.status}",
+                            "action": "resume_intake",
+                        }
                     redemption_outcome = {
                         "idempotency_key": idempotency_key,
                         "status": "confirmed",

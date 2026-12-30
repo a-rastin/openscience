@@ -17,9 +17,6 @@ from access.models import Configuration, MutationRetry, OrderHistoryCursor
 from catalog.models import Offering
 from catalog.services import prices_view
 from orders.intake import (
-    DiscountCodeRejected,
-    DiscountRedemptionUncertain,
-    DiscountRedemptionUnavailable,
     IntakeInProgress,
     IntakeNotFound,
     IntakeRetryConflict,
@@ -342,6 +339,11 @@ def _intake_response(operation):
         result = operation()
         if result is None:
             return None
+        reason = result.get("reason")
+        if reason == "discount_code_rejected":
+            return Response(result, status=400)
+        if reason in {"discount_redemption_uncertain", "discount_redemption_unavailable"}:
+            return Response(result, status=409)
         return Response(result)
     except InvalidOffering:
         return Response(
@@ -366,28 +368,6 @@ def _intake_response(operation):
         )
     except InvalidAnswer as exc:
         return _intake_state_error(exc.state, "invalid_answer")
-    except DiscountCodeRejected as exc:
-        return Response(
-            {
-                **exc.state,
-                "reason": "discount_code_rejected",
-                "action": "resume_intake",
-                "redemption": exc.redemption,
-            },
-            status=400,
-        )
-    except DiscountRedemptionUncertain as exc:
-        return Response(
-            {
-                **exc.state,
-                "reason": "discount_redemption_uncertain",
-                "action": "retry_with_same_request",
-            },
-            status=503,
-            headers={"X-Telegram-Update-Status": "failed"},
-        )
-    except DiscountRedemptionUnavailable as exc:
-        return _intake_state_error(exc.state, "discount_redemption_unavailable")
     except IntakeStale as exc:
         return _intake_state_error(exc.state, "intake_version_conflict")
     except IntakeStepMismatch as exc:
