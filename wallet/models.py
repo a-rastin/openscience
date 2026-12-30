@@ -1,11 +1,14 @@
 from django.db import models
 from django.db.models import Q
-from django.db.models.functions import Now
+from django.db.models.functions import Now, Upper
 from django.utils import timezone
 
 
+DISCOUNT_CODE_UNIQUE_CONSTRAINT = "wallet_discount_code_unique_upper"
+
+
 class DiscountCode(models.Model):
-    code = models.CharField(max_length=64, unique=True)
+    code = models.CharField(max_length=64)
     amount = models.PositiveIntegerField()
     offering_scope = models.ManyToManyField(
         "catalog.Offering",
@@ -19,6 +22,8 @@ class DiscountCode(models.Model):
 
     class Meta:
         constraints = [
+            # PostgreSQL's iexact lookup compares uppercased values.
+            models.UniqueConstraint(Upper("code"), name=DISCOUNT_CODE_UNIQUE_CONSTRAINT),
             models.CheckConstraint(
                 condition=Q(amount__gt=0),
                 name="wallet_discount_code_amount_positive",

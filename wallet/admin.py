@@ -13,6 +13,7 @@ from wallet.models import (
     WalletLedgerEntry,
 )
 from wallet.promotions import (
+    DiscountCodeConflict,
     DiscountCodeStale,
     issue_discount_code,
     update_discount_code,
@@ -178,13 +179,18 @@ class DiscountCodeAdmin(ModelAdmin):
     def changeform_view(
         self, request, object_id=None, form_url="", extra_context=None
     ):
-        if request.method == "POST" and object_id:
+        if request.method == "POST":
             try:
                 return super().changeform_view(
                     request, object_id, form_url, extra_context
                 )
-            except DiscountCodeStale as exc:
-                messages.error(request, self._stale_message(exc.latest))
+            except (DiscountCodeConflict, DiscountCodeStale) as exc:
+                message = (
+                    self._stale_message(exc.latest)
+                    if isinstance(exc, DiscountCodeStale)
+                    else str(exc)
+                )
+                messages.error(request, message)
                 method = request.method
                 request.method = "GET"
                 try:

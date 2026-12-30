@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from audit.models import ManagerAction
 from catalog.models import Offering
-from wallet.models import DiscountCode
+from wallet.models import DISCOUNT_CODE_UNIQUE_CONSTRAINT, DiscountCode
 
 
 class InvalidDiscountCode(ValueError):
@@ -23,6 +23,13 @@ class DiscountCodeStale(Exception):
         super().__init__(
             f"discount code changed: latest version is {latest.version}"
         )
+
+
+def _is_duplicate_code(error):
+    diagnostic = getattr(error.__cause__, "diag", None)
+    return (
+        getattr(diagnostic, "constraint_name", None) == DISCOUNT_CODE_UNIQUE_CONSTRAINT
+    )
 
 
 def _validate_code(code):
@@ -140,6 +147,8 @@ def issue_discount_code(
             )
             return discount
     except IntegrityError as exc:
+        if not _is_duplicate_code(exc):
+            raise
         raise DiscountCodeConflict("a Discount Code with this code already exists") from exc
 
 
@@ -177,9 +186,16 @@ def update_discount_code(
         discount.deadline = deadline
         discount.version += 1
         discount.updated_at = timezone.now()
-        discount.save(
-            update_fields=["code", "amount", "deadline", "version", "updated_at"]
-        )
+        try:
+            discount.save(
+                update_fields=["code", "amount", "deadline", "version", "updated_at"]
+            )
+        except IntegrityError as exc:
+            if not _is_duplicate_code(exc):
+                raise
+            raise DiscountCodeConflict(
+                "a Discount Code with this code already exists"
+            ) from exc
         discount.offering_scope.set(offerings)
         ManagerAction.objects.create(
             manager=actor,
