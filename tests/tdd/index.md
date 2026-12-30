@@ -149,6 +149,7 @@
 | `spec04-ticket04-test02` | Thesis editing requires an available thesis reference before accepting a comments file alone |
 | `spec04-ticket04-test03` | Both editing offerings accept text alone, file alone or both and reject empty comments while keeping the original |
 | `spec04-ticket04-test04` | Persian editing conversation accepts document upload and comments |
+| `spec04-ticket04-test05` | Resume after proposal upload rejects invalid comments references while keeping the original and completes with distinct references |
 | `spec04-ticket03-test01` | Research proposal asks university, project title and study type with ten choices while rejecting an unknown choice |
 | `spec04-ticket03-test02` | Research proposal requires a main researcher even when other names are supplied and a blank answer preserves the title and study type |
 | `spec04-ticket03-test03` | Other researchers can be supplied or skipped after resume and the researcher names stay with the owning Customer |
