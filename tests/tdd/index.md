@@ -215,3 +215,4 @@
 | `spec05-ticket06-test02` | Expiry before approval releases reserved credit for a separate attempt |
 | `spec05-ticket06-test03` | Replaying cancellation or expiry releases nothing twice and leaves other attempts and the ledger intact |
 | `spec05-ticket06-test04` | Late release keeps spent settled allocations and pending allocations intact |
+| `spec05-ticket06-test05` | Racing a 120-Star reservation and a 61-Star deduction against 180 yields a serial outcome |
