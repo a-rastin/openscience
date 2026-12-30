@@ -108,6 +108,10 @@ STEP_DEFS = {
         "prompt": "آیا داده‌های مطالعه شما آماده می‌باشد؟",
         "options": "yes_no",
     },
+    "data_file": {
+        "kind": "file",
+        "prompt": "داده‌های مطالعه را ارسال کنید.",
+    },
     "thesis": {"kind": "file", "prompt": "فایل پایان‌نامه خود را بارگذاری کنید"},
     "comments": {
         "kind": "comments",
