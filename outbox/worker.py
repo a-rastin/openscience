@@ -30,6 +30,8 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         if work.completed_at is not None or work.status != "pending":
             return None, work
+        if work.next_retry_at > now:
+            return None, work
         if (
             work.claim_token
             and work.lease_expires_at is not None
