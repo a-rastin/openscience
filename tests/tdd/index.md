@@ -271,3 +271,4 @@
 | `spec07-ticket04-test04` | Link opening, Deposit settlement, top-up, paid Revision and redelivery add no Referral Rewards |
 | `spec07-bug01-test01` | Concurrent disjoint invitation races leave exactly one new invitation and no cycle |
 | `spec07-bug02-test01` | Already-attributed Customer link openings return the existing attribution without loading the invitation graph |
+| `spec08-ticket01-test01` | The Manager sees each settled Order once while its Customer sees awaiting review in Order history |
