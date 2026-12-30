@@ -242,3 +242,4 @@
 | `spec06-ticket04-test03` | Top-up approval leaves the balance unchanged and verified success records one receipt and unrestricted grant atomically |
 | `spec06-ticket04-test04` | Top-up creates no Order settlement or Referral Reward and conflicting receipts enter reconciliation without extra credit |
 | `spec06-ticket05-test01` | Final Payment starts only for a ready Order and shows the fixed installment funding |
+| `spec06-ticket05-test02` | A fully credit-funded Final Payment settles directly and queues one version-bound release request |
