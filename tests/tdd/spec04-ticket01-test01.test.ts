@@ -98,7 +98,9 @@ test("Concurrent starts keep one active draft, block another offering and resume
               o.state AS order_state, o.offering AS order_offering
        FROM orders_intakedraft d
        JOIN orders_order o ON o.id = d.order_id
-       WHERE d.status = 'active'`,
+       JOIN access_customer c ON c.id = d.customer_id
+       WHERE d.status = 'active' AND c.telegram_id = $1`,
+      [senderId],
     );
     expect(active.rows).toEqual([
       {
@@ -139,9 +141,17 @@ test("Concurrent starts keep one active draft, block another offering and resume
     });
 
     const counts = await client.query(
-      `SELECT (SELECT count(*)::int FROM orders_intakedraft) AS drafts,
-              (SELECT count(*)::int FROM orders_order) AS orders,
-              (SELECT count(*)::int FROM orders_intakedraft WHERE status = 'active') AS active`,
+      `SELECT
+         (SELECT count(*)::int FROM orders_intakedraft d
+          JOIN access_customer c ON c.id = d.customer_id
+          WHERE c.telegram_id = $1) AS drafts,
+         (SELECT count(*)::int FROM orders_order o
+          JOIN access_customer c ON c.id = o.customer_id
+          WHERE c.telegram_id = $1) AS orders,
+         (SELECT count(*)::int FROM orders_intakedraft d
+          JOIN access_customer c ON c.id = d.customer_id
+          WHERE c.telegram_id = $1 AND d.status = 'active') AS active`,
+      [senderId],
     );
     expect(counts.rows).toEqual([{ drafts: 1, orders: 1, active: 1 }]);
   } finally {

@@ -191,8 +191,12 @@ test("Explicit discard allows a fresh form, rejects late old answers and preserv
     ]);
 
     const drafts = await client.query(
-      `SELECT reference, status, current_step, version
-       FROM orders_intakedraft ORDER BY id`,
+      `SELECT d.reference, d.status, d.current_step, d.version
+       FROM orders_intakedraft d
+       JOIN access_customer c ON c.id = d.customer_id
+       WHERE c.telegram_id = $1
+       ORDER BY d.id`,
+      [senderId],
     );
     expect(drafts.rows).toEqual([
       {
@@ -209,7 +213,11 @@ test("Explicit discard allows a fresh form, rejects late old answers and preserv
       },
     ]);
     const active = await client.query(
-      "SELECT count(*)::int AS count FROM orders_intakedraft WHERE status = 'active'",
+      `SELECT count(*)::int AS count
+       FROM orders_intakedraft d
+       JOIN access_customer c ON c.id = d.customer_id
+       WHERE c.telegram_id = $1 AND d.status = 'active'`,
+      [senderId],
     );
     expect(active.rows).toEqual([{ count: 1 }]);
     const oldAnswers = await client.query(
