@@ -40,6 +40,7 @@ class UpdatePoller:
         *,
         poll_timeout: int = 20,
         retry_delay: float = 0.05,
+        max_retry_delay: float = 30.0,
         idle_delay: float = 0.02,
         allowed_updates: list[str] | None = None,
     ) -> None:
@@ -47,10 +48,12 @@ class UpdatePoller:
         self.backend = backend
         self.poll_timeout = poll_timeout
         self.retry_delay = retry_delay
+        self.max_retry_delay = max_retry_delay
         self.idle_delay = idle_delay
         self.allowed_updates = allowed_updates
         self._states: dict[int, str] = {}
         self._retry_after: dict[int, float] = {}
+        self._attempts: dict[int, int] = {}
         self._pending_deliveries: dict[int, object] = {}
         self._highest_received: int | None = None
         self._tasks: set[asyncio.Task] = set()
@@ -150,8 +153,8 @@ class UpdatePoller:
         except DeliveryError as exc:
             self._handle_delivery_failure(update_id, exc.cause, exc.retry)
             return
-        except Exception:
-            self._schedule_retry(update_id)
+        except Exception as exc:
+            self._schedule_retry(update_id, exc)
             return
 
         if getattr(result, "update_status", None) in {"pending", "failed"}:
@@ -175,11 +178,12 @@ class UpdatePoller:
             self._complete(update_id)
             return
         self._pending_deliveries[update_id] = retry
-        self._schedule_retry(update_id)
+        self._schedule_retry(update_id, cause)
 
     def _complete(self, update_id: int) -> None:
         self._states[update_id] = "completed"
         self._retry_after.pop(update_id, None)
+        self._attempts.pop(update_id, None)
         self._pending_deliveries.pop(update_id, None)
 
     def _record_permanent_delivery_failure(
@@ -194,10 +198,24 @@ class UpdatePoller:
             method_name,
         )
 
-    def _schedule_retry(self, update_id: int) -> None:
+    def _backoff_delay(self, attempt: int) -> float:
+        if self.retry_delay <= 0:
+            return 0.0
+        return min(
+            self.retry_delay * (2 ** min(attempt - 1, 30)),
+            self.max_retry_delay,
+        )
+
+    def _schedule_retry(self, update_id: int, cause: Exception | None = None) -> None:
         self._states[update_id] = "retry"
+        attempt = self._attempts.get(update_id, 0) + 1
+        self._attempts[update_id] = attempt
+        delay = self._backoff_delay(attempt)
+        retry_after = getattr(cause, "retry_after", None)
+        if isinstance(retry_after, (int, float)):
+            delay = max(delay, retry_after)
         self._retry_after[update_id] = (
-            asyncio.get_running_loop().time() + self.retry_delay
+            asyncio.get_running_loop().time() + delay
         )
 
     async def run_forever(self) -> None:
