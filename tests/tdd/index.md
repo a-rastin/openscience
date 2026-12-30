@@ -227,3 +227,4 @@
 | `spec06-ticket01-test04` | Racing cancellation or expiry against pre-checkout approval yields one valid outcome |
 | `spec06-ticket01-test05` | Racing identical or different Deposit starts keeps one active attempt and resumes its frozen funding after restart |
 | `spec06-ticket01-test06` | Checkout refuses missing Quote, foreign Order, paid obligation and departed membership while fully covered credit skips the invoice |
+| `spec06-ticket01-test07` | Bot adapter sends the Persian checkout summary and XTR invoice while rejecting slow pre-checkout validation |
