@@ -218,7 +218,11 @@ test("Owning Customer consent records displayed wording version identities and U
     expect(currentConsentButton?.action).toMatch(/:yes:4$/);
 
     const beforeRegistration = await client.query(
-      "SELECT count(*)::int AS count FROM orders_syntheticdataconsent",
+      `SELECT count(*)::int AS count
+       FROM orders_syntheticdataconsent c
+       JOIN orders_order o ON o.id = c.order_id
+       WHERE o.reference = $1`,
+      [reference],
     );
     expect(beforeRegistration.rows).toEqual([{ count: 0 }]);
 
