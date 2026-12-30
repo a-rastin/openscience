@@ -14,7 +14,9 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 
 - **[intake]** Submitting a Discount Code could leave a Telegram update unfinished and block later updates for the same Customer. Wallet unavailability and uncertain redemption now return a recoverable response and complete the update, so the Customer can skip the step, discard the draft, or return to the main menu. (`access/views.py`, `orders/intake.py`, `wallet/redemption.py`)
 - **[intake]** Uncertain redemption attempts are saved independently and retried with the original Wallet idempotency key. Run `python manage.py reconcile_intake_discounts` to reconcile pending attempts, including attempts from discarded drafts. A Customer can also resubmit the same code while their draft is on the Discount Code step. (`orders/migrations/0014_intakediscountattempt.py`, `orders/management/commands/reconcile_intake_discounts.py`)
+- **[intake]** A required document could become unavailable before the final answer, leaving the Customer with a completed draft and no Price Offer. Intake now checks required answers and evidence before completion. It returns the Customer to the first invalid or missing step and can reopen an affected completed draft without a Price Offer. (`orders/intake.py`, `orders/services.py`)
 
 ### Verified
 
 - Targeted PostgreSQL Vitest scenarios passed, all 73 pytest tests passed, and Django found no migration drift. See the [Bug 01 progress record](dev/progress-tracker/spec-04-bug-01.md).
+- Spec 03 and Spec 04 passed 57 Vitest tests and 35 pytest tests. Both focused recovery cases passed. See the [Bug 02 progress record](dev/progress-tracker/spec-04-bug-02.md).
