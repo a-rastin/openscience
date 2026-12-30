@@ -12,6 +12,7 @@ class OutboxWork(models.Model):
     )
     STATUSES = (
         ("pending", "Pending"),
+        ("waiting_for_membership", "Waiting for membership"),
         ("completed", "Completed"),
         ("uncertain", "Uncertain"),
         ("skipped", "Skipped"),
