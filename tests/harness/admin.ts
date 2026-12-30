@@ -44,7 +44,7 @@ export async function postAdminForm(
   path: string,
   sessionid: string | undefined,
   page: AdminFormPage,
-  fields: Record<string, string>,
+  fields: Record<string, string | string[]>,
 ): Promise<{ status: number; html: string }> {
   const cookie = [
     sessionid ? `sessionid=${sessionid}` : "",
@@ -52,10 +52,11 @@ export async function postAdminForm(
   ]
     .filter(Boolean)
     .join("; ");
-  const body = new URLSearchParams({
-    csrfmiddlewaretoken: page.csrfToken,
-    ...fields,
-  });
+  const body = new URLSearchParams({ csrfmiddlewaretoken: page.csrfToken });
+  for (const [name, value] of Object.entries(fields)) {
+    const values = Array.isArray(value) ? value : [value];
+    for (const item of values) body.append(name, item);
+  }
   const response = await fetch(`${state.baseUrl}${path}`, {
     method: "POST",
     redirect: "manual",

@@ -1,3 +1,5 @@
+import re
+from datetime import datetime, timezone as datetime_timezone
 from zoneinfo import ZoneInfo
 
 from orders.intake import intake_missing_step
@@ -5,6 +7,10 @@ from orders.models import IntakeDraft, Order
 
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
+_ASCII_DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
+_SOLAR_DATETIME_PATTERN = re.compile(
+    r"(\d{4})[/-](\d{1,2})[/-](\d{1,2})[ T]+(\d{1,2}):(\d{2})(?::(\d{2}))?"
+)
 
 STATE_LABELS = {
     "intake": "در حال تکمیل اطلاعات",
@@ -46,12 +52,68 @@ def _solar_hijri(year, month, day):
     return jy, jm, jd
 
 
-def format_tehran_datetime(instant):
+def _gregorian(jy, jm, jd):
+    jy += 1595
+    days = (
+        -355668
+        + 365 * jy
+        + (jy // 33) * 8
+        + ((jy % 33) + 3) // 4
+        + jd
+    )
+    if jm < 7:
+        days += (jm - 1) * 31
+    else:
+        days += (jm - 1) * 30 + 6
+    gy = 400 * (days // 146097)
+    days %= 146097
+    if days > 36524:
+        days -= 1
+        gy += 100 * (days // 36524)
+        days %= 36524
+        if days >= 365:
+            days += 1
+    gy += 4 * (days // 1461)
+    days %= 1461
+    if days > 365:
+        gy += (days - 1) // 365
+        days = (days - 1) % 365
+    gd = days + 1
+    month_starts = [0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334]
+    if (gy % 4 == 0 and gy % 100 != 0) or gy % 400 == 0:
+        month_starts = [0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335]
+    gm = 1
+    while gm < 12 and gd > month_starts[gm]:
+        gm += 1
+    gd -= month_starts[gm - 1]
+    return gy, gm, gd
+
+
+def parse_tehran_datetime(value):
+    text = value.strip().translate(_ASCII_DIGITS)
+    match = _SOLAR_DATETIME_PATTERN.fullmatch(text)
+    if match is None:
+        raise ValueError("invalid Tehran Solar Hijri datetime")
+    jy, jm, jd, hour, minute, second = (
+        int(part) if part is not None else 0 for part in match.groups()
+    )
+    if not 1 <= jm <= 12 or hour > 23 or minute > 59 or second > 59:
+        raise ValueError("invalid Tehran Solar Hijri datetime")
+    gy, gm, gd = _gregorian(jy, jm, jd)
+    if _solar_hijri(gy, gm, gd) != (jy, jm, jd):
+        raise ValueError("invalid Tehran Solar Hijri datetime")
+    local = datetime(
+        gy, gm, gd, hour, minute, second, tzinfo=TEHRAN_TZ
+    )
+    return local.astimezone(datetime_timezone.utc)
+
+
+def format_tehran_datetime(instant, *, include_seconds=False):
     local = instant.astimezone(TEHRAN_TZ)
     jy, jm, jd = _solar_hijri(local.year, local.month, local.day)
-    return _persian_digits(
-        f"{jy:04d}/{jm:02d}/{jd:02d} {local.hour:02d}:{local.minute:02d}"
-    )
+    timespec = "seconds" if include_seconds and local.second else "minutes"
+    time = local.time().isoformat(timespec=timespec)
+    return _persian_digits(f"{jy:04d}/{jm:02d}/{jd:02d} {time}")
 
 
 def _persian_digits(value):

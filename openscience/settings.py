@@ -44,7 +44,10 @@ OUTBOX_MAX_ATTEMPTS = int(os.environ.get("OUTBOX_MAX_ATTEMPTS", "3"))
 CELERY_BROKER_URL = os.environ.get(
     "CELERY_BROKER_URL", "redis://127.0.0.1:6379/0"
 )
-WALLET_REDEMPTION_ACTION = os.environ.get("WALLET_REDEMPTION_ACTION", "")
+WALLET_REDEMPTION_ACTION = os.environ.get(
+    "WALLET_REDEMPTION_ACTION",
+    "wallet.redemption.ProductionRedemptionAction",
+)
 WALLET_ADAPTER_STATE_FILE = os.environ.get(
     "WALLET_ADAPTER_STATE_FILE", ""
 )
@@ -65,6 +68,7 @@ INSTALLED_APPS = [
     "quotes",
     "payments",
     "referrals",
+    "wallet",
     "outbox",
 ]
 

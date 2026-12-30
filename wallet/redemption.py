@@ -14,6 +14,21 @@ class RedemptionOutcome:
     message: str = ""
 
 
+class ProductionRedemptionAction:
+    def redeem(self, customer, code, *, idempotency_key):
+        from wallet.redemptions import redeem_production_code
+
+        receipt = redeem_production_code(
+            customer, code, idempotency_key=idempotency_key
+        )
+        return RedemptionOutcome(
+            status=receipt.status,
+            code=receipt.code,
+            credit=receipt.credit,
+            message=receipt.message,
+        )
+
+
 class UnavailableRedemptionAction:
     def redeem(self, customer, code, *, idempotency_key):
         return RedemptionOutcome(

@@ -12,6 +12,7 @@ class ManagerAction(models.Model):
     target_id = models.CharField(max_length=64)
     operation = models.CharField(max_length=64)
     correlation_key = models.CharField(max_length=64, unique=True)
+    reason = models.TextField(blank=True, default="")
     before = models.JSONField(default=dict)
     after = models.JSONField(default=dict)
     created_at = models.DateTimeField(auto_now_add=True)

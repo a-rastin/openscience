@@ -36,6 +36,14 @@ from outbox.services import commit_obligation
 from payments import services as payments
 from quotes import services as quotes
 from referrals import services as referrals
+from wallet.redemptions import (
+    WalletRetryConflict,
+    begin_wallet_redemption,
+    clear_wallet_redemption_prompt,
+    has_wallet_redemption_prompt,
+    redeem_wallet_code,
+)
+from wallet.services import wallet_view
 
 MENU_BUTTONS = [
     {"text": "فروشگاه", "action": "view:shop"},
@@ -148,6 +156,9 @@ def view_response(destination, customer, cursor=None):
         return _order_history_response(customer, cursor)
     if destination == "prices":
         return Response(prices_view())
+    if destination == "wallet":
+        clear_wallet_redemption_prompt(customer)
+        return Response(wallet_view(customer))
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
         terms = configuration.terms if configuration else ""
@@ -460,6 +471,10 @@ def _dispatch_update(data, sender_id, customer):
         if separator:
             if action == "intake":
                 return _intake_action(customer, referenced, data)
+            if action == "wallet":
+                if referenced == "redeem":
+                    return Response(begin_wallet_redemption(customer))
+                raise OrderNotFound()
             if action == "view":
                 if referenced == "invitations":
                     return Response(referrals.personal_invitations(customer))
@@ -683,6 +698,37 @@ def _dispatch_update(data, sender_id, customer):
     if kind == "message":
         text = data.get("text", "")
         telegram_document = data.get("telegram_document")
+        candidate_retry_key = data.get("retry_key")
+        retries = (
+            MutationRetry.objects.filter(
+                customer=customer, retry_key=candidate_retry_key
+            )
+            if isinstance(candidate_retry_key, str)
+            else MutationRetry.objects.none()
+        )
+        has_intake_replay = retries.filter(action="intake_answer").exists()
+        file_reference = data.get("file_reference") or data.get("document_reference")
+        if (
+            telegram_document is None
+            and not file_reference
+            and not has_intake_replay
+            and (
+                (
+                    text
+                    and not text.startswith("/")
+                    and has_wallet_redemption_prompt(customer)
+                )
+                or retries.filter(action="wallet_redeem").exists()
+            )
+        ):
+            retry_key = _require_retry_key(data)
+            try:
+                result, status = redeem_wallet_code(
+                    customer, text, retry_key=retry_key
+                )
+            except WalletRetryConflict:
+                raise RetryKeyConflict()
+            return Response(result, status=status)
         if telegram_document is None and (
             text == "/start" or text.startswith("/start ")
         ):
@@ -692,19 +738,9 @@ def _dispatch_update(data, sender_id, customer):
             return _menu_response()
         if telegram_document is None and text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
-        candidate_retry_key = data.get("retry_key")
         has_active_intake = IntakeDraft.objects.filter(
             customer=customer, status="active"
         ).exists()
-        has_intake_replay = (
-            isinstance(candidate_retry_key, str)
-            and MutationRetry.objects.filter(
-                customer=customer,
-                action="intake_answer",
-                retry_key=candidate_retry_key,
-            ).exists()
-        )
-        file_reference = data.get("file_reference") or data.get("document_reference")
         if (
             (
                 telegram_document is not None

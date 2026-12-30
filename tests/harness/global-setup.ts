@@ -164,7 +164,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   };
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
-  let restartDjango: ((walletConfigured: boolean) => Promise<void>) | undefined;
+  let restartDjango: ((walletMode: string) => Promise<void>) | undefined;
 
   const teardown = async () => {
     await stopServer(server);
@@ -500,7 +500,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             send(503, { ok: false });
             return;
           }
-          await restartDjango(url.searchParams.get("wallet") !== "unconfigured");
+          await restartDjango(url.searchParams.get("wallet") ?? "test");
           send(200, { ok: true });
           return;
         }
@@ -588,12 +588,15 @@ export default async function setup(): Promise<() => Promise<void>> {
       closeSync(logFd);
       await waitForServer(serverBaseUrl, server, logFile);
     };
-    restartDjango = async (walletConfigured) => {
+    restartDjango = async (walletMode) => {
       await stopServer(server);
       server = undefined;
-      env.WALLET_REDEMPTION_ACTION = walletConfigured
-        ? "tests.harness.wallet_adapter.TestRedemptionAdapter"
-        : "";
+      env.WALLET_REDEMPTION_ACTION =
+        walletMode === "unconfigured"
+          ? ""
+          : walletMode === "production"
+            ? "wallet.redemption.ProductionRedemptionAction"
+            : "tests.harness.wallet_adapter.TestRedemptionAdapter";
       await startDjango();
     };
     await startDjango();

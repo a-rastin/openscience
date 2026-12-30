@@ -14,6 +14,7 @@ class ManagerActionAdmin(ModelAdmin):
         "target_id",
         "operation",
         "correlation_key",
+        "reason",
         "created_at",
         "before_values",
         "after_values",

@@ -1,0 +1,35 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Adjust Wallet credit</h1>
+<p>Customer: {{ customer.telegram_id }} - {{ customer.display_name }}</p>
+<p>Available: {{ balance.available }} Stars; Allocated: {{ balance.allocated }} Stars</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <p>
+    <label for="id_operation">Operation</label>
+    <select id="id_operation" name="operation">
+      <option value="credit"{% if values.operation != "debit" %} selected{% endif %}>Add credit</option>
+      <option value="debit"{% if values.operation == "debit" %} selected{% endif %}>Deduct credit</option>
+    </select>
+  </p>
+  <p>
+    <label for="id_amount">Amount (Stars)</label>
+    <input id="id_amount" name="amount" value="{{ values.amount|default:'' }}">
+  </p>
+  <p>
+    <label for="id_reason">Reason</label>
+    <textarea id="id_reason" name="reason">{{ values.reason|default:'' }}</textarea>
+  </p>
+  <p>
+    <label for="id_expected_version">Last seen version</label>
+    <input id="id_expected_version" name="expected_version" value="{{ values.expected_version|default:customer.wallet_version }}">
+  </p>
+  <p>
+    <label for="id_correlation_key">Correlation key</label>
+    <input id="id_correlation_key" name="correlation_key" value="{{ values.correlation_key|default:correlation_key }}">
+  </p>
+  <button type="submit">Apply adjustment</button>
+</form>
+{% endblock %}

@@ -179,3 +179,45 @@
 | `spec04-ticket09-test04` | Resuming a completed form after cache loss allows Rush selection while a new form starts without altering that Order |
 | `spec04-ticket09-test05` | Discarded drafts cannot acquire a Quote and selection survives a slower discard race |
 | `spec04-ticket09-test06` | Persian completed conversation shows Price Offer and selects Rush |
+| `spec05-ticket01-test01` | A new Customer sees zero available and zero allocated Wallet credit in Persian with non-withdrawable explanation |
+| `spec05-ticket01-test02` | Grant credit persists owner source scope time and signed ledger while replaying the same source adds nothing |
+| `spec05-ticket01-test03` | Invalid grant amounts write no partial records while new credit preserves immutable ledger history |
+| `spec05-ticket01-test04` | Wallet shows 60 available and 40 allocated from credited and reserved fixture after a restart |
+| `spec05-ticket01-test05` | Wallet derives the Customer from the verified sender checks membership and isolates balances |
+| `spec05-ticket02-test01` | A signed-in Manager adds 100 Stars with a reason and the Customer sees traceable Wallet credit and Manager audit |
+| `spec05-ticket02-test02` | A signed-in Manager deducts 40 Stars with a reason and the Customer sees 60 available with a traceable ledger debit |
+| `spec05-ticket02-test03` | Rejected adjustments from unauthorized users or with blank reasons zero fractional or missing versions leave balance and history unchanged |
+| `spec05-ticket02-test04` | Retrying the same adjustment key applies once while changed amount reason actor or version under that key is rejected |
+| `spec05-ticket02-test05` | Wallet ledger grant and Manager audit history are read-only in the dashboard |
+| `spec05-ticket02-test06` | Audit write failure rolls back credit and debit adjustments without partial Wallet records |
+| `spec05-ticket02-test07` | Stale Wallet adjustment is rejected with the latest version and no write |
+| `spec05-ticket02-test08` | Deduction uses only unallocated credit and preserves existing allocations |
+| `spec05-ticket02-test09` | Two racing 60-Star deductions against 100 available let exactly one succeed and leave 40 |
+| `spec05-ticket03-test01` | A signed-in Manager issues a shop-wide 100-Star Discount Code without a deadline and reopens its terms |
+| `spec05-ticket03-test02` | Issuing a thesis-writing-only Discount Code displays its deadline in Tehran Solar Hijri time, persists UTC and survives deadline removal |
+| `spec05-ticket03-test03` | Multiple selected offerings are allowed and unknown offerings empty selected scopes duplicate codes and non-positive whole-Star amounts are rejected |
+| `spec05-ticket03-test04` | Unauthorized users cannot create or edit Discount Codes |
+| `spec05-ticket03-test05` | An authorized edit retains the Discount Code identity and a stale edit is rejected with the current terms |
+| `spec05-ticket03-test06` | Discount Code issuance and edits commit redacted Manager audit entries |
+| `spec05-ticket03-test07` | A failed audit write rolls back Discount Code issuance and edits without partial terms |
+| `spec05-ticket04-test01` | Racing intake and Wallet redemption for one 80-Star code grants exactly one Customer 80 credits |
+| `spec05-ticket04-test02` | Unknown, expired and already redeemed Discount Codes reject without credit while intake keeps answers for correction or skip |
+| `spec05-ticket04-test03` | A ledger write failure leaves the code redeemable and retries bind to one committed result per key |
+| `spec05-ticket04-test04` | Grant snapshots amount and scope while later edits or deadline passage neither change it nor reopen redemption |
+| `spec05-ticket04-test05` | Confirmed Wallet redemption shows Persian credit, refreshes balance and leaves Price Offer, Quote and installments unchanged |
+| `spec05-ticket04-test06` | Intake and Wallet redemption check membership and credit the verified sender only |
+| `spec05-ticket05-test01` | Reserving 120 thesis credits from 80 thesis-only and 100 unrestricted allocates 80 and 40 with 120 allocated and 60 available |
+| `spec05-ticket05-test02` | Reservation orders eligible grants by fewest offerings then oldest grant then grant ID while treating unrestricted as shop-wide |
+| `spec05-ticket05-test03` | Installment reservation caps applied credit returns the Stars remainder preserves the Quote and rejects top-ups and Revision fees |
+| `spec05-ticket05-test04` | Resuming an attempt after new credit returns the original split and conflicting details for that attempt are rejected |
+| `spec05-ticket05-test05` | Competing reservations and Manager debits lock credit without making available negative |
+| `spec05-ticket06-test01` | Manager cannot deduct reserved credit and cancellation before approval releases it |
+| `spec05-ticket06-test02` | Expiry before approval releases reserved credit for a separate attempt |
+| `spec05-ticket06-test03` | Replaying cancellation or expiry releases nothing twice and leaves other attempts and the ledger intact |
+| `spec05-ticket06-test04` | Late release keeps spent settled allocations and pending allocations intact |
+| `spec05-ticket06-test05` | Racing a 120-Star reservation and a 61-Star deduction against 180 yields a serial outcome |
+| `spec05-ticket07-test01` | Settling 120 Stars posts spends of 80 and 40 against the original allocations |
+| `spec05-ticket07-test02` | Partial and full credit settlements commit while an enclosing rollback leaves reservations intact |
+| `spec05-ticket07-test03` | Settlement replay with a new retry key posts one spend per allocation and invalid allocation states are rejected |
+| `spec05-ticket07-test04` | Reversal after Discount Code deadline restores original grants and replays without extra credit |
+| `spec05-ticket07-test05` | Restored credit keeps scope and leaves Quote and installment amounts fixed |
