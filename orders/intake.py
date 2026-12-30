@@ -37,7 +37,13 @@ OFFERING_STEPS = {
         "supervisors",
         "advisors",
     ],
-    "research_proposal": ["university"],
+    "research_proposal": [
+        "university",
+        "title",
+        "study_type",
+        "main_researcher",
+        "other_researchers",
+    ],
     "proposal_editing": ["proposal"],
     "thesis": ["university"],
     "thesis_editing": ["thesis"],
@@ -59,6 +65,15 @@ STEP_DEFS = {
     "advisors": {
         "kind": "text",
         "prompt": "نام استاد(ان) مشاور خود را وارد کنید",
+        "optional": True,
+    },
+    "main_researcher": {
+        "kind": "text",
+        "prompt": "نام و نام خانوادگی پژوهشگر اصلی را وارد کنید",
+    },
+    "other_researchers": {
+        "kind": "text",
+        "prompt": "نام و نام خانوادگی سایر پژوهشگر(ان) را وارد کنید",
         "optional": True,
     },
     "proposal": {"kind": "file", "prompt": "فایل پروپوزال خود را بارگذاری کنید"},
@@ -102,9 +117,16 @@ class IntakeStepMismatch(Exception):
         self.state = state
 
 
+PROMPT_OVERRIDES = {
+    ("research_proposal", "title"): "عنوان طرح تحقیقاتی را وارد کنید",
+}
+
+
 def _question(draft):
     definition = STEP_DEFS[draft.current_step]
-    prompt = definition.get("prompt") or UNIVERSITY_PROMPTS.get(
+    prompt = PROMPT_OVERRIDES.get(
+        (draft.offering, draft.current_step)
+    ) or definition.get("prompt") or UNIVERSITY_PROMPTS.get(
         draft.offering, "نام دانشگاه محل تحصیل خود را وارد کنید"
     )
     question = {
