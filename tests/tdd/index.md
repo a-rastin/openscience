@@ -219,3 +219,4 @@
 | `spec05-ticket07-test01` | Settling 120 Stars posts spends of 80 and 40 against the original allocations |
 | `spec05-ticket07-test02` | Partial and full credit settlements commit while an enclosing rollback leaves reservations intact |
 | `spec05-ticket07-test03` | Settlement replay with a new retry key posts one spend per allocation and invalid allocation states are rejected |
+| `spec05-ticket07-test04` | Reversal after Discount Code deadline restores original grants and replays without extra credit |
