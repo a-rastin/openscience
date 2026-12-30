@@ -171,6 +171,13 @@ def order_detail(customer, reference):
                 "action": f"edit_title:{order.reference}:{order.version}",
             }
         )
+    if order.state == "awaiting_deposit":
+        buttons.append(
+            {
+                "text": "پرداخت پیش‌پرداخت",
+                "action": f"pay:deposit:{order.reference}",
+            }
+        )
     if order.state == "ready_for_final_payment":
         buttons.append(
             {

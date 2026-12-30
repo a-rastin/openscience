@@ -47,6 +47,71 @@ class PaymentObligation(models.Model):
         return super().save(*args, **kwargs)
 
 
+class PaymentAttempt(models.Model):
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="payment_attempts",
+    )
+    purpose = models.CharField(max_length=32)
+    obligation = models.ForeignKey(
+        PaymentObligation,
+        on_delete=models.PROTECT,
+        related_name="attempts",
+        null=True,
+        blank=True,
+    )
+    reference = models.CharField(max_length=255, unique=True)
+    invoice_payload = models.CharField(
+        max_length=255, unique=True, null=True, blank=True
+    )
+    amount_due = models.PositiveIntegerField()
+    credit_applied = models.PositiveIntegerField(default=0)
+    external_amount = models.PositiveIntegerField(default=0)
+    currency = models.CharField(max_length=8, default="XTR")
+    status = models.CharField(max_length=16, default="active")
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approval_identity = models.CharField(max_length=255, blank=True, default="")
+    approval_evidence = models.JSONField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["customer"],
+                condition=models.Q(status="active"),
+                name="one_active_payment_attempt_per_customer",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    purpose__in=[
+                        "deposit",
+                        "final_payment",
+                        "top_up",
+                        "revision_fee",
+                    ]
+                ),
+                name="payment_attempt_purpose_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=["active", "cancelled", "expired", "settled"]
+                ),
+                name="payment_attempt_status_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount_due__gt=0),
+                name="payment_attempt_amount_due_positive",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(credit_applied__lte=models.F("amount_due")),
+                name="payment_attempt_credit_within_amount_due",
+            ),
+        ]
+
+
 class PaymentEvent(models.Model):
     customer = models.ForeignKey("access.Customer", on_delete=models.CASCADE)
     kind = models.CharField(max_length=32)

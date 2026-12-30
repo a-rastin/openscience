@@ -461,7 +461,7 @@ def _dispatch_update(data, sender_id, customer):
         payments.record_event(customer, kind, dict(data))
         return Response({"message": "درخواست شما دریافت شد."})
     if kind == "pre_checkout_query":
-        return Response({"ok": True})
+        return Response(payments.handle_precheckout(customer, dict(data)))
     require_channel_membership(sender_id)
     if kind == "callback":
         text = data.get("text", "")
@@ -525,6 +525,56 @@ def _dispatch_update(data, sender_id, customer):
                     raise PriceOfferUnavailable()
                 except quotes.PriceOfferNotFound:
                     raise OrderNotFound()
+            if action == "pay":
+                purpose, purpose_separator, order_reference = (
+                    referenced.partition(":")
+                )
+                if not purpose_separator:
+                    raise OrderNotFound()
+                if purpose == "deposit":
+                    try:
+                        return Response(
+                            payments.start_deposit(customer, order_reference)
+                        )
+                    except payments.QuoteMissing:
+                        return Response(
+                            {
+                                "reason": "quote_missing",
+                                "action": "open_order_detail",
+                            },
+                            status=409,
+                        )
+                    except payments.ObligationAlreadyPaid:
+                        return Response(
+                            {
+                                "reason": "obligation_already_paid",
+                                "action": "open_order_detail",
+                            },
+                            status=409,
+                        )
+                    except payments.ActiveAttemptExists as exc:
+                        summary = payments.attempt_summary(exc.attempt)
+                        return Response(
+                            {
+                                "reason": "active_attempt_exists",
+                                "action": "resume_active_attempt",
+                                "active_attempt": summary,
+                            },
+                            status=409,
+                        )
+                    except payments.CheckoutUnavailable:
+                        raise OrderNotFound()
+                if not Order.objects.filter(
+                    customer=customer, reference=order_reference
+                ).exists():
+                    raise OrderNotFound()
+                return Response(
+                    {
+                        "reason": "checkout_unavailable",
+                        "action": "open_order_detail",
+                    },
+                    status=409,
+                )
             if action == "select":
                 reference, choice_separator, choice = referenced.partition(":")
                 if not choice_separator:
