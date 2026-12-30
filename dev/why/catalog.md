@@ -29,3 +29,18 @@
 **Reason:** PostgreSQL treats NULL values as distinct in a composite unique constraint, so the `(offering, degree)` constraint alone would accept duplicate current rates for Degree-less offerings. The partial unique constraint lets the database reject both duplicate cases while distinct Degrees with equal Base Prices remain separate editable rows.
 
 **Rejected alternative:** rely only on `unique_current_rate_per_offering_degree`. Rejected because duplicate Degree-less rates would pass PostgreSQL uniqueness.
+
+## Manager rate edits use a last-seen version and commit audit history atomically
+
+**Id:** 8b580a8b-0266-4a86-b3de-0ecbc1b5ad69
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-03 ticket-02 acceptance criteria; system-design §16; commits 262d528, 0a81c2d, 259e551, d2ab901, a55d184
+**Revisit when:** rate editing moves out of Django admin, version history replaces current-rate rows, or other audited Manager edits need a shared action model
+
+Each successful rate edit requires the last seen `version`, locks the `Rate` row, validates whole-Star positive terms and `rush_days < standard_days`, increments `version` once, and writes a `ManagerAction` with manager, target, operation, correlation key and before/after terms inside the same transaction. A stale version returns HTTP 409 on the dashboard edit response with the latest terms and version, while a failed history write rolls back the rate change. The audit list is registered read-only with add, change and delete disabled.
+
+**Reason:** system design §16 requires pricing changes to record actor, time, target and redacted before/after values committed alongside the change, with dashboard edits to the audit trail blocked. Row locking plus an explicit version field serializes competing dashboard saves against PostgreSQL so a stale form cannot silently overwrite newer terms; the 409 response lets the Manager see the winning terms before retrying. Keeping the audit insert in the same `transaction.atomic()` block makes the rate update and its history one commit or neither.
+
+**Rejected alternative:** reuse Django admin's `LogEntry` or record history from model signals. Rejected because admin log entries omit redacted before/after term snapshots and are not written inside the same locked transaction as the rate update, while signals can fire for non-dashboard writes and cannot easily supply the acting Manager or enforce rollback with the edit.
