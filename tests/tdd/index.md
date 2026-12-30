@@ -258,3 +258,4 @@
 | `spec07-ticket02-test02` | Racing reciprocal invitations never create a cycle and accept one direction per pair |
 | `spec07-ticket02-test03` | Invitation link entry keeps the signed-in Customer, attributes the inviter with UTC time and grants no Wallet credit |
 | `spec07-ticket02-test04` | Failed access checks, unknown tokens and self-links create no attribution and leave the Customer eligible |
+| `spec07-ticket02-test05` | Replaying the original link or opening a replacement link preserves the first inviter, time and counts |
