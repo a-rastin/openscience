@@ -61,7 +61,11 @@ class Rate(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["offering", "degree"],
-                nulls_distinct=False,
                 name="unique_current_rate_per_offering_degree",
+            ),
+            models.UniqueConstraint(
+                fields=["offering"],
+                condition=Q(degree__isnull=True),
+                name="unique_current_rate_per_offering_without_degree",
             ),
         ]
