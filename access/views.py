@@ -401,6 +401,9 @@ def _intake_action(customer, referenced, data):
                 answer = data.get("answer")
             else:
                 answer = inline_value
+            file_reference = data.get("file_reference") or data.get(
+                "document_reference"
+            )
             retry_key = _require_retry_key(data)
             return answer_intake(
                 customer,
@@ -409,6 +412,7 @@ def _intake_action(customer, referenced, data):
                 version,
                 answer,
                 retry_key=retry_key,
+                file_reference=file_reference,
             )
         if referenced.startswith("discard:"):
             matched = True
@@ -680,16 +684,22 @@ def _dispatch_update(data, sender_id, customer):
         if text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
         if (
-            text
-            and not text.startswith("/")
+            not text.startswith("/")
+            and (text or data.get("file_reference") or data.get("document_reference"))
             and IntakeDraft.objects.filter(
                 customer=customer, status="active"
             ).exists()
         ):
             retry_key = _require_retry_key(data)
+            file_reference = data.get("file_reference") or data.get(
+                "document_reference"
+            )
             response = _intake_response(
                 lambda: answer_active_intake(
-                    customer, text, retry_key=retry_key
+                    customer,
+                    text,
+                    retry_key=retry_key,
+                    file_reference=file_reference,
                 )
             )
             if response is not None:

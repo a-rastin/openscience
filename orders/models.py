@@ -38,6 +38,11 @@ class Order(models.Model):
 class FileReference(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE)
     reference = models.CharField(max_length=255, unique=True)
+    purpose = models.CharField(max_length=64, default="", db_default="")
+    available = models.BooleanField(default=True, db_default=True)
+    storage_path = models.CharField(
+        max_length=1024, blank=True, default="", db_default=""
+    )
 
 
 class IntakeDraft(models.Model):
