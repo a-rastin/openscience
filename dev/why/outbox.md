@@ -1,0 +1,123 @@
+# Outbox
+
+## Obligations commit transactionally and deduplicate by unique effect key
+
+**Id:** 2f52de17-b053-4f43-b79a-c1327ce7c5db
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-05 acceptance criteria; commits 0833d0c, 39ca32e
+**Revisit when:** obligations can be produced outside the database transaction that makes the triggering change, or effect keys no longer identify a single logical obligation
+
+`commit_obligation` inserts an `OutboxWork` row with one of the four work types, a unique `effect_key`, target version, JSON payload, attempt count 0, `next_retry_at` from the injected clock, and null lease/completion in the caller's transaction. A repeated obligation with the same effect key returns the existing row without inserting another. The title-edit mutation commits a Persian notification obligation in the same transaction and returns its ID in `pending_work_ids`, which the mutation retry record stores so retries replay the same pending ID; rollback leaves neither the Order change nor the outbox row.
+
+**Reason:** a change and its follow-up obligation must become durable together, while dispatch can fail or be retried independently after commit. Committing in one transaction means rollback removes both and leaves no orphan work, and the unique effect key makes repeated or replayed obligations idempotent even under concurrent requests.
+
+**Rejected alternative:** enqueue directly from the request, or deduplicate obligations only with an application-level check before insert. Direct enqueue can lose committed work during a queue outage and can emit work for a rolled-back change; an unlocked pre-insert check can still insert duplicate rows under concurrency, whereas the unique effect key lets PostgreSQL arbitrate.
+
+## Dispatchers lease due rows with row locks and queue only work IDs
+
+**Id:** d90a276f-e1da-479f-97f9-6433d682da7d
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-05 acceptance criteria; commits fbd3fdd, 6efab7c, 870d5a3
+**Revisit when:** outbox dispatch is driven by PostgreSQL notifications, or retry/backoff scheduling is added
+
+`dispatch_due` calls `lease_due_work`, which selects pending uncompleted rows with `next_retry_at <= now` and either no lease or an expired lease ordered by due time and ID using `select_for_update(skip_locked=True)`, sets `lease_expires_at` to now plus `OUTBOX_LEASE_SECONDS`, clears any old `claim_token`, and releases the leases of rows not yet enqueued if the queue raises. `CeleryQueue.enqueue` sends only the integer work ID to `outbox.process`, so Celery/Valkey messages carry no obligation payload. `process_outbox_work` loads the row by ID and delivers it worker-side through `TelegramAdapter`; later ticket-06 work added claim fencing, eligibility rechecks and durable outcome recording (see below). Request handling only commits the obligation and never calls Telegram.
+
+**Reason:** row locks with skip-locked let concurrent dispatchers lease disjoint due work without blocking each other, while filtering future, completed and unexpired-lease rows keeps them out of the queue. Releasing leases for rows the queue never accepted prevents an outage from stranding work until lease expiry, and queueing only IDs keeps private document bytes and payment payloads out of Valkey and Celery. Running Telegram delivery in the worker keeps the Customer request from waiting on the external API and lets work resume from durable state.
+
+**Rejected alternative:** select due rows without a row lock, include obligation payloads in queue messages, or send Telegram inline from the request. Unlocked selection lets two dispatchers lease the same row; payload messages expose private bytes and payment details to the queue and duplicate stored data; inline Telegram delivery makes request latency and success depend on the external send.
+
+## Worker claims fence execution and outcomes are durable before completion
+
+**Id:** ceaaaee6-761b-4057-953e-2cc0c38637e1
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-06 acceptance criteria; commits 1a20b93, 88de32c, 91abfe6
+**Revisit when:** worker execution moves to a transport with exactly-once delivery, or reconciliation for `uncertain` work is introduced
+
+`process_outbox_work` claims a pending row in a row-locked transaction by writing a random `claim_token` and extending `lease_expires_at` by `OUTBOX_LEASE_SECONDS`. A live claim rejects competing deliveries, while an expired lease allows a new worker to replace the token. The worker records `outcome` through a token-fenced update before `complete_work` marks the row `completed` with `attempt_count`, `completed_at` and a cleared lease. A worker interrupted after recording an outcome but before completion resumes from that saved outcome without calling Telegram again.
+
+**Reason:** a Celery job ID or a lease expiry timestamp alone cannot identify which attempt still owns the work. Fencing every outcome write against the claim token stops a slow or expired worker from overwriting a newer result, and writing the outcome before completion leaves durable evidence to finish recovery without repeating an external effect.
+
+**Rejected alternative:** trust the Celery delivery ID, check only `completed_at`, or mark completion before storing the outcome. A new Celery job carries no evidence of the prior attempt's result; checking only `completed_at` lets an expired worker overwrite a newer outcome or complete a row without evidence; completing first loses the evidence needed to recover without another external call.
+
+## Workers recheck Order version and release eligibility before external action
+
+**Id:** 8f2e28e5-c372-464c-920e-ff05a5dcf92f
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-06 acceptance criteria; commits 067a5b6, 1e16d2f
+**Revisit when:** obligations reference entities other than Orders, or release eligibility rules move to a shared policy module
+
+Before acting, the worker reads the referenced Order and skips work whose target is missing or whose Order version differs from `target_version`; `file_release` additionally requires a release-eligible Order state (`paid_awaiting_delivery` or `delivered`) and a successful current channel-membership check. Skipped work records `status="skipped"` with a safe reason, sets `completed_at`, clears the lease and claim token, and sends nothing. Completed work is not claimed again under any later job ID.
+
+**Reason:** a committed obligation captures intent at commit time, but the Order can move to a new version or the Customer can lose membership before a worker runs. Rechecking current state prevents releasing a file for an obsolete or unauthorized target even when the queued message is replayed or delayed.
+
+**Rejected alternative:** trust the target version and payload snapshotted at commit, or check only whether the row is completed. The snapshot becomes stale between commit and execution, and a completed-only check still sends files for revoked or superseded obligations.
+
+## Ambiguous external outcomes are recorded as uncertain and excluded from automatic replay
+
+**Id:** b9c4bb2f-d219-4d8e-a558-7a19a86c445c
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-06 acceptance criteria; spec-02 risk on worker death after Telegram acts; commits a15b5e4, 940f91f, 1e16d2f
+**Revisit when:** controlled resend or reconciliation workflows for uncertain releases and refunds are added, or Telegram provides idempotent delivery guarantees
+
+When a Telegram call raises, the worker records `status="uncertain"` and `outcome={"state": "uncertain"}`, clears the lease and claim token, and leaves `completed_at` null. Dispatch leases only `pending` rows, so uncertain work is not automatically requeued and a later worker invocation leaves it untouched. An uncertain file release sends no document and leaves Order state and Revision fields unchanged; an uncertain refund stays out of automatic replay.
+
+**Reason:** a transport error does not reveal whether Telegram already acted. Treating it as failure and replaying automatically can deliver a file or issue a refund twice, while marking it complete hides a possibly real effect. Preserving uncertainty keeps the effect available for explicit reconciliation instead of guessing.
+
+**Rejected alternative:** retry automatically on any Telegram exception, mark the row failed as if no action occurred, or mark it complete so dispatch stops. Automatic retry risks duplicate file sends and duplicate refunds; assuming no action happened can repeat an external effect; marking complete loses the unresolved financial or delivery outcome.
+
+## Retryable failures persist retry state on the effect and exhaust at an attempt limit
+
+**Id:** a7134b73-60ec-4f8f-9d50-61bc85e948ff
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-07 acceptance criteria; commits cde36bc, 97af01c, e34b25e
+**Revisit when:** retry policy moves into Celery or Valkey, or retry limits vary by work type
+
+Non-ambiguous Telegram failures leave the work `pending`, increment the persisted `attempt_count`, store a stable `failure_reason`, clear the lease and claim token, and set `next_retry_at` to `now + retry_after` when Telegram returns a positive 429 delay or otherwise to `now + OUTBOX_RETRY_BACKOFF_SECONDS * 2^(attempt_count - 1)` capped at one hour. At `OUTBOX_MAX_ATTEMPTS`, the status becomes `exhausted` and dispatch ignores the row. Retry history stays on the row keyed by `effect_key`, so restarting the worker or receiving a new Celery job ID does not reset it.
+
+**Reason:** temporary Telegram failures should retry without losing attempt history across restarts or job IDs. Honoring Telegram's requested delay avoids immediate rejection, exponential backoff reduces pressure during outages, and an attempt limit stops poison work while leaving it visible to Managers. Ambiguous outcomes remain outside this path because they may already have acted.
+
+**Rejected alternative:** rely on Celery retry counts or job metadata, retry forever, or mark every Telegram failure uncertain. Celery job IDs carry no durable history across new jobs, infinite retries leave stuck work active, and marking retryable outages uncertain hides work that can safely succeed.
+
+## Refund portions reconcile independently with evidence
+
+**Id:** b8736de7-7c0f-424e-b294-40411182062b
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-07 acceptance criteria; commits 7874594, ae5e09b
+**Revisit when:** refunds always target a single charge atomically, or Telegram exposes a status lookup for individual refunds
+
+A refund obligation materializes one `RefundPortion` per portion key and charge ID. The worker calls Telegram only for portions whose status is not `completed`; an ambiguous timeout marks just that portion and the work `uncertain` without automatic replay, while already completed portions keep their evidence. `record_refund_evidence` closes a portion as `completed` without another Telegram call, keeps the work `uncertain` while any other portion remains uncertain, completes the work once nothing is unfinished, and reopens the work as `pending` with `refund_unsuccessful` only when evidence confirms that a portion failed.
+
+**Reason:** a timeout after some refund calls succeeded does not prove whether the in-flight charge was refunded, and replaying the whole obligation would duplicate refunds for already completed portions. Per-portion evidence keeps completed financial effects immutable and limits any retry to the unresolved part under the same effect key.
+
+**Rejected alternative:** treat the refund obligation as all-or-nothing, replay the full refund payload after a timeout, or reopen uncertain portions automatically. Each can refund a charge that already completed; keeping the uncertain portion open until evidence arrives avoids guessing while still allowing a confirmed failure to retry.
+
+## Managers view outbox work and unresolved refunds through a read-only Unfold list
+
+**Id:** 691ef043-9270-4747-835d-fd8088653fc5
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-07 acceptance criteria; commits e34b25e, 7874594
+**Revisit when:** Managers can record reconciliation evidence from the admin, or role-based access beyond staff/superuser is required
+
+`OutboxWorkAdmin` and `RefundPortionAdmin` are registered with Unfold with add, change and delete disabled. The work list shows `effect_key`, `work_type`, `status`, target reference from the payload, `target_version`, `attempt_count`, `failure_reason`, unresolved portion keys and statuses, and `next_retry_at`, with filters for work type and status and search by effect key. The failure reason is a stable reason code rather than exception text.
+
+**Reason:** Managers need to identify exhausted effects and uncertain refunds without opening private payloads or editing financial state by hand. A read-only projection keeps invariants enforced by the worker and `record_refund_evidence` seam while safely exposing operational state.
+
+**Rejected alternative:** expose raw payloads or exception messages in the admin, or allow hand editing of work status. Raw payloads and exception text can leak private document data, payment identifiers or secrets; direct edits bypass claim fencing and refund-portion evidence and can trigger duplicate external effects.

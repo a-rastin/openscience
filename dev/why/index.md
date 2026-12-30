@@ -23,7 +23,7 @@ One line per topic file; load only the topics needed.
 ## 9
 
 ## A
-- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, Customer/Order ownership checks, Order history keyset cursors, Order detail state projection, Tehran Solar Hijri dates, versioned title-edit conflicts, Persian navigation, terms/support configuration, denial controls and Referrals routing.
+- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, Customer/Order ownership checks, Order history keyset cursors, Order detail state projection, Tehran Solar Hijri dates, versioned title-edit conflicts, safe Persian error prompts, Persian navigation, terms/support configuration, denial controls and Referrals routing.
 
 ## B
 
@@ -52,18 +52,22 @@ One line per topic file; load only the topics needed.
 ## N
 
 ## O
+- [outbox.md](outbox.md): transactional obligation commit with unique effect keys, skip-locked due-work leasing, queue-failure lease release, ID-only dispatch, worker-side Telegram delivery, claim-token fencing with outcome-before-completion, eligibility rechecks, uncertain-outcome handling, persisted retry backoff and exhaustion, read-only Manager work visibility and per-portion refund reconciliation.
 
 ## P
+- [payments.md](payments.md): charge-ID payment evidence deduplication per kind, conflict preservation and empty-identifier handling.
 
 ## Q
 
 ## R
+- [retries.md](retries.md): mutation retry record binding and replay, access rechecks on stored results, and stable bot retry keys.
 
 ## S
 
 ## T
 
 ## U
+- [updates.md](updates.md): durable Telegram update inbox, per-Customer ordering, synchronous pre-checkout bypass, poll-offset gating, and pending retries for temporary 5xx results.
 
 ## V
 

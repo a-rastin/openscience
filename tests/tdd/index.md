@@ -42,3 +42,61 @@
 | `spec01-bug04-test01` | Backend error responses render safe Persian messages and recovery controls without crashing the bot handler |
 | `spec01-bug05-test01` | Personal invitation links use the configured bot username |
 | `spec01-bug05-test02` | Configured bot username is validated |
+| `spec02-ticket01-test01` | Redelivering an update after a lost response returns the recorded title edit result without applying it twice |
+| `spec02-ticket01-test02` | A failed transaction leaves the durable update pending and redelivery commits the title edit once |
+| `spec02-ticket01-test03` | After a restart an interrupted update finishes before a later same-Customer update while another Customer can finish first |
+| `spec02-ticket01-test04` | Poller keeps offset before an unfinished update and resumes after durable results while forwarding update IDs and senders |
+| `spec02-ticket01-test05` | Stalled file transfer does not block new updates or synchronous pre-checkout |
+| `spec02-ticket01-test06` | Pre-checkout is routed synchronously while an earlier update for the same Customer is stalled |
+| `spec02-ticket02-test01` | A title edit mutation without a retry key returns 400 and leaves the Order unchanged |
+| `spec02-ticket02-test02` | Retrying a committed title edit after a dropped response returns the version 5 result with the same pending work identifiers |
+| `spec02-ticket02-test03` | Two simultaneous identical title edit requests commit one change and return the same result |
+| `spec02-ticket02-test04` | Rolling back a failed title edit leaves no successful retry result and permits a retry |
+| `spec02-ticket02-test05` | Changing the title, target or submitted version under the same key returns 409 without a write |
+| `spec02-ticket02-test06` | Another actor or action cannot replay the original retry result |
+| `spec02-ticket02-test07` | A Customer who loses access cannot retrieve an earlier Order response by replaying its retry key |
+| `spec02-ticket02-test08` | Bot retains the same retry key and input across retries of one action |
+| `spec02-ticket02-test09` | Django transaction rolls back title edit and retry record together before allowing retry |
+| `spec02-ticket02-test10` | Simultaneous changed-input requests under one retry key return one success and one 409 without a second write |
+| `spec02-ticket03-test01` | An attempted title change without a valid last seen version returns 400 and leaves the Order untouched while opening the edit prompt still works |
+| `spec02-ticket03-test02` | Concurrent title edits for version 4 with distinct keys let one succeed and return 409 with the latest authorized version 5 |
+| `spec02-ticket03-test03` | A locked Order refuses an edit with the current version and a foreign reference reveals no title or version |
+| `spec02-ticket03-test04` | Concurrent and repeated successful payment evidence with one Telegram charge ID leaves one accepted record and ignores conflicting evidence |
+| `spec02-ticket03-test05` | Distinct valid Telegram charge IDs remain independently recordable and events without a charge ID do not collapse |
+| `spec02-ticket03-test06` | Payment event Telegram charge IDs are unique per kind while empty identifiers do not collapse |
+| `spec02-ticket04-test01` | Private HTTP failures return stable reasons and allowed next actions for each error class |
+| `spec02-ticket04-test02` | Unknown and foreign Order references are indistinguishable while a stale edit offers the latest version without overwriting |
+| `spec02-ticket04-test03` | Stale edit prompt offers the latest version and the next request reviews it |
+| `spec02-ticket04-test04` | Timeout after commit and temporary failure before commit retry with the original key and input and change the Order once |
+| `spec02-ticket04-test05` | Bot retries timeout after commit and pre-commit failure with the original key and input |
+| `spec02-ticket04-test06` | An injected exception never exposes its token, payment secret, private path or traceback over private HTTP |
+| `spec02-ticket04-test07` | Each private HTTP failure renders its stable safe Persian prompt |
+| `spec02-ticket04-test08` | Injected exception secrets never appear in the Persian prompt |
+| `spec02-ticket05-test01` | Each work type commits one durable obligation and rollback leaves neither change nor work |
+| `spec02-ticket05-test02` | A title edit commits a notification obligation and retry returns the same pending work ID |
+| `spec02-ticket05-test03` | Committed work survives a Valkey outage and dispatches after recovery without repeating the request |
+| `spec02-ticket05-test04` | Two dispatchers lease one due row while future, completed and leased rows stay out and only the row ID is queued |
+| `spec02-ticket05-test05` | A worker loads the committed notification and sends it through Telegram while the caller returns without waiting |
+| `spec02-ticket06-test01` | A lost Valkey job waits for lease expiry then a new job resumes the same file release without a new business request |
+| `spec02-ticket06-test02` | A stopped worker recovers after lease expiry while competing deliveries cannot both claim the same due ID |
+| `spec02-ticket06-test03` | An expired worker cannot overwrite a newer completed outcome |
+| `spec02-ticket06-test04` | The worker skips obsolete versions, revoked release eligibility and completed effects without sending a file |
+| `spec02-ticket06-test05` | Recovery after a recorded outcome finishes without another external call |
+| `spec02-ticket06-test06` | An ambiguous Telegram outcome records uncertainty leaving release pending without a Revision period and refund out of automatic replay |
+| `spec02-ticket06-test07` | Completion requires a durable outcome and stale claims cannot overwrite a newer outcome during Django recovery |
+| `spec02-ticket07-test01` | Telegram retry delay holds dispatch at 29 seconds and makes the effect eligible at 30 seconds |
+| `spec02-ticket07-test02` | Successive temporary failures increase retry delay across restarts and a later success stops retries |
+| `spec02-ticket07-test03` | Attempt-limit exhaustion stops automatic dispatch and shows the safe failure in Unfold |
+| `spec02-ticket07-test04` | A refund timeout leaves its unresolved portion for reconciliation and lease expiry or restart cannot refund twice |
+| `spec02-ticket07-test05` | Refund evidence closes completed portions without another call and only confirmed failure reopens an unresolved portion |
+| `spec02-bug01-test01` | Refund portion is durably in flight before the Telegram refund call |
+| `spec02-bug01-test02` | An expired claim with an in-flight refund enters reconciliation without another Telegram call |
+| `spec02-bug02-test01` | Same-customer updates submit in order while another customer is not blocked |
+| `spec02-bug03-test01` | Conflicting update receipt replays return 409 and preserve the original receipt |
+| `spec02-bug04-test01` | Delayed Celery messages cannot claim or execute work before its persisted retry deadline |
+| `spec02-bug05-test01` | Permanent Telegram delivery errors complete the update and record a review log |
+| `spec02-bug05-test02` | Transient delivery failure retries only the response without repeating business handling |
+| `spec02-bug05-test03` | Transient update failures back off exponentially up to a cap |
+| `spec02-bug05-test04` | Polling transport failure keeps the poller alive and recovers |
+| `spec02-bug06-test01` | File release binds recipient and document to the Order and skips mismatches |
+| `spec02-bug07-test01` | Completed poller update states are pruned below the acknowledged offset while unfinished and later updates remain |

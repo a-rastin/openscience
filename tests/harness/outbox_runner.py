@@ -1,0 +1,224 @@
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT))
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", "openscience.settings")
+
+import django  # noqa: E402
+
+django.setup()
+
+from django.db import transaction  # noqa: E402
+
+from orders.models import Order  # noqa: E402
+from outbox.models import OutboxWork  # noqa: E402
+from outbox.services import commit_obligation  # noqa: E402
+
+
+class HttpQueue:
+    def __init__(self, url):
+        self.url = url
+
+    def enqueue(self, work_id):
+        request = urllib.request.Request(
+            self.url,
+            data=json.dumps({"work_id": work_id}).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(request, timeout=5) as response:
+                if response.status >= 400:
+                    raise RuntimeError(f"queue rejected {work_id}")
+        except urllib.error.HTTPError as error:
+            raise RuntimeError(f"queue unavailable: {error.code}") from error
+        except urllib.error.URLError as error:
+            raise RuntimeError(f"queue unavailable: {error.reason}") from error
+
+
+def _example(args):
+    payload = json.loads(args.payload)
+    payload.setdefault("order_reference", args.order_reference)
+    try:
+        with transaction.atomic():
+            order = Order.objects.select_for_update().get(
+                reference=args.order_reference
+            )
+            order.title = args.new_title
+            order.version = args.target_version
+            order.save(update_fields=["title", "version"])
+            work = commit_obligation(
+                work_type=args.work_type,
+                effect_key=args.effect_key,
+                target_version=args.target_version,
+                payload=payload,
+            )
+            duplicate_id = None
+            if args.repeat_obligation:
+                duplicate = commit_obligation(
+                    work_type=args.work_type,
+                    effect_key=args.effect_key,
+                    target_version=args.target_version,
+                    payload=payload,
+                )
+                duplicate_id = duplicate.id
+            if args.rollback:
+                raise RuntimeError("roll back example change")
+        print(
+            json.dumps(
+                {
+                    "work_id": work.id,
+                    "duplicate_id": duplicate_id,
+                    "order_version": order.version,
+                    "outbox_count": OutboxWork.objects.filter(
+                        effect_key=args.effect_key
+                    ).count(),
+                }
+            )
+        )
+    except RuntimeError as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
+def _dispatch(args):
+    from outbox.dispatch import dispatch_due
+
+    try:
+        dispatched = dispatch_due(
+            HttpQueue(args.queue_url),
+            limit=args.limit,
+            lease_seconds=args.lease_seconds,
+        )
+    except Exception as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    print(json.dumps({"dispatched": dispatched}))
+    return 0
+
+
+def _worker(args):
+    import outbox.worker as worker_module
+
+    if args.interrupt_after_outcome:
+        def interrupt(*_args, **_kwargs):
+            raise SystemExit("interrupted after outcome")
+
+        worker_module.complete_work = interrupt
+    work = worker_module.process_outbox_work(args.work_id)
+    print(
+        json.dumps(
+            {
+                "work_id": work.id,
+                "completed": work.completed_at is not None,
+                "status": work.status,
+            }
+        )
+    )
+    return 0
+
+
+def _refund_evidence(args):
+    from outbox.refunds import record_refund_evidence
+
+    evidence = json.loads(args.evidence) if args.evidence else None
+    work = record_refund_evidence(
+        args.work_id,
+        portion_key=args.portion_key,
+        outcome=args.outcome,
+        evidence=evidence,
+    )
+    print(
+        json.dumps(
+            {
+                "work_id": work.id,
+                "status": work.status,
+                "completed": work.completed_at is not None,
+            }
+        )
+    )
+    return 0
+
+
+def _manager_session(args):
+    from django.contrib.auth import get_user_model
+    from django.contrib.sessions.backends.db import SessionStore
+
+    User = get_user_model()
+    user, _ = User.objects.get_or_create(
+        username=args.username,
+        defaults={
+            "is_staff": True,
+            "is_superuser": True,
+            "is_active": True,
+        },
+    )
+    user.is_staff = True
+    user.is_superuser = True
+    user.is_active = True
+    user.set_unusable_password()
+    user.save()
+    session = SessionStore()
+    session["_auth_user_id"] = str(user.pk)
+    session["_auth_user_backend"] = (
+        "django.contrib.auth.backends.ModelBackend"
+    )
+    session["_auth_user_hash"] = user.get_session_auth_hash()
+    session.create()
+    print(json.dumps({"sessionid": session.session_key}))
+    return 0
+
+
+def main():
+    import argparse
+
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="command", required=True)
+
+    example = subparsers.add_parser("example")
+    example.add_argument("--work-type", required=True)
+    example.add_argument("--effect-key", required=True)
+    example.add_argument("--target-version", type=int, required=True)
+    example.add_argument("--order-reference", required=True)
+    example.add_argument("--new-title", required=True)
+    example.add_argument("--payload", default="{}")
+    example.add_argument("--rollback", action="store_true")
+    example.add_argument("--repeat-obligation", action="store_true")
+    example.set_defaults(handler=_example)
+
+    dispatch = subparsers.add_parser("dispatch")
+    dispatch.add_argument("--queue-url", required=True)
+    dispatch.add_argument("--limit", type=int, default=100)
+    dispatch.add_argument("--lease-seconds", type=int, default=None)
+    dispatch.set_defaults(handler=_dispatch)
+
+    worker = subparsers.add_parser("worker")
+    worker.add_argument("--work-id", type=int, required=True)
+    worker.add_argument("--interrupt-after-outcome", action="store_true")
+    worker.set_defaults(handler=_worker)
+
+    refund_evidence = subparsers.add_parser("refund-evidence")
+    refund_evidence.add_argument("--work-id", type=int, required=True)
+    refund_evidence.add_argument("--portion-key", required=True)
+    refund_evidence.add_argument(
+        "--outcome", choices=["completed", "unsuccessful"], required=True
+    )
+    refund_evidence.add_argument("--evidence", default=None)
+    refund_evidence.set_defaults(handler=_refund_evidence)
+
+    manager_session = subparsers.add_parser("manager-session")
+    manager_session.add_argument("--username", required=True)
+    manager_session.set_defaults(handler=_manager_session)
+
+    args = parser.parse_args()
+    return args.handler(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

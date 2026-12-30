@@ -211,18 +211,33 @@ Order history pages newest-first by `created_at` then `pk`. The next-page button
 
 **Rejected alternative:** format dates in the aiogram adapter. Rejected because backend view payloads own message content and the bot would duplicate Persian display rules. Whether an external Solar Hijri library was considered is unknown.
 
-## Versioned title edits use row-locked conflicts and preserve legacy acknowledgements
+## Versioned title edits use row-locked conflicts and require a valid version
 
 **Id:** 35850b1c-ab6d-4b51-8e81-1547f1a811c3
 **Type:** decision
 **Type:** workaround
 **Status:** active
-**Evidence:** inferred
-**Source:** spec-01 acceptance criteria; system design; ticket-06 acceptance criteria; commits b14d8a1, 44c3658, e3cc623
-**Revisit when:** Order actions move to a shared mutation endpoint with explicit retry keys, title editing extends past review, or versionless edit callbacks are no longer in Telegram chats
+**Evidence:** confirmed
+**Source:** spec-01 system design; ticket-06 and spec-02 ticket-03 acceptance criteria; commits b14d8a1, 44c3658, e3cc623, 358b9ad, 806aaaa, 5ed2c55, d9575ec
+**Revisit when:** Order actions move to a shared mutation endpoint with explicit retry keys, title editing extends past review, or versionless prompt callbacks are no longer in Telegram chats
 
-`edit_title` callbacks embed the Order version in opaque callback data (`edit_title:<reference>:<version>`). The handler locks the owned Order with `select_for_update()` in a transaction, rejects edits outside awaiting_review/thesis_proposal with 409 `title_locked`, rejects a stale version with 409 `order_version_conflict`, and returns the latest authorized Order title and version with the `open_order_detail` action. Current-version edits validate a non-empty title up to 255 characters and increment the version. A versionless `edit_title:<reference>` callback returns the generic acknowledgement after ownership is confirmed.
+`edit_title` callbacks embed the Order version in opaque callback data (`edit_title:<reference>:<version>`). The handler locks the owned Order with `select_for_update()` in a transaction, rejects edits outside awaiting_review/thesis_proposal with 409 `title_locked`, rejects a stale version with 409 `order_version_conflict`, and returns the latest authorized Order title and version with the `open_order_detail` action. Current-version edits validate a non-empty title up to 255 characters and increment the version. Any callback carrying a `title` without a valid version (missing separator, non-numeric, or less than 1) returns 400 `invalid_order_version` without writing, while a prompt-only versionless `edit_title:<reference>` callback without a title still returns the generic acknowledgement after ownership is confirmed.
 
-**Reason:** a button replayed after another edit or Manager Acceptance must not overwrite a newer title, and embedding the last-seen version in callback data carries it without server-side conversation state. Locking the row serializes a title edit against concurrent edits and acceptance, while 409 responses carry the latest version so the bot can refresh from detail. Acknowledging the versionless form preserves the earlier generic Order-action callback behavior for keyboards already delivered. The version-in-callback mechanism and legacy compatibility motive are inferred from the implementation and fix commit.
+**Reason:** a button replayed after another edit or Manager Acceptance must not overwrite a newer title, and embedding the last-seen version in callback data carries it without server-side conversation state. Locking the row serializes a title edit against concurrent edits and acceptance, including edits submitted under distinct retry keys, while 409 responses carry the latest version so the bot can refresh from detail. A versionless prompt callback is not a mutation, so acknowledging it preserves older keyboards already delivered; accepting a title edit without a version would allow an unversioned mutation to bypass conflict detection.
 
-**Rejected alternative:** let the latest edit win, keep the last-seen version in server-side session state, or reject a missing version as invalid. Last-write-wins would silently replace a title changed since the button was shown; session state would not travel with forwarded buttons or survive restarts; rejecting the versionless form would turn legacy button presses into validation errors.
+**Rejected alternative:** let the latest edit win, keep the last-seen version in server-side session state, reject the versionless prompt callback too, or accept versionless edits. Last-write-wins would silently replace a title changed since the button was shown; session state would not travel with forwarded buttons or survive restarts; rejecting prompt-only legacy callbacks would turn older delivered keyboards into validation errors, while accepting title edits without a version leaves edits unprotected against stale views.
+
+## Error prompts render only known reasons and whitelisted fields
+
+**Id:** a18a6663-6926-48e2-93c6-e6a316941976
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 implementation decisions; ticket-04 acceptance criteria; commits d665a4d, 507fbf6, 42bc4d7
+**Revisit when:** private HTTP error payloads gain another Customer-visible field or a shared message catalogue replaces the bot's prompt table
+
+The aiogram error renderer ignores any backend-supplied `message` text and renders only a fixed Persian message chosen from the response `reason`, with action buttons derived from known `action` values. The stale-edit `order_version_conflict` prompt additionally interpolates only the latest Order title and Persian-digit version from the response and offers an `order:<reference>` review button; `retry_key_conflict` maps its `use_new_retry_key` action to return to the main menu.
+
+**Reason:** backend error payloads can carry exception details if a handler or dependency includes them, so the bot must not treat arbitrary response text as Customer-safe. Whitelisting reasons, actions and the stale-edit Order fields keeps every failure prompt stable and Persian while still giving the Customer the latest title and version to review; `use_new_retry_key` has no direct Customer gesture, so it becomes a main-menu return.
+
+**Rejected alternative:** render the backend `message` field when present, or display raw reason and action strings. Rendering backend text could expose injected tokens, payment secrets, private paths or tracebacks in Telegram; displaying internal codes would not be a safe Persian prompt or an actionable control.

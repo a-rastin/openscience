@@ -1,0 +1,435 @@
+import secrets
+from datetime import timedelta
+
+from django.conf import settings
+from django.db import transaction
+
+from access.membership import (
+    ChannelMembershipRequired,
+    require_channel_membership,
+)
+from orders.models import FileReference, Order
+from outbox import clock
+from outbox.models import OutboxWork, RefundPortion
+from outbox.refunds import ensure_refund_portions
+from outbox.telegram import TelegramAdapter, TelegramError
+
+RELEASE_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
+
+
+class WorkSkipped(Exception):
+    pass
+
+
+def claim_work(work_id, *, now=None, lease_seconds=None):
+    now = now or clock.now()
+    if lease_seconds is None:
+        lease_seconds = settings.OUTBOX_LEASE_SECONDS
+    token = secrets.token_hex(16)
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if work.completed_at is not None or work.status != "pending":
+            return None, work
+        if work.next_retry_at > now:
+            return None, work
+        if (
+            work.claim_token
+            and work.lease_expires_at is not None
+            and work.lease_expires_at > now
+        ):
+            return None, work
+        work.claim_token = token
+        work.lease_expires_at = now + timedelta(seconds=lease_seconds)
+        work.save(update_fields=["claim_token", "lease_expires_at"])
+        return token, work
+
+
+def record_work_outcome(work_id, *, token, outcome):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return None
+        work.outcome = outcome
+        work.save(update_fields=["outcome"])
+        return work
+
+
+def complete_work(work_id, *, token, now):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return work
+        if work.outcome is None:
+            raise ValueError("cannot complete work without an outcome")
+        work.status = "completed"
+        work.attempt_count += 1
+        work.failure_reason = ""
+        work.completed_at = now
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "status",
+                "attempt_count",
+                "failure_reason",
+                "completed_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        return work
+
+
+def _check_eligibility(work):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    reference = payload.get("order_reference") or payload.get("reference")
+    order = None
+    if isinstance(reference, str) and reference:
+        order = Order.objects.filter(reference=reference).first()
+        if order is None or order.version != work.target_version:
+            raise WorkSkipped("target_version_changed")
+    if work.work_type == "file_release":
+        if order is None or order.state not in RELEASE_ELIGIBLE_STATES:
+            raise WorkSkipped("release_ineligible")
+        telegram_id = order.customer.telegram_id
+        for key in ("telegram_id", "user_id"):
+            if key in payload and (
+                isinstance(payload[key], bool)
+                or not isinstance(payload[key], int)
+                or payload[key] != telegram_id
+            ):
+                raise WorkSkipped("release_ineligible")
+        document = payload.get("document_reference") or payload.get("document")
+        if not isinstance(document, str) or not document:
+            raise WorkSkipped("release_ineligible")
+        if not FileReference.objects.filter(
+            order=order, reference=document
+        ).exists():
+            raise WorkSkipped("release_ineligible")
+        try:
+            require_channel_membership(telegram_id)
+        except ChannelMembershipRequired:
+            raise WorkSkipped("release_ineligible")
+    return order
+
+
+def _record_skipped(work_id, *, token, reason, now):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return work
+        work.status = "skipped"
+        work.outcome = {"state": "skipped", "reason": reason}
+        work.attempt_count += 1
+        work.completed_at = now
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "status",
+                "outcome",
+                "attempt_count",
+                "completed_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        return work
+
+
+def _record_uncertain(
+    work_id, *, token, portion_key=None, reason="telegram_outcome_uncertain"
+):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return work
+        if portion_key is not None:
+            portion = RefundPortion.objects.select_for_update().get(
+                work=work, portion_key=portion_key
+            )
+            if portion.status != "completed":
+                portion.status = "uncertain"
+                portion.evidence = {"state": "uncertain", "reason": reason}
+                portion.save(
+                    update_fields=["status", "evidence", "updated_at"]
+                )
+        work.status = "uncertain"
+        work.outcome = {"state": "uncertain"}
+        work.attempt_count += 1
+        work.failure_reason = reason
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "status",
+                "outcome",
+                "attempt_count",
+                "failure_reason",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        return work
+
+
+def _record_retry(
+    work_id, *, token, now, retry_after=None, reason="", portion_key=None
+):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return work
+        if portion_key is not None:
+            portion = RefundPortion.objects.select_for_update().get(
+                work=work, portion_key=portion_key
+            )
+            if portion.status != "completed":
+                portion.status = "failed"
+                portion.evidence = {"state": "failed", "reason": reason}
+                portion.save(
+                    update_fields=["status", "evidence", "updated_at"]
+                )
+        work.attempt_count += 1
+        work.failure_reason = reason
+        if retry_after is not None:
+            delay_seconds = retry_after
+        else:
+            delay_seconds = min(
+                settings.OUTBOX_RETRY_BACKOFF_SECONDS
+                * (2 ** (work.attempt_count - 1)),
+                3600,
+            )
+        work.next_retry_at = now + timedelta(seconds=delay_seconds)
+        work.lease_expires_at = None
+        work.claim_token = None
+        if work.attempt_count >= settings.OUTBOX_MAX_ATTEMPTS:
+            work.status = "exhausted"
+        work.save(
+            update_fields=[
+                "status",
+                "attempt_count",
+                "failure_reason",
+                "next_retry_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        return work
+
+
+def _prepare_action(work, telegram, *, order=None):
+    if work.work_type not in {"notification", "file_release", "refund"}:
+        raise ValueError(f"unsupported work type: {work.work_type}")
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    if work.work_type == "file_release":
+        document = payload.get("document_reference") or payload.get("document")
+        if not isinstance(document, str) or not document:
+            raise ValueError("invalid file release payload")
+        if order is None:
+            raise ValueError("file release requires an order")
+        return "send_document", lambda: telegram.send_document(
+            order.customer.telegram_id, document
+        )
+    telegram_id = payload.get("telegram_id") or payload.get("user_id")
+    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+        raise ValueError("invalid telegram recipient")
+    if work.work_type == "notification":
+        text = payload.get("text")
+        if not isinstance(text, str) or not text:
+            raise ValueError("invalid notification payload")
+        return "send_message", lambda: telegram.send_message(
+            telegram_id, text
+        )
+    charge_id = payload.get("telegram_payment_charge_id") or payload.get(
+        "charge_id"
+    )
+    if not isinstance(charge_id, str) or not charge_id:
+        raise ValueError("invalid refund payload")
+    return "refund_stars", lambda: telegram.refund_stars(
+        telegram_id, charge_id
+    )
+
+
+def _mark_portion_in_flight(work_id, *, token, portion_key):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return None
+        portion = RefundPortion.objects.select_for_update().get(
+            work=work, portion_key=portion_key
+        )
+        if portion.status == "completed":
+            return None
+        portion.status = "in_flight"
+        portion.evidence = {"state": "in_flight"}
+        portion.save(update_fields=["status", "evidence", "updated_at"])
+        return work
+
+
+def _mark_portion_completed(work_id, *, token, portion_key, response):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return None
+        portion = RefundPortion.objects.select_for_update().get(
+            work=work, portion_key=portion_key
+        )
+        portion.status = "completed"
+        portion.evidence = {"state": "succeeded", "response": response}
+        portion.save(update_fields=["status", "evidence", "updated_at"])
+        return work
+
+
+def _refund_outcome(portions, *, response=None):
+    return {
+        "state": "succeeded",
+        "action": "refund_stars",
+        "response": response,
+        "portions": [
+            {
+                "portion_key": portion.portion_key,
+                "status": portion.status,
+            }
+            for portion in portions
+        ],
+    }
+
+
+def _process_refund(work, *, token, telegram, now):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    telegram_id = payload.get("telegram_id") or payload.get("user_id")
+    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+        raise ValueError("invalid telegram recipient")
+    portions = ensure_refund_portions(work)
+    in_flight = [portion for portion in portions if portion.status == "in_flight"]
+    if in_flight:
+        return _record_uncertain(
+            work.id, token=token, portion_key=in_flight[0].portion_key
+        )
+    pending = [portion for portion in portions if portion.status != "completed"]
+    if not pending:
+        outcome = _refund_outcome(portions)
+        if record_work_outcome(work.id, token=token, outcome=outcome) is None:
+            return OutboxWork.objects.get(pk=work.id)
+        return complete_work(work.id, token=token, now=now)
+    last_response = None
+    for portion in pending:
+        if (
+            _mark_portion_in_flight(
+                work.id, token=token, portion_key=portion.portion_key
+            )
+            is None
+        ):
+            return OutboxWork.objects.get(pk=work.id)
+        try:
+            last_response = telegram.refund_stars(
+                telegram_id, portion.telegram_payment_charge_id
+            )
+        except TelegramError as error:
+            if error.ambiguous:
+                return _record_uncertain(
+                    work.id,
+                    token=token,
+                    portion_key=portion.portion_key,
+                    reason=error.reason,
+                )
+            return _record_retry(
+                work.id,
+                token=token,
+                now=now,
+                retry_after=error.retry_after,
+                reason=error.reason,
+                portion_key=portion.portion_key,
+            )
+        except Exception:
+            return _record_uncertain(
+                work.id, token=token, portion_key=portion.portion_key
+            )
+        if (
+            _mark_portion_completed(
+                work.id,
+                token=token,
+                portion_key=portion.portion_key,
+                response=last_response,
+            )
+            is None
+        ):
+            return OutboxWork.objects.get(pk=work.id)
+    portions = list(
+        RefundPortion.objects.filter(work_id=work.id).order_by("id")
+    )
+    outcome = _refund_outcome(portions, response=last_response)
+    if record_work_outcome(work.id, token=token, outcome=outcome) is None:
+        return OutboxWork.objects.get(pk=work.id)
+    return complete_work(work.id, token=token, now=now)
+
+
+def process_outbox_work(work_id, *, telegram=None, now=None):
+    now = now or clock.now()
+    token, work = claim_work(work_id, now=now)
+    if token is None:
+        return work
+    if work.outcome is not None:
+        return complete_work(work_id, token=token, now=now)
+    try:
+        order = _check_eligibility(work)
+    except WorkSkipped as skipped:
+        return _record_skipped(
+            work_id, token=token, reason=str(skipped), now=now
+        )
+    telegram = telegram or TelegramAdapter()
+    if work.work_type == "refund":
+        return _process_refund(work, token=token, telegram=telegram, now=now)
+    action, perform = _prepare_action(work, telegram, order=order)
+    try:
+        response = perform()
+    except TelegramError as error:
+        if error.ambiguous:
+            return _record_uncertain(work_id, token=token)
+        return _record_retry(
+            work_id,
+            token=token,
+            now=now,
+            retry_after=error.retry_after,
+            reason=error.reason,
+        )
+    except Exception:
+        return _record_uncertain(work_id, token=token)
+
+    outcome = {
+        "state": "succeeded",
+        "action": action,
+        "response": response,
+    }
+    if record_work_outcome(work_id, token=token, outcome=outcome) is None:
+        return OutboxWork.objects.get(pk=work_id)
+    return complete_work(work_id, token=token, now=now)

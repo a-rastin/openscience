@@ -50,7 +50,7 @@ def telegram_message(bot: Bot, *, message_id: int, sender_id: int, chat_id: int,
         {
             "message_id": message_id,
             "date": NOW,
-            "chat": {"id": chat_id, "type": "supergroup"},
+            "chat": {"id": chat_id, "type": "private"},
             "from": {"id": sender_id, "is_bot": False, "first_name": "مشتری"},
             "text": text,
         },

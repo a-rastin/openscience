@@ -1,18 +1,22 @@
+import json
 import secrets
+from collections.abc import Mapping
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import APIException, ParseError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
 from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
 from access.customers import parse_telegram_sender_id, resolve_customer
+from access.inbox import receive_and_process
 from access.membership import require_channel_membership
-from access.models import Configuration, OrderHistoryCursor
+from access.models import Configuration, MutationRetry, OrderHistoryCursor
 from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
+from outbox.services import commit_obligation
 from payments import services as payments
 from referrals import services as referrals
 
@@ -170,81 +174,154 @@ class InvalidTitleEdit(APIException):
         )
 
 
-class UpdateView(APIView):
-    authentication_classes = [BotCredentialsAuthentication]
+class InvalidUpdateId(APIException):
+    status_code = 400
 
-    def post(self, request):
-        sender_id = parse_telegram_sender_id(
-            request.headers.get("X-Telegram-Sender-Id")
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "invalid_update_id",
+                "action": "provide_numeric_update_id",
+            }
         )
-        customer = resolve_customer(sender_id, request.data.get("display_name", ""))
-        require_private_chat(request.data.get("chat_type"))
-        kind = request.data.get("kind")
-        if kind in {"successful_payment", "refund_request"}:
-            payments.record_event(customer, kind, dict(request.data))
-            return Response({"message": "درخواست شما دریافت شد."})
-        require_channel_membership(sender_id)
-        if kind == "callback":
-            text = request.data.get("text", "")
-            if text == "return_to_main_menu":
-                return _menu_response()
-            action, separator, referenced = text.partition(":")
-            if separator:
-                if action == "view":
-                    if referenced == "invitations":
-                        return Response(referrals.personal_invitations(customer))
-                    if referenced == "statistics":
-                        return Response(referrals.statistics(customer))
-                    if referenced == "order_history" or referenced.startswith(
-                        "order_history:"
-                    ):
-                        cursor = None
-                        if referenced.startswith("order_history:"):
-                            cursor = referenced.partition(":")[2]
-                        return view_response("order_history", customer, cursor)
-                    if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
-                        return view_response(referenced, customer)
+
+
+class InvalidRetryKey(APIException):
+    status_code = 400
+
+    def __init__(self, reason="missing_retry_key"):
+        super().__init__(
+            {
+                "reason": reason,
+                "action": "provide_retry_key",
+            }
+        )
+
+
+class RetryKeyConflict(APIException):
+    status_code = 409
+
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "retry_key_conflict",
+                "action": "use_new_retry_key",
+            }
+        )
+
+
+def _extract_retry_key(request):
+    raw = request.headers.get("Idempotency-Key")
+    if raw is None:
+        raw = request.headers.get("X-Retry-Key")
+    if raw is None:
+        raw = request.data.get("retry_key")
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or not raw or len(raw) > 255:
+        raise InvalidRetryKey("invalid_retry_key")
+    return raw
+
+
+def _parse_update_id(request):
+    raw = request.data.get("update_id")
+    if raw is None:
+        raw = request.headers.get("X-Telegram-Update-Id")
+    if raw is None:
+        return None
+    if isinstance(raw, bool):
+        raise InvalidUpdateId()
+    if isinstance(raw, int):
+        if raw < 0:
+            raise InvalidUpdateId()
+        return raw
+    if isinstance(raw, str) and raw.isascii() and raw.isdigit():
+        return int(raw)
+    raise InvalidUpdateId()
+
+
+def _dispatch_update(data, sender_id, customer):
+    require_private_chat(data.get("chat_type"))
+    kind = data.get("kind")
+    if kind in {"successful_payment", "refund_request"}:
+        payments.record_event(customer, kind, dict(data))
+        return Response({"message": "درخواست شما دریافت شد."})
+    if kind == "pre_checkout_query":
+        return Response({"ok": True})
+    require_channel_membership(sender_id)
+    if kind == "callback":
+        text = data.get("text", "")
+        if text == "return_to_main_menu":
+            return _menu_response()
+        action, separator, referenced = text.partition(":")
+        if separator:
+            if action == "view":
+                if referenced == "invitations":
+                    return Response(referrals.personal_invitations(customer))
+                if referenced == "statistics":
+                    return Response(referrals.statistics(customer))
+                if referenced == "order_history" or referenced.startswith(
+                    "order_history:"
+                ):
+                    cursor = None
+                    if referenced.startswith("order_history:"):
+                        cursor = referenced.partition(":")[2]
+                    return view_response("order_history", customer, cursor)
+                if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
+                    return view_response(referenced, customer)
+                raise OrderNotFound()
+            if action == "file":
+                order_reference, file_separator, file_reference = (
+                    referenced.partition(":")
+                )
+                if not file_separator or not FileReference.objects.filter(
+                    order__customer=customer,
+                    order__reference=order_reference,
+                    reference=file_reference,
+                ).exists():
                     raise OrderNotFound()
-                if action == "file":
-                    order_reference, file_separator, file_reference = (
-                        referenced.partition(":")
-                    )
-                    if not file_separator or not FileReference.objects.filter(
-                        order__customer=customer,
-                        order__reference=order_reference,
-                        reference=file_reference,
-                    ).exists():
-                        raise OrderNotFound()
-                    return Response({"message": "درخواست شما دریافت شد."})
-                if action == "order":
-                    detail = order_detail(customer, referenced)
-                    if detail is None:
-                        raise OrderNotFound()
-                    return Response(detail)
-                if action == "edit_title":
-                    reference, version_separator, version_text = (
-                        referenced.partition(":")
-                    )
-                    if not Order.objects.filter(
-                        customer=customer, reference=reference
-                    ).exists():
-                        raise OrderNotFound()
-                    if not version_separator:
-                        return Response(
-                            {"message": "درخواست شما دریافت شد."}
-                        )
-                    if (
-                        not version_text.isascii()
-                        or not version_text.isdigit()
-                    ):
+                return Response({"message": "درخواست شما دریافت شد."})
+            if action == "order":
+                detail = order_detail(customer, referenced)
+                if detail is None:
+                    raise OrderNotFound()
+                return Response(detail)
+            if action == "edit_title":
+                reference, version_separator, version_text = (
+                    referenced.partition(":")
+                )
+                if not Order.objects.filter(
+                    customer=customer, reference=reference
+                ).exists():
+                    raise OrderNotFound()
+                if not version_separator:
+                    if "title" in data:
                         raise InvalidTitleEdit("invalid_order_version")
-                    title = request.data.get("title")
-                    if (
-                        not isinstance(title, str)
-                        or not title.strip()
-                        or len(title) > 255
-                    ):
-                        raise InvalidTitleEdit()
+                    return Response(
+                        {"message": "درخواست شما دریافت شد."}
+                    )
+                if (
+                    not version_text.isascii()
+                    or not version_text.isdigit()
+                    or int(version_text) < 1
+                ):
+                    raise InvalidTitleEdit("invalid_order_version")
+                title = data.get("title")
+                if (
+                    not isinstance(title, str)
+                    or not title.strip()
+                    or len(title) > 255
+                ):
+                    raise InvalidTitleEdit()
+                retry_key = data.get("retry_key")
+                if not isinstance(retry_key, str) or not retry_key:
+                    raise InvalidRetryKey()
+                mutation_input = {
+                    "reference": reference,
+                    "version": int(version_text),
+                    "title": title,
+                }
+                try:
                     with transaction.atomic():
                         order = (
                             Order.objects.select_for_update()
@@ -253,6 +330,18 @@ class UpdateView(APIView):
                         )
                         if order is None:
                             raise OrderNotFound()
+                        existing = MutationRetry.objects.filter(
+                            customer=customer,
+                            action="edit_title",
+                            retry_key=retry_key,
+                        ).first()
+                        if existing is not None:
+                            if existing.input != mutation_input:
+                                raise RetryKeyConflict()
+                            return Response(
+                                existing.result,
+                                status=existing.result_status,
+                            )
                         if not title_is_editable(order):
                             return Response(
                                 {
@@ -274,34 +363,116 @@ class UpdateView(APIView):
                         order.title = title
                         order.version += 1
                         order.save(update_fields=["title", "version"])
-                    return Response(order_detail(customer, reference))
-                if not Order.objects.filter(
-                    customer=customer, reference=referenced
-                ).exists():
-                    raise OrderNotFound()
-                return Response({"message": "درخواست شما دریافت شد."})
-            order = Order.objects.filter(
-                customer=customer, reference=text
-            ).first()
-            if order is not None:
-                return Response(
-                    {
-                        "order": {
-                            "reference": order.reference,
-                            "title": order.title,
-                            "researcher_name": order.researcher_name,
+                        work = commit_obligation(
+                            work_type="notification",
+                            effect_key=(
+                                f"notification:title_edit:"
+                                f"{order.reference}:v{order.version}"
+                            ),
+                            target_version=order.version,
+                            payload={
+                                "order_reference": order.reference,
+                                "customer_id": customer.id,
+                                "telegram_id": customer.telegram_id,
+                                "text": (
+                                    f"عنوان سفارش شما به «{order.title}» "
+                                    "به‌روزرسانی شد."
+                                ),
+                            },
+                        )
+                        pending_work_ids = [work.id]
+                        result = {
+                            **order_detail(customer, reference),
+                            "pending_work_ids": pending_work_ids,
                         }
-                    }
-                )
-            if text and not any(separator in text for separator in "_: "):
+                        MutationRetry.objects.create(
+                            customer=customer,
+                            action="edit_title",
+                            retry_key=retry_key,
+                            input=mutation_input,
+                            result=result,
+                            result_status=200,
+                            pending_work_ids=pending_work_ids,
+                        )
+                    return Response(result)
+                except IntegrityError:
+                    existing = MutationRetry.objects.filter(
+                        customer=customer,
+                        action="edit_title",
+                        retry_key=retry_key,
+                    ).first()
+                    if existing is None:
+                        raise
+                    if existing.input != mutation_input:
+                        raise RetryKeyConflict()
+                    return Response(
+                        existing.result,
+                        status=existing.result_status,
+                    )
+            if not Order.objects.filter(
+                customer=customer, reference=referenced
+            ).exists():
                 raise OrderNotFound()
-        if kind == "message":
-            text = request.data.get("text", "")
-            if text == "/start" or text.startswith("/start "):
-                token = text[len("/start "):].strip() if text.startswith("/start ") else ""
-                if token:
-                    referrals.attribute_invitation(token, customer)
-                return _menu_response()
-            if text in COMMAND_VIEWS:
-                return view_response(COMMAND_VIEWS[text], customer)
-        return Response({"message": "درخواست شما دریافت شد."})
+            return Response({"message": "درخواست شما دریافت شد."})
+        order = Order.objects.filter(
+            customer=customer, reference=text
+        ).first()
+        if order is not None:
+            return Response(
+                {
+                    "order": {
+                        "reference": order.reference,
+                        "title": order.title,
+                        "researcher_name": order.researcher_name,
+                    }
+                }
+            )
+        if text and not any(separator in text for separator in "_: "):
+            raise OrderNotFound()
+    if kind == "message":
+        text = data.get("text", "")
+        if text == "/start" or text.startswith("/start "):
+            token = text[len("/start "):].strip() if text.startswith("/start ") else ""
+            if token:
+                referrals.attribute_invitation(token, customer)
+            return _menu_response()
+        if text in COMMAND_VIEWS:
+            return view_response(COMMAND_VIEWS[text], customer)
+    return Response({"message": "درخواست شما دریافت شد."})
+
+
+class UpdateView(APIView):
+    authentication_classes = [BotCredentialsAuthentication]
+
+    def post(self, request):
+        if not isinstance(request.data, Mapping):
+            raise ParseError("request body must be a JSON object")
+        sender_id = parse_telegram_sender_id(
+            request.headers.get("X-Telegram-Sender-Id")
+        )
+        display_name = request.data.get("display_name", "")
+        update_id = _parse_update_id(request)
+        retry_key = _extract_retry_key(request)
+        customer = resolve_customer(sender_id, display_name)
+        data = request.data
+        if retry_key is not None:
+            data = dict(request.data)
+            data["retry_key"] = retry_key
+        if update_id is None:
+            return _dispatch_update(data, sender_id, customer)
+        payload = json.loads(json.dumps(dict(data)))
+        try:
+            return receive_and_process(
+                update_id, sender_id, customer, payload, _dispatch_update
+            )
+        except APIException:
+            raise
+        except Exception:
+            return Response(
+                {
+                    "reason": "temporary_failure",
+                    "action": "retry_with_same_request",
+                },
+                status=503,
+                headers={"X-Telegram-Update-Status": "failed"},
+            )

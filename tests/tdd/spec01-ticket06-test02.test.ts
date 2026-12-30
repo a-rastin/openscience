@@ -25,13 +25,14 @@ test("Editable thesis proposal title action disappears after Manager Acceptance 
     return response.json();
   };
 
-  const sendUpdate = async (body: Record<string, unknown>) => {
+  const sendUpdate = async (body: Record<string, unknown>, retryKey?: string) => {
     const response = await fetch(`${state.baseUrl}/private/v1/updates/`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${state.botApiToken}`,
         "Content-Type": "application/json",
         "X-Telegram-Sender-Id": customerId,
+        ...(retryKey ? { "Idempotency-Key": retryKey } : {}),
       },
       body: JSON.stringify({
         display_name: displayName,
@@ -126,7 +127,7 @@ test("Editable thesis proposal title action disappears after Manager Acceptance 
       kind: "callback",
       text: initialButton?.action,
       title: editedTitle,
-    });
+    }, "retry-709101-initial");
     expect(edited.status).toBe(200);
 
     const editedDetail = await openDetail();
@@ -148,7 +149,7 @@ test("Editable thesis proposal title action disappears after Manager Acceptance 
       kind: "callback",
       text: initialButton?.action,
       title: staleTitle,
-    });
+    }, "retry-709101-stale");
     expect(stale.status).toBe(409);
     expect(stale.body).toMatchObject({
       reason: expect.any(String),
@@ -193,7 +194,7 @@ test("Editable thesis proposal title action disappears after Manager Acceptance 
       kind: "callback",
       text: currentButton?.action,
       title: replayedTitle,
-    });
+    }, "retry-709101-replay");
     expect(replay.status).toBeGreaterThanOrEqual(400);
     expect(replay.status).toBeLessThan(500);
     const storedAfterReplay = await client.query(

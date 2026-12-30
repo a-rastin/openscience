@@ -7,6 +7,7 @@ export interface HarnessState {
   telegramBotToken: string;
   telegramBotUsername: string;
   telegramApiBaseUrl: string;
+  secretKey: string;
   publicChannelId: string;
   publicChannelJoinUrl: string;
   database: {
@@ -17,6 +18,7 @@ export interface HarnessState {
     password: string;
   };
   logFile: string;
+  clockFile: string;
 }
 
 export function harnessStatePath(): string {

@@ -1,0 +1,76 @@
+from django.db import models
+
+from outbox import clock
+
+
+class OutboxWork(models.Model):
+    WORK_TYPES = (
+        ("notification", "Notification"),
+        ("document_mirror", "Document mirror"),
+        ("file_release", "File release"),
+        ("refund", "Refund"),
+    )
+    STATUSES = (
+        ("pending", "Pending"),
+        ("completed", "Completed"),
+        ("uncertain", "Uncertain"),
+        ("skipped", "Skipped"),
+        ("exhausted", "Exhausted"),
+    )
+
+    work_type = models.CharField(max_length=32, choices=WORK_TYPES)
+    status = models.CharField(
+        max_length=32, choices=STATUSES, default="pending"
+    )
+    effect_key = models.CharField(max_length=255, unique=True)
+    target_version = models.PositiveIntegerField()
+    payload = models.JSONField(default=dict)
+    attempt_count = models.PositiveIntegerField(default=0)
+    next_retry_at = models.DateTimeField(default=clock.now)
+    lease_expires_at = models.DateTimeField(null=True, blank=True)
+    claim_token = models.CharField(max_length=64, null=True, blank=True)
+    failure_reason = models.CharField(max_length=64, blank=True, default="")
+    outcome = models.JSONField(null=True, blank=True)
+    completed_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        indexes = [
+            models.Index(
+                fields=["completed_at", "next_retry_at", "lease_expires_at"],
+                name="outbox_due_work_idx",
+            ),
+        ]
+
+
+class RefundPortion(models.Model):
+    STATUSES = (
+        ("pending", "Pending"),
+        ("in_flight", "In flight"),
+        ("completed", "Completed"),
+        ("uncertain", "Uncertain"),
+        ("failed", "Failed"),
+    )
+
+    work = models.ForeignKey(
+        OutboxWork,
+        on_delete=models.CASCADE,
+        related_name="refund_portions",
+    )
+    portion_key = models.CharField(max_length=255)
+    telegram_payment_charge_id = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    status = models.CharField(
+        max_length=32, choices=STATUSES, default="pending"
+    )
+    evidence = models.JSONField(null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["work", "portion_key"],
+                name="unique_refund_portion_per_work",
+            ),
+        ]

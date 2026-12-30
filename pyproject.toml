@@ -3,9 +3,12 @@ name = "openscience"
 version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
+    "celery>=5.7.0",
     "django",
+    "django-unfold>=0.113.0",
     "djangorestframework",
     "psycopg[binary]",
+    "redis>=8.2.1",
 ]
 
 [dependency-groups]
@@ -20,4 +23,5 @@ dev = [
 testpaths = ["tests/tdd"]
 python_files = ["spec*.py"]
 pythonpath = ["."]
+DJANGO_SETTINGS_MODULE = "openscience.test_settings"
 asyncio_default_fixture_loop_scope = "function"
