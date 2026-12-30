@@ -202,3 +202,7 @@
 | `spec05-ticket03-test07` | A failed audit write rolls back Discount Code issuance and edits without partial terms |
 | `spec05-ticket04-test01` | Racing intake and Wallet redemption for one 80-Star code grants exactly one Customer 80 credits |
 | `spec05-ticket04-test02` | Unknown, expired and already redeemed Discount Codes reject without credit while intake keeps answers for correction or skip |
+| `spec05-ticket04-test03` | A ledger write failure leaves the code redeemable and retries bind to one committed result per key |
+| `spec05-ticket04-test04` | Grant snapshots amount and scope while later edits or deadline passage neither change it nor reopen redemption |
+| `spec05-ticket04-test05` | Confirmed Wallet redemption shows Persian credit, refreshes balance and leaves Price Offer, Quote and installments unchanged |
+| `spec05-ticket04-test06` | Intake and Wallet redemption check membership and credit the verified sender only |
