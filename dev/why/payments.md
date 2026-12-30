@@ -94,3 +94,19 @@ Top-up attempts have no payment obligation and always expose zero applied Wallet
 **Reason:** spec-06 limits eligible Wallet credit to installments and requires a top-up to create one shop-wide grant linked to its Stars receipt, so the top-up funds externally at full amount and settles atomically with its receipt. Linking the grant to the created receipt gives the resulting credit a stable source identity for replay and later refunds, and keeping top-up outside Order obligations avoids attaching installment settlement, review, invitation-eligibility or Referral Reward consequences to a balance purchase that has no Order.
 
 **Rejected alternative:** let top-ups reserve eligible credit like installments, or settle them through a Quote/obligation and an unrelated grant source. Applying available credit would conflict with installment-only credit eligibility and reduce the external Stars purchased, while reusing Order settlement would attach review, invitation and Referral consequences to a balance top-up; an unlinked grant source would not tie granted credit back to its Stars receipt.
+
+## Final Payment settles atomically with version-bound release and linked Referral Reward
+
+**Id:** af55c6a0-c47b-4bef-b6cc-2a30e7a7f711
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-06 and spec-03 implementation decisions; ticket-05 acceptance criteria; commits 2f43de0, 5f4bd99, caf3c25, fac68dd, 61c6cbb
+**Revisit when:** Spec-09 replaces the readiness fixture or file-delivery worker, Referral Reward amounts or graph rules change, or release requests may be cancelled or rewritten after settlement
+
+Final Payment reuses the installment checkout split and fixed Quote obligation only when the Order is `ready_for_final_payment`, settles a fully credit-funded attempt directly without an invoice, and accepts verified XTR evidence independently of membership. Settlement commits the credit spend, receipt, paid obligation, settled attempt, matching case resolutions, Order `paid_awaiting_delivery`, one per-Order Referral Reward and one `file_release` outbox request keyed by `release:<order.reference>:v<version>` in a single transaction. The Reward enforces one per Order, links to its obligation and the inviter's Wallet grant, and grants 100 Stars with `source_reference=referral-reward:<order.reference>` from the persisted invitation attribution; unattributed Orders create no reward. The queued request remains pending work only and sends no file or starts no free Revision period until Spec-09's fresh access check.
+
+**Reason:** a Final Payment can race or replay under different retry keys and can settle after membership lapses, so one transaction with database uniqueness on the Order, obligation and receipt must decide all financial and fulfillment consequences together; otherwise a failure in reward or release could leave a paid Order with missing consequences or retry into duplicates. Queueing release instead of sending directly keeps access re-verification and file delivery in Spec-09, while binding the request to the Order version prevents an older settlement from releasing stale content after a later change.
+
+**Rejected alternative:** send the file from settlement or start the Revision period on payment, recompute the reward per attempt or allow multiple rewards per Order, or commit release and reward in separate transactions. Sending directly would bypass Spec-09's fresh access check and could deliver to a lapsed member while also starting the free Revision period prematurely; per-attempt or unlinked rewards could duplicate under races and lose the settlement evidence link; separate transactions could leave partial financial effects after a failure.
