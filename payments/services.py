@@ -41,6 +41,7 @@ PAYMENT_ATTEMPT_TTL = timedelta(minutes=30)
 _ASCII_DIGITS = str.maketrans(
     "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
 )
+MAX_TOP_UP_STARS = 10_000
 
 
 class InvalidTopUpAmount(ValueError):
@@ -56,10 +57,13 @@ def parse_top_up_amount(value):
         normalized = value.strip().translate(_ASCII_DIGITS)
         if not normalized or not normalized.isascii() or not normalized.isdigit():
             raise InvalidTopUpAmount()
+        normalized = normalized.lstrip("0")
+        if not normalized or len(normalized) > len(str(MAX_TOP_UP_STARS)):
+            raise InvalidTopUpAmount()
         amount = int(normalized)
     else:
         raise InvalidTopUpAmount()
-    if amount <= 0:
+    if amount <= 0 or amount > MAX_TOP_UP_STARS:
         raise InvalidTopUpAmount()
     return amount
 
