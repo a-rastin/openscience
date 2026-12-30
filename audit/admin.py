@@ -1,0 +1,39 @@
+import json
+
+from django.contrib import admin
+from unfold.admin import ModelAdmin
+
+from audit.models import ManagerAction
+
+
+@admin.register(ManagerAction)
+class ManagerActionAdmin(ModelAdmin):
+    list_display = (
+        "manager",
+        "target_type",
+        "target_id",
+        "operation",
+        "correlation_key",
+        "created_at",
+        "before_values",
+        "after_values",
+    )
+    search_fields = ("correlation_key", "target_id", "manager__username")
+    readonly_fields = tuple(field.name for field in ManagerAction._meta.fields)
+
+    @admin.display(description="Before")
+    def before_values(self, obj):
+        return json.dumps(obj.before, ensure_ascii=False, sort_keys=True)
+
+    @admin.display(description="After")
+    def after_values(self, obj):
+        return json.dumps(obj.after, ensure_ascii=False, sort_keys=True)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

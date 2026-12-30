@@ -28,6 +28,7 @@ One line per topic file; load only the topics needed.
 ## B
 
 ## C
+- [catalog.md](catalog.md): insert-only catalog seeding that preserves edits, partial uniqueness for Degree-less rate rows, and transactional versioned rate edits with read-only Manager action history.
 
 ## D
 
@@ -58,6 +59,7 @@ One line per topic file; load only the topics needed.
 - [payments.md](payments.md): charge-ID payment evidence deduplication per kind, conflict preservation and empty-identifier handling.
 
 ## Q
+- [quotes.md](quotes.md): locked selection fixing one immutable Quote with separate Deposit and Final Payment obligations across repricing, restart and Wallet changes.
 
 ## R
 - [retries.md](retries.md): mutation retry record binding and replay, access rechecks on stored results, and stable bot retry keys.

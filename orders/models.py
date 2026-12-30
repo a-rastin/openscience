@@ -14,6 +14,14 @@ class Order(models.Model):
         default="thesis_proposal",
         db_default="thesis_proposal",
     )
+    degree = models.ForeignKey(
+        "catalog.Degree",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="orders",
+    )
+    intake_completed = models.BooleanField(default=False, db_default=False)
     version = models.PositiveIntegerField(default=1, db_default=1)
     accepted_at = models.DateTimeField(null=True, blank=True)
     due_at = models.DateTimeField(null=True, blank=True)

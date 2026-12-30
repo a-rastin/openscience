@@ -7,6 +7,7 @@ PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 STATE_LABELS = {
     "intake": "در حال تکمیل اطلاعات",
+    "awaiting_selection": "در انتظار انتخاب",
     "awaiting_deposit": "در انتظار پیش‌پرداخت",
     "awaiting_review": "در انتظار بررسی",
     "accepted": "پذیرفته‌شده",
@@ -56,6 +57,10 @@ def _persian_digits(value):
     return value.translate(PERSIAN_DIGITS)
 
 
+def intake_is_complete(order):
+    return bool(order.intake_completed)
+
+
 def title_is_editable(order):
     return order.state == "awaiting_review" and order.offering == "thesis_proposal"
 
@@ -64,7 +69,11 @@ def order_detail(customer, reference):
     order = Order.objects.filter(customer=customer, reference=reference).first()
     if order is None:
         return None
-    deposit_settled = order.state not in {"intake", "awaiting_deposit"}
+    deposit_settled = order.state not in {
+        "intake",
+        "awaiting_selection",
+        "awaiting_deposit",
+    }
     final_payment_settled = order.state in {"paid_awaiting_delivery", "delivered"}
     lines = [
         "جزئیات سفارش",

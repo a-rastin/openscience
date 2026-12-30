@@ -100,3 +100,34 @@
 | `spec02-bug05-test04` | Polling transport failure keeps the poller alive and recovers |
 | `spec02-bug06-test01` | File release binds recipient and document to the Order and skips mismatches |
 | `spec02-bug07-test01` | Completed poller update states are pruned below the acknowledged offset while unfinished and later updates remain |
+| `spec03-ticket01-test01` | A member opening prices sees all six offerings in Persian with standard and Rush totals and durations |
+| `spec03-ticket01-test02` | Initial Catalog contains all fourteen rates and rejects duplicates while allowing equal prices for distinct Degrees |
+| `spec03-ticket01-test03` | Bot renders Catalog Persian prices for command and menu button |
+| `spec03-ticket01-test04` | Rerunning deployment seeding preserves a PhD thesis price edit and leaves fourteen rates |
+| `spec03-ticket03-test01` | A member presents a Price Offer only for their own completed intake while incomplete and foreign Orders stay protected |
+| `spec03-ticket03-test02` | Price Offer resolves standard and Rush from stored offering and Degree including Degree-less offerings |
+| `spec03-ticket03-test03` | Persisted Price Offer reference survives restart with Persian buttons and no Quote obligations |
+| `spec03-ticket03-test04` | Bot renders Persian Price Offer buttons for the offer and both choices |
+| `spec03-ticket04-test01` | A stale Price Offer button replaces both options with current terms for the same Order |
+| `spec03-ticket04-test02` | A stale selection keeps the Order awaiting selection and replays its replacement retry |
+| `spec03-ticket04-test03` | Selection enforces access and rejects unknown choices or mismatched references without exposing terms |
+| `spec03-ticket05-test01` | Selecting Rush fixes the Quote and creates separate unpaid Deposit and Final Payment obligations |
+| `spec03-ticket05-test02` | Selecting standard from a replacement offer preserves its 801-Star terms and splits 401 and 400 |
+| `spec03-ticket05-test03` | Repricing and restart leave a selected Quote and its obligations unchanged when the Order reopens |
+| `spec03-ticket05-test04` | Second obligation failure rolls back selection and allows retry |
+| `spec03-ticket05-test05` | Selection retries replay the original Quote while conflicting keys and distinct keys create no second Quote |
+| `spec03-ticket05-test06` | Database enforces one Quote per Order and one obligation kind per Quote |
+| `spec03-ticket05-test07` | Quote terms and obligation amounts cannot be rewritten |
+| `spec03-ticket05-test08` | Racing both selection buttons commits exactly one displayed option and its matching obligations |
+| `spec03-ticket05-test09` | Racing selection against a Manager edit either requires a fresh choice or fixes the displayed terms |
+| `spec03-ticket02-test01` | A Manager edits PhD thesis terms in the dashboard and the Persian prices view shows them after redeployment |
+| `spec03-ticket02-test02` | Only an authenticated Manager can save rates and the committed Manager action history is read-only |
+| `spec03-ticket02-test03` | A failed history write rolls back the Catalog rate edit and version |
+| `spec03-ticket02-test04` | Competing dashboard saves against one version let one advance once and show the other the latest conflict |
+| `spec03-ticket02-test05` | Invalid rate edits leave terms version and history unchanged |
+| `spec03-bug01-test01` | Order awaiting selection or deposit shows Deposit unpaid |
+| `spec03-bug02-test01` | Base price validation and database constraint require at least two Stars |
+| `spec03-bug03-test01` | Price Offers are rejected for Orders beyond awaiting selection |
+| `spec03-bug04-test01` | Quote and obligation financial fields reject bulk writes and deletion while obligation status remains updateable |
+| `spec03-bug05-test01` | Rate validation and the database reject combined Rush totals above 10,000 Stars |
+| `spec03-bug06-test01` | Manager dashboard labels Degree and Offering by their titles rather than default object reprs |

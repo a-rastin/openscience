@@ -14,10 +14,12 @@ from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
 from access.membership import require_channel_membership
 from access.models import Configuration, MutationRetry, OrderHistoryCursor
+from catalog.services import prices_view
 from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
 from outbox.services import commit_obligation
 from payments import services as payments
+from quotes import services as quotes
 from referrals import services as referrals
 
 MENU_BUTTONS = [
@@ -129,6 +131,8 @@ def _menu_response():
 def view_response(destination, customer, cursor=None):
     if destination == "order_history":
         return _order_history_response(customer, cursor)
+    if destination == "prices":
+        return Response(prices_view())
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
         terms = configuration.terms if configuration else ""
@@ -154,6 +158,39 @@ class OrderNotFound(APIException):
     def __init__(self):
         super().__init__(
             {"reason": "order_not_found", "action": "return_to_main_menu"}
+        )
+
+
+class IncompleteIntake(APIException):
+    status_code = 409
+
+    def __init__(self):
+        super().__init__(
+            {"reason": "intake_incomplete", "action": "open_order_detail"}
+        )
+
+
+class PriceOfferUnavailable(APIException):
+    status_code = 409
+
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "price_offer_unavailable",
+                "action": "return_to_main_menu",
+            }
+        )
+
+
+class InvalidSelection(APIException):
+    status_code = 400
+
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "invalid_selection",
+                "action": "return_to_main_menu",
+            }
         )
 
 
@@ -267,6 +304,14 @@ def _dispatch_update(data, sender_id, customer):
                     if referenced.startswith("order_history:"):
                         cursor = referenced.partition(":")[2]
                     return view_response("order_history", customer, cursor)
+                if referenced.startswith("price_offer:"):
+                    reference = referenced.partition(":")[2]
+                    try:
+                        return Response(
+                            quotes.price_offer_view(customer, reference)
+                        )
+                    except quotes.PriceOfferNotFound:
+                        raise OrderNotFound()
                 if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
                     return view_response(referenced, customer)
                 raise OrderNotFound()
@@ -286,6 +331,44 @@ def _dispatch_update(data, sender_id, customer):
                 if detail is None:
                     raise OrderNotFound()
                 return Response(detail)
+            if action == "price_offer":
+                try:
+                    return Response(
+                        quotes.present_price_offer(customer, referenced)
+                    )
+                except quotes.IntakeIncomplete:
+                    raise IncompleteIntake()
+                except (quotes.RateUnavailable, quotes.SelectionUnavailable):
+                    raise PriceOfferUnavailable()
+                except quotes.PriceOfferNotFound:
+                    raise OrderNotFound()
+            if action == "select":
+                reference, choice_separator, choice = referenced.partition(":")
+                if not choice_separator:
+                    raise InvalidSelection()
+                try:
+                    return Response(
+                        quotes.select_price_offer(
+                            customer,
+                            reference,
+                            choice,
+                            order_reference=data.get("order_reference"),
+                            price_offer_reference=data.get(
+                                "price_offer_reference"
+                            ),
+                            retry_key=data.get("retry_key"),
+                        )
+                    )
+                except quotes.InvalidSelection:
+                    raise InvalidSelection()
+                except quotes.RetryKeyConflict:
+                    raise RetryKeyConflict()
+                except quotes.SelectionUnavailable:
+                    raise PriceOfferUnavailable()
+                except quotes.RateUnavailable:
+                    raise PriceOfferUnavailable()
+                except quotes.PriceOfferNotFound:
+                    raise OrderNotFound()
             if action == "edit_title":
                 reference, version_separator, version_text = (
                     referenced.partition(":")
