@@ -222,3 +222,4 @@
 | `spec05-ticket07-test04` | Reversal after Discount Code deadline restores original grants and replays without extra credit |
 | `spec05-ticket07-test05` | Restored credit keeps scope and leaves Quote and installment amounts fixed |
 | `spec06-ticket01-test01` | Starting a Rush Deposit shows the Persian funding breakdown and issues a 325 XTR invoice with a unique payload |
+| `spec06-ticket01-test02` | Pre-checkout matches the active invoice and approves once while keeping the obligation unpaid without spending |
