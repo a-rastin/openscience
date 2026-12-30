@@ -52,9 +52,9 @@ test("Pre-checkout is routed synchronously while an earlier update for the same 
       `INSERT INTO payments_paymentattempt
          (customer_id, purpose, reference, invoice_payload, amount_due,
           credit_applied, external_amount, currency, status, expires_at,
-          created_at, updated_at)
+          approval_identity, created_at, updated_at)
        VALUES ($1, 'deposit', $2, $3, 425, 0, 425, 'XTR', 'active',
-               now() + interval '30 minutes', now(), now())`,
+               now() + interval '30 minutes', '', now(), now())`,
       [customer.rows[0].id, "attempt-820106", "opaque-payload-820106"],
     );
 
