@@ -91,3 +91,4 @@
 | `spec02-ticket07-test05` | Refund evidence closes completed portions without another call and only confirmed failure reopens an unresolved portion |
 | `spec02-bug01-test01` | Refund portion is durably in flight before the Telegram refund call |
 | `spec02-bug01-test02` | An expired claim with an in-flight refund enters reconciliation without another Telegram call |
+| `spec02-bug02-test01` | Same-customer updates submit in order while another customer is not blocked |
