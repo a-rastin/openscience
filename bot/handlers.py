@@ -69,6 +69,13 @@ _ERROR_MESSAGES = {
     "channel_membership_required": "برای استفاده از ربات ابتدا عضو کانال عمومی شوید.",
     "membership_check_unavailable": "امکان بررسی عضویت کانال وجود ندارد. لطفاً دوباره تلاش کنید.",
     "private_chat_required": PRIVATE_CHAT_PROMPT,
+    "draft_not_found": "فرم سفارش مورد نظر پیدا نشد.",
+    "intake_in_progress": "شما یک فرم ناتمام دارید. ابتدا آن را تکمیل یا لغو کنید.",
+    "invalid_offering": "خدمت انتخاب‌شده معتبر نیست.",
+    "invalid_intake_action": "درخواست فرم سفارش معتبر نیست.",
+    "invalid_answer": "پاسخ وارد شده معتبر نیست.",
+    "intake_version_conflict": "فرم سفارش تغییر کرده است. لطفاً نسخه به‌روز را ادامه دهید.",
+    "intake_step_mismatch": "این مرحله از فرم معتبر نیست. لطفاً از مرحله فعلی ادامه دهید.",
 }
 _DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
 
@@ -142,6 +149,12 @@ def _render(
                 f"(نسخه {_persian_digits(order['version'])}). "
                 "لطفاً نسخه به‌روز را باز کنید."
             )
+        question = result.get("question")
+        if (
+            isinstance(question, dict)
+            and isinstance(question.get("prompt"), str)
+        ):
+            message = f"{message}\n{question['prompt']}"
     else:
         message = result.get("message") or _DEFAULT_ERROR_MESSAGE
     rows: list[list[InlineKeyboardButton]] = []
@@ -161,6 +174,22 @@ def _render(
                     )
                 ]
             )
+        state_buttons = result.get("buttons")
+        if isinstance(state_buttons, list):
+            for state_button in state_buttons:
+                if (
+                    isinstance(state_button, dict)
+                    and isinstance(state_button.get("text"), str)
+                    and isinstance(state_button.get("action"), str)
+                ):
+                    rows.append(
+                        [
+                            InlineKeyboardButton(
+                                text=state_button["text"],
+                                callback_data=state_button["action"],
+                            )
+                        ]
+                    )
         if result.get("join_url"):
             rows.append(
                 [
