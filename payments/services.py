@@ -174,6 +174,18 @@ def start_deposit(customer, order_reference):
         if obligation is None:
             raise QuoteMissing()
         if obligation.status != "unpaid":
+            settled = (
+                PaymentAttempt.objects.filter(
+                    customer=locked,
+                    obligation=obligation,
+                    purpose="deposit",
+                    status="settled",
+                )
+                .order_by("-id")
+                .first()
+            )
+            if settled is not None:
+                return _order_detail_for_attempt(locked, settled)
             raise ObligationAlreadyPaid()
 
         expire_due_attempts(locked)
@@ -226,6 +238,8 @@ def start_deposit(customer, order_reference):
                 "updated_at",
             ]
         )
+        if attempt.external_amount == 0:
+            return _settle_deposit_locked(locked, attempt, obligation)
         return _checkout_view(attempt, quote, order)
 
 

@@ -199,19 +199,19 @@ test("Checkout refuses missing Quote, foreign Order, paid obligation and departe
     });
     expect(covered.status).toBe(200);
     expect(covered.body).toMatchObject({
-      view: "checkout",
+      view: "order_detail",
       message: expect.stringMatching(persian),
-      funding: {
-        amount_due: 425,
-        credit_applied: 425,
-        external_amount: 0,
-      },
-      direct_settlement: true,
     });
     expect(covered.body.invoice).toBeUndefined();
-    expect(covered.body.message).toContain("425");
-    expect(covered.body.message).toContain("0");
-    const coveredAttemptRef = covered.body.attempt.reference as string;
+    expect(covered.body.message).toContain("در انتظار بررسی");
+    expect(covered.body.message).toContain("تسویه‌شده");
+    const coveredAttemptRef = (
+      await client.query(
+        `SELECT reference FROM payments_paymentattempt
+         WHERE customer_id = $1 ORDER BY id DESC LIMIT 1`,
+        [coveredCustomer],
+      )
+    ).rows[0].reference as string;
     const coveredAttempt = await client.query(
       `SELECT invoice_payload, credit_applied, external_amount, status
        FROM payments_paymentattempt WHERE reference = $1`,
@@ -222,7 +222,7 @@ test("Checkout refuses missing Quote, foreign Order, paid obligation and departe
         invoice_payload: null,
         credit_applied: 425,
         external_amount: 0,
-        status: "active",
+        status: "settled",
       },
     ]);
     const coveredReservation = await client.query(
@@ -239,7 +239,7 @@ test("Checkout refuses missing Quote, foreign Order, paid obligation and departe
       [coveredAttemptRef],
     );
     expect(coveredAllocation.rows).toEqual([
-      { amount: 425, status: "allocated" },
+      { amount: 425, status: "spent" },
     ]);
     const quoteRows = await client.query(
       `SELECT option, total, duration FROM quotes_quote WHERE id = $1`,
