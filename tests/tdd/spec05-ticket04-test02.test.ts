@@ -281,6 +281,8 @@ test("Unknown, expired and already redeemed Discount Codes are rejected without 
       `SELECT g.customer_id::int AS customer_id, g.amount
        FROM wallet_walletgrant g
        JOIN wallet_discountcoderedemption r ON r.grant_id = g.id
+       JOIN wallet_discountcode d ON d.id = r.discount_code_id
+       WHERE d.code IN ('ALREADY80', 'EXPIRED80')
        ORDER BY g.id`,
     );
     expect(grants.rows).toHaveLength(1);
@@ -288,7 +290,9 @@ test("Unknown, expired and already redeemed Discount Codes are rejected without 
     const redemptionCounts = await client.query(
       `SELECT discount_code_id::int AS discount_code_id, count(*)::int AS count
        FROM wallet_discountcoderedemption
+       WHERE discount_code_id = ANY($1::int[])
        GROUP BY discount_code_id ORDER BY discount_code_id`,
+      [[valid.rows[0].id, expired.rows[0].id]],
     );
     expect(redemptionCounts.rows).toEqual([
       { discount_code_id: valid.rows[0].id, count: 1 },
