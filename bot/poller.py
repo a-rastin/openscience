@@ -32,6 +32,7 @@ class UpdatePoller:
         self._retry_after: dict[int, float] = {}
         self._highest_received: int | None = None
         self._tasks: set[asyncio.Task] = set()
+        self._customer_locks: dict[int, asyncio.Lock] = {}
 
     def next_offset(self) -> int | None:
         unfinished = [
@@ -81,7 +82,29 @@ class UpdatePoller:
                 task.add_done_callback(self._tasks.discard)
         return updates
 
+    def _sender_id(self, update: Update) -> int | None:
+        for payload in (
+            update.message,
+            update.callback_query,
+            update.pre_checkout_query,
+        ):
+            if payload is not None and payload.from_user is not None:
+                return payload.from_user.id
+        return None
+
     async def _process(self, update: Update) -> None:
+        if update.pre_checkout_query is not None:
+            await self._process_update(update)
+            return
+        sender_id = self._sender_id(update)
+        if sender_id is None:
+            await self._process_update(update)
+            return
+        lock = self._customer_locks.setdefault(sender_id, asyncio.Lock())
+        async with lock:
+            await self._process_update(update)
+
+    async def _process_update(self, update: Update) -> None:
         update_id = update.update_id
         try:
             if update.pre_checkout_query is not None:
