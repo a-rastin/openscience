@@ -1,4 +1,30 @@
-from catalog.models import Offering
+from catalog.models import Offering, Rate
+
+
+def update_rate(
+    rate_id,
+    *,
+    base_price,
+    rush_surcharge,
+    standard_days,
+    rush_days,
+):
+    rate = Rate.objects.get(pk=rate_id)
+    rate.base_price = base_price
+    rate.rush_surcharge = rush_surcharge
+    rate.standard_days = standard_days
+    rate.rush_days = rush_days
+    rate.version += 1
+    rate.save(
+        update_fields=[
+            "base_price",
+            "rush_surcharge",
+            "standard_days",
+            "rush_days",
+            "version",
+        ]
+    )
+    return rate
 
 
 def prices_view():
