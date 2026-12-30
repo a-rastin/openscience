@@ -194,3 +194,4 @@
 | `spec05-ticket02-test08` | Deduction uses only unallocated credit and preserves existing allocations |
 | `spec05-ticket02-test09` | Two racing 60-Star deductions against 100 available let exactly one succeed and leave 40 |
 | `spec05-ticket03-test01` | A signed-in Manager issues a shop-wide 100-Star Discount Code without a deadline and reopens its terms |
+| `spec05-ticket03-test02` | Issuing a thesis-writing-only Discount Code displays its deadline in Tehran Solar Hijri time, persists UTC and survives deadline removal |
