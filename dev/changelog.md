@@ -109,6 +109,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[quotes]** Quote immutability relied only on the model `save()` override, so `QuerySet.update()`, `bulk_update()` and deletion could rewrite fixed financial terms → database triggers now reject Quote updates and deletions on PostgreSQL and SQLite. (`quotes/migrations/0003_quote_immutability_triggers.py`)
 - **[payments]** Payment Obligation immutability relied only on the model `save()` override, so `QuerySet.update()`, `bulk_update()` and deletion could rewrite fixed amounts or remove obligations → database triggers now reject financial field changes and deletion while keeping `status` transitions updateable. (`payments/migrations/0005_paymentobligation_immutability_triggers.py`)
 - **[catalog]** Individually valid base prices and Rush surcharges could combine above Telegram Stars' 10,000-Star total limit and overflow persistence → rate validation and the database Rate constraint now require `base_price + rush_surcharge <= 10,000`. (`catalog/models.py`, `catalog/services.py`, `catalog/migrations/0004_rate_rush_total_within_stars_limit.py`)
+- **[catalog]** `Degree` and `Offering` lacked `__str__()`, so the Manager rate dashboard showed labels such as `Offering object (1)` and `Degree object (3)` and risked editing the wrong rate → both models now return their `title` for display. (`catalog/models.py`)
 
 ### Security
 - **[access]** Reject missing, incorrect, and Telegram-only bot credentials with 401 before Customer creation; ignore form identity claims; sanitize errors and logs to exclude credentials, exceptions, and private paths. (`access/authentication.py`, `access/customers.py`, `openscience/exceptions.py`)
@@ -158,3 +159,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec03-bug03-test01.py` (pytest, `4 passed`); full pytest 57 passed
 - `tests/tdd/spec03-bug04-test01.py` (pytest, `3 passed`); full pytest 60 passed
 - `tests/tdd/spec03-bug05-test01.py` (pytest, `2 passed`); full pytest 62 passed
+- `tests/tdd/spec03-bug06-test01.py` (pytest, `1 passed`); full pytest 63 passed
