@@ -1,7 +1,8 @@
 import secrets
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 
+from access.models import MutationRetry
 from catalog.models import Offering, Rate
 from orders.models import Order
 from orders.services import intake_is_complete
@@ -25,6 +26,10 @@ class InvalidSelection(Exception):
 
 
 class SelectionUnavailable(Exception):
+    pass
+
+
+class RetryKeyConflict(Exception):
     pass
 
 
@@ -87,59 +92,103 @@ def select_price_offer(
     *,
     order_reference=None,
     price_offer_reference=None,
+    retry_key=None,
 ):
-    with transaction.atomic():
-        offer = (
-            PriceOffer.objects.select_related("order")
-            .filter(reference=reference, order__customer=customer)
-            .first()
-        )
-        if offer is None:
-            raise PriceOfferNotFound()
-        if (
-            order_reference is not None
-            and order_reference != offer.order.reference
-        ):
-            raise PriceOfferNotFound()
-        if (
-            price_offer_reference is not None
-            and price_offer_reference != offer.reference
-        ):
-            raise PriceOfferNotFound()
-        order = Order.objects.select_for_update().get(pk=offer.order_id)
-        if choice not in {"standard", "rush"}:
-            raise InvalidSelection()
-        if order.state != "awaiting_selection":
-            raise SelectionUnavailable()
-        if order.degree_id is not None:
-            rate = (
-                Rate.objects.select_for_update()
-                .filter(
-                    offering__key=order.offering,
-                    degree_id=order.degree_id,
+    mutation_input = {"reference": reference, "choice": choice}
+    if order_reference is not None:
+        mutation_input["order_reference"] = order_reference
+    if price_offer_reference is not None:
+        mutation_input["price_offer_reference"] = price_offer_reference
+    try:
+        with transaction.atomic():
+            offer = (
+                PriceOffer.objects.select_related("order")
+                .filter(reference=reference, order__customer=customer)
+                .first()
+            )
+            if offer is None:
+                raise PriceOfferNotFound()
+            if (
+                order_reference is not None
+                and order_reference != offer.order.reference
+            ):
+                raise PriceOfferNotFound()
+            if (
+                price_offer_reference is not None
+                and price_offer_reference != offer.reference
+            ):
+                raise PriceOfferNotFound()
+            order = Order.objects.select_for_update().get(pk=offer.order_id)
+            if retry_key is not None:
+                existing = MutationRetry.objects.filter(
+                    customer=customer,
+                    action="select_price_offer",
+                    retry_key=retry_key,
+                ).first()
+                if existing is not None:
+                    if existing.input != mutation_input:
+                        raise RetryKeyConflict()
+                    return existing.result
+            if choice not in {"standard", "rush"}:
+                raise InvalidSelection()
+            if order.state != "awaiting_selection":
+                raise SelectionUnavailable()
+            if order.degree_id is not None:
+                rate = (
+                    Rate.objects.select_for_update()
+                    .filter(
+                        offering__key=order.offering,
+                        degree_id=order.degree_id,
+                    )
+                    .first()
                 )
-                .first()
-            )
-        else:
-            rate = (
-                Rate.objects.select_for_update()
-                .filter(offering__key=order.offering, degree__isnull=True)
-                .first()
-            )
-        if rate is None:
-            raise RateUnavailable()
-        current = _current_terms(rate)
-        if any(
-            getattr(offer, field) != current[field]
-            for field in CURRENT_TERMS_FIELDS
-        ):
-            replacement = PriceOffer.objects.create(
-                order=order,
-                reference=secrets.token_urlsafe(16),
-                **current,
-            )
-            return price_offer_view(customer, replacement.reference)
-        return {"message": "درخواست شما دریافت شد."}
+            else:
+                rate = (
+                    Rate.objects.select_for_update()
+                    .filter(
+                        offering__key=order.offering,
+                        degree__isnull=True,
+                    )
+                    .first()
+                )
+            if rate is None:
+                raise RateUnavailable()
+            current = _current_terms(rate)
+            if any(
+                getattr(offer, field) != current[field]
+                for field in CURRENT_TERMS_FIELDS
+            ):
+                replacement = PriceOffer.objects.create(
+                    order=order,
+                    reference=secrets.token_urlsafe(16),
+                    **current,
+                )
+                result = price_offer_view(customer, replacement.reference)
+                if retry_key is not None:
+                    MutationRetry.objects.create(
+                        customer=customer,
+                        action="select_price_offer",
+                        retry_key=retry_key,
+                        input=mutation_input,
+                        result=result,
+                        result_status=200,
+                        pending_work_ids=[],
+                    )
+                return result
+            return {"message": "درخواست شما دریافت شد."}
+    except IntegrityError:
+        if retry_key is None:
+            raise
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="select_price_offer",
+            retry_key=retry_key,
+        ).first()
+        if existing is None:
+            raise
+        if existing.input != mutation_input:
+            raise RetryKeyConflict()
+        return existing.result
 
 
 def price_offer_view(customer, reference):

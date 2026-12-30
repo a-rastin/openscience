@@ -356,10 +356,13 @@ def _dispatch_update(data, sender_id, customer):
                             price_offer_reference=data.get(
                                 "price_offer_reference"
                             ),
+                            retry_key=data.get("retry_key"),
                         )
                     )
                 except quotes.InvalidSelection:
                     raise InvalidSelection()
+                except quotes.RetryKeyConflict:
+                    raise RetryKeyConflict()
                 except quotes.SelectionUnavailable:
                     raise PriceOfferUnavailable()
                 except quotes.RateUnavailable:
