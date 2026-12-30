@@ -92,3 +92,4 @@
 | `spec02-bug01-test01` | Refund portion is durably in flight before the Telegram refund call |
 | `spec02-bug01-test02` | An expired claim with an in-flight refund enters reconciliation without another Telegram call |
 | `spec02-bug02-test01` | Same-customer updates submit in order while another customer is not blocked |
+| `spec02-bug03-test01` | Conflicting update receipt replays return 409 and preserve the original receipt |
