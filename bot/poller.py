@@ -51,6 +51,7 @@ class UpdatePoller:
         self.allowed_updates = allowed_updates
         self._states: dict[int, str] = {}
         self._retry_after: dict[int, float] = {}
+        self._pending_deliveries: dict[int, object] = {}
         self._highest_received: int | None = None
         self._tasks: set[asyncio.Task] = set()
         self._customer_locks: dict[int, asyncio.Lock] = {}
@@ -127,6 +128,10 @@ class UpdatePoller:
 
     async def _process_update(self, update: Update) -> None:
         update_id = update.update_id
+        pending_delivery = self._pending_deliveries.get(update_id)
+        if pending_delivery is not None:
+            await self._run_pending_delivery(update_id, pending_delivery)
+            return
         try:
             if update.pre_checkout_query is not None:
                 result = await handle_pre_checkout_query(
@@ -143,11 +148,7 @@ class UpdatePoller:
             else:
                 result = None
         except DeliveryError as exc:
-            if isinstance(exc.cause, _PERMANENT_TELEGRAM_ERRORS):
-                self._record_permanent_delivery_failure(update_id, exc.cause)
-                self._complete(update_id)
-            else:
-                self._schedule_retry(update_id)
+            self._handle_delivery_failure(update_id, exc.cause, exc.retry)
             return
         except Exception:
             self._schedule_retry(update_id)
@@ -158,9 +159,28 @@ class UpdatePoller:
         else:
             self._complete(update_id)
 
+    async def _run_pending_delivery(self, update_id: int, retry) -> None:
+        try:
+            await retry()
+        except Exception as exc:
+            self._handle_delivery_failure(update_id, exc, retry)
+            return
+        self._complete(update_id)
+
+    def _handle_delivery_failure(
+        self, update_id: int, cause: Exception, retry
+    ) -> None:
+        if isinstance(cause, _PERMANENT_TELEGRAM_ERRORS):
+            self._record_permanent_delivery_failure(update_id, cause)
+            self._complete(update_id)
+            return
+        self._pending_deliveries[update_id] = retry
+        self._schedule_retry(update_id)
+
     def _complete(self, update_id: int) -> None:
         self._states[update_id] = "completed"
         self._retry_after.pop(update_id, None)
+        self._pending_deliveries.pop(update_id, None)
 
     def _record_permanent_delivery_failure(
         self, update_id: int, cause: Exception
