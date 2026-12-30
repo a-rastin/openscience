@@ -321,13 +321,18 @@ def _top_up_checkout_view(attempt):
     }
 
 
+def _release_reserved_credit(customer, attempt):
+    if attempt.purpose in {"deposit", "final_payment"}:
+        release_installment_credit(customer, attempt.reference)
+
+
 def _expire_locked(customer, attempt):
     if (
         attempt.status != "active"
         or attempt.approved_at is not None
     ):
         return attempt
-    release_installment_credit(customer, attempt.reference)
+    _release_reserved_credit(customer, attempt)
     attempt.status = "expired"
     attempt.save(update_fields=["status", "updated_at"])
     return attempt
@@ -500,7 +505,7 @@ def cancel_attempt(customer, attempt_reference):
             return attempt
         if attempt.status != "active" or attempt.approved_at is not None:
             raise AttemptAlreadyApproved()
-        release_installment_credit(locked, attempt.reference)
+        _release_reserved_credit(locked, attempt)
         attempt.status = "cancelled"
         attempt.save(update_fields=["status", "updated_at"])
         return attempt
