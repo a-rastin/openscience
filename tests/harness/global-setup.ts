@@ -144,6 +144,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   const telegramCalls: Array<{ chatId: string; userId: string }> = [];
   const telegramMessages: Array<{ chatId: string; text: string }> = [];
   const telegramDocuments: Array<{ chatId: string; document: string }> = [];
+  const telegramFiles = new Map<string, Buffer>();
   const telegramRefunds: Array<{
     userId: string;
     telegramPaymentChargeId: string;
@@ -231,6 +232,10 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramCalls.length = 0;
             telegramMessages.length = 0;
             telegramDocuments.length = 0;
+            telegramFiles.clear();
+            for (const [id, content] of Object.entries(payload.files ?? {})) {
+              telegramFiles.set(id, Buffer.from(String(content), "base64"));
+            }
             telegramRefunds.length = 0;
             celeryQueue.length = 0;
             queueUnavailable = false;
@@ -304,6 +309,20 @@ export default async function setup(): Promise<() => Promise<void>> {
           }
           celeryQueue.push(payload);
           send(200, { ok: true });
+          return;
+        }
+        if (url.pathname === `/bot${telegramBotToken}/getFile`) {
+          const { file_id } = await readRequestBody(request);
+          const id = String(file_id);
+          const file = telegramFiles.get(id);
+          if (!file) send(400, { ok: false });
+          else send(200, { ok: true, result: { file_path: id, file_size: file.length } });
+          return;
+        }
+        if (url.pathname.startsWith(`/file/bot${telegramBotToken}/`)) {
+          const file = telegramFiles.get(url.pathname.split("/").at(-1) ?? "");
+          if (!file) send(404, { ok: false });
+          else response.writeHead(200, { "Content-Length": file.length }).end(file);
           return;
         }
         if (url.pathname.endsWith("/sendMessage")) {
@@ -526,6 +545,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       TELEGRAM_BOT_TOKEN: telegramBotToken,
       TELEGRAM_BOT_USERNAME: telegramBotUsername,
       TELEGRAM_API_BASE_URL: telegramApiBaseUrl,
+      PRIVATE_DOCUMENT_ROOT: join(tempDir, "private-documents"),
       PUBLIC_CHANNEL_ID: publicChannelId,
       PUBLIC_CHANNEL_JOIN_URL: publicChannelJoinUrl,
       DB_NAME: database.name,

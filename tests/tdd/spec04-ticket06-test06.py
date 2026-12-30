@@ -130,7 +130,7 @@ class RealThesisBackend:
                     ],
                 }
             return await self._answer_message(
-                customer, text, (evidence or {}).get("file_reference")
+                customer, text, (evidence or {}).get("telegram_document", {}).get("file_id")
             )
         if kind == "callback":
             if text == "view:shop":

@@ -100,7 +100,7 @@ class RealEditingBackend:
                         {"text": "فروشگاه", "action": "view:shop"},
                     ],
                 }
-            file_reference = (evidence or {}).get("file_reference")
+            file_reference = (evidence or {}).get("telegram_document", {}).get("file_id")
             if text or file_reference:
                 from orders.intake import answer_active_intake
 

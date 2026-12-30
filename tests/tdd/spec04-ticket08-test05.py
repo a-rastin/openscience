@@ -179,7 +179,8 @@ class RealOptionalIntakeBackend:
                         {"text": "فروشگاه", "action": "view:shop"},
                     ],
                 }
-            file_reference = (evidence or {}).get("file_reference")
+            attachment = (evidence or {}).get("telegram_document")
+            file_reference = attachment.get("file_id", "unsupported") if attachment is not None else None
             try:
                 return await sync_to_async(answer_active_intake)(
                     customer,

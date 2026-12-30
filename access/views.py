@@ -328,9 +328,10 @@ def _require_retry_key(data):
 
 
 def _intake_state_error(state, reason):
+    conflict = reason in {"intake_version_conflict", "intake_step_mismatch"}
     return Response(
         {**state, "reason": reason, "action": "resume_intake"},
-        status=400 if reason == "invalid_answer" else 409,
+        status=409 if conflict else 400,
     )
 
 
@@ -367,7 +368,7 @@ def _intake_response(operation):
             status=409,
         )
     except InvalidAnswer as exc:
-        return _intake_state_error(exc.state, "invalid_answer")
+        return _intake_state_error(exc.state, exc.reason)
     except IntakeStale as exc:
         return _intake_state_error(exc.state, "intake_version_conflict")
     except IntakeStepMismatch as exc:
@@ -681,12 +682,15 @@ def _dispatch_update(data, sender_id, customer):
             raise OrderNotFound()
     if kind == "message":
         text = data.get("text", "")
-        if text == "/start" or text.startswith("/start "):
+        telegram_document = data.get("telegram_document")
+        if telegram_document is None and (
+            text == "/start" or text.startswith("/start ")
+        ):
             token = text[len("/start "):].strip() if text.startswith("/start ") else ""
             if token:
                 referrals.attribute_invitation(token, customer)
             return _menu_response()
-        if text in COMMAND_VIEWS:
+        if telegram_document is None and text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
         candidate_retry_key = data.get("retry_key")
         has_active_intake = IntakeDraft.objects.filter(
@@ -700,21 +704,22 @@ def _dispatch_update(data, sender_id, customer):
                 retry_key=candidate_retry_key,
             ).exists()
         )
+        file_reference = data.get("file_reference") or data.get("document_reference")
         if (
-            not text.startswith("/")
-            and (text or data.get("file_reference") or data.get("document_reference"))
+            (
+                telegram_document is not None
+                or (not text.startswith("/") and (text or file_reference))
+            )
             and (has_active_intake or has_intake_replay)
         ):
             retry_key = _require_retry_key(data)
-            file_reference = data.get("file_reference") or data.get(
-                "document_reference"
-            )
             response = _intake_response(
                 lambda: answer_active_intake(
                     customer,
                     text,
                     retry_key=retry_key,
                     file_reference=file_reference,
+                    telegram_document=telegram_document,
                 )
             )
             if response is not None:

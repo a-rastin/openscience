@@ -43,6 +43,8 @@ class FileReference(models.Model):
     storage_path = models.CharField(
         max_length=1024, blank=True, default="", db_default=""
     )
+    checksum = models.CharField(max_length=64, blank=True, default="", db_default="")
+    size = models.PositiveIntegerField(null=True, blank=True)
 
 
 class IntakeDraft(models.Model):

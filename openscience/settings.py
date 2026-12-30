@@ -29,6 +29,11 @@ TELEGRAM_BOT_USERNAME = _validated_telegram_bot_username()
 TELEGRAM_API_BASE_URL = os.environ.get(
     "TELEGRAM_API_BASE_URL", "https://api.telegram.org"
 )
+PRIVATE_DOCUMENT_ROOT = Path(
+    os.environ.get(
+        "PRIVATE_DOCUMENT_ROOT", Path.home() / ".local/share/openscience/private-documents"
+    )
+).resolve()
 PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 PUBLIC_CHANNEL_JOIN_URL = os.environ.get("PUBLIC_CHANNEL_JOIN_URL", "")
 OUTBOX_LEASE_SECONDS = int(os.environ.get("OUTBOX_LEASE_SECONDS", "60"))

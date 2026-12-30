@@ -9,8 +9,8 @@ from aiogram import Bot
 from aiogram.methods import SendMessage
 from aiogram.types import Message
 from asgiref.sync import sync_to_async
+from django.test import Client
 
-from bot.backend import HttpBackend
 from bot.handlers import handle_message
 
 PDF = b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n"
@@ -54,20 +54,38 @@ def telegram(settings):
 
 
 @pytest.mark.asyncio
-@pytest.mark.django_db(transaction=True)
+@pytest.mark.django_db
 async def test_telegram_document_registers_private_reference_and_advances_order(
-    live_server, settings, tmp_path, telegram, monkeypatch
+    settings, tmp_path, telegram, monkeypatch
 ):
     from orders.models import FileReference
 
     settings.PRIVATE_DOCUMENT_ROOT = tmp_path
-    backend = HttpBackend(live_server.url, settings.BOT_API_TOKEN)
     customer_id = 940909
+
+    class DjangoBackend:
+        async def acknowledge(
+            self, sender_id, kind, text, evidence=None, *, retry_key=None
+        ):
+            response = await sync_to_async(Client().post)(
+                "/private/v1/updates/",
+                {"kind": kind, "text": text, **(evidence or {})},
+                content_type="application/json",
+                headers={
+                    "Authorization": f"Bearer {settings.BOT_API_TOKEN}",
+                    "X-Telegram-Sender-Id": str(sender_id),
+                    "Idempotency-Key": retry_key,
+                },
+            )
+            return response.json()
+
+    backend = DjangoBackend()
     started = await backend.acknowledge(
-        customer_id, "callback", "intake:start:proposal_editing"
+        customer_id, "callback", "intake:start:proposal_editing", retry_key="start-order"
     )
     assert started["draft"]["step"] == "proposal"
-    assert not await FileReference.objects.aexists()
+    order_reference = started["draft"]["reference"]
+    assert not await FileReference.objects.filter(order__reference=order_reference).aexists()
 
     async def send_message(bot, method, timeout=None):
         assert isinstance(method, SendMessage)
@@ -75,27 +93,42 @@ async def test_telegram_document_registers_private_reference_and_advances_order(
 
     async with Bot(token="940000:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA") as bot:
         monkeypatch.setattr(bot.session, "make_request", send_message)
-        message = Message.model_validate(
-            {
-                "message_id": 1,
-                "date": datetime.datetime.now(datetime.UTC),
-                "chat": {"id": customer_id, "type": "private"},
-                "from": {"id": customer_id, "is_bot": False, "first_name": "مشتری"},
-                "document": {
-                    "file_id": "telegram-file",
-                    "file_unique_id": "telegram-unique-file",
-                    "file_size": len(PDF),
-                },
-            },
-            context={"bot": bot},
-        )
-        result = await handle_message(message, backend)
 
-    assert result["draft"]["step"] == "comments", result
+        def document_message(message_id, caption=None):
+            return Message.model_validate(
+                {
+                    "message_id": message_id,
+                    "date": datetime.datetime.now(datetime.UTC),
+                    "chat": {"id": customer_id, "type": "private"},
+                    "from": {"id": customer_id, "is_bot": False, "first_name": "مشتری"},
+                    "document": {
+                        "file_id": "telegram-file",
+                        "file_unique_id": "telegram-unique-file",
+                        "file_size": len(PDF),
+                    },
+                    "caption": caption,
+                },
+                context={"bot": bot},
+            )
+
+        original = await handle_message(document_message(1), backend, update_id=1)
+        assert original["draft"]["step"] == "comments", original
+        comments = await handle_message(
+            document_message(2, "اصلاحات نهایی"), backend, update_id=2
+        )
+
+    assert comments["draft"]["step"] == "instructions", comments
     document = await FileReference.objects.aget(
-        order__reference=started["draft"]["reference"], purpose="proposal"
+        order__reference=order_reference, purpose="proposal"
+    )
+    comments_file = await FileReference.objects.aget(
+        order__reference=order_reference, purpose="comments"
     )
     assert document.available
     assert document.reference != "telegram-file"
-    assert result["draft"]["answers"]["proposal"] == document.reference
+    assert comments["draft"]["answers"] == {
+        "proposal": document.reference,
+        "comments": "اصلاحات نهایی",
+        "comments_file": comments_file.reference,
+    }
     assert await sync_to_async(Path(document.storage_path).read_bytes)() == PDF

@@ -11,6 +11,7 @@ from access.models import (
     MutationRetry,
 )
 from catalog.models import Degree, Offering
+from orders.documents import DocumentError, register_telegram_document
 from orders.models import (
     FileReference,
     IntakeAnswer,
@@ -185,8 +186,9 @@ class IntakeInProgress(Exception):
 
 
 class InvalidAnswer(Exception):
-    def __init__(self, state):
+    def __init__(self, state, reason="invalid_answer"):
         self.state = state
+        self.reason = reason
 
 
 class IntakeStale(Exception):
@@ -661,6 +663,7 @@ def answer_intake(
     *,
     retry_key,
     file_reference=None,
+    telegram_document=None,
 ):
     mutation_input = {
         "reference": reference,
@@ -669,6 +672,8 @@ def answer_intake(
         "answer": answer,
         "file_reference": file_reference,
     }
+    if telegram_document is not None:
+        mutation_input["telegram_document"] = telegram_document
     try:
         with transaction.atomic():
             _lock_customer(customer)
@@ -688,6 +693,17 @@ def answer_intake(
                 raise IntakeStale(intake_view(draft))
             if draft.current_step != step:
                 raise IntakeStepMismatch(intake_view(draft))
+            if telegram_document is not None:
+                if file_reference is not None or STEP_DEFS[step]["kind"] not in {
+                    "file", "comments"
+                }:
+                    raise InvalidAnswer(intake_view(draft))
+                try:
+                    file_reference = register_telegram_document(
+                        draft.order, step, telegram_document, retry_key=retry_key
+                    )
+                except DocumentError as exc:
+                    raise InvalidAnswer(intake_view(draft), str(exc)) from None
             try:
                 value = _validate_answer(
                     draft, step, answer, file_reference=file_reference
@@ -926,25 +942,27 @@ def discard_intake(customer, reference, version, *, retry_key):
 
 
 def answer_active_intake(
-    customer, text, *, retry_key, file_reference=None
+    customer, text, *, retry_key, file_reference=None, telegram_document=None
 ):
     draft = IntakeDraft.objects.filter(
         customer=customer, status="active"
     ).first()
-    if draft is None:
+    if draft is None or telegram_document is not None:
         existing = MutationRetry.objects.filter(
             customer=customer,
             action="intake_answer",
             retry_key=retry_key,
         ).first()
-        if existing is None:
+        if existing is not None:
+            if (
+                existing.input.get("answer") != text
+                or existing.input.get("file_reference") != file_reference
+                or existing.input.get("telegram_document") != telegram_document
+            ):
+                raise IntakeRetryConflict()
+            return existing.result
+        if draft is None:
             return None
-        if (
-            existing.input.get("answer") != text
-            or existing.input.get("file_reference") != file_reference
-        ):
-            raise IntakeRetryConflict()
-        return existing.result
     return answer_intake(
         customer,
         draft.reference,
@@ -953,4 +971,5 @@ def answer_active_intake(
         text,
         retry_key=retry_key,
         file_reference=file_reference,
+        telegram_document=telegram_document,
     )

@@ -74,6 +74,9 @@ _ERROR_MESSAGES = {
     "invalid_offering": "خدمت انتخاب‌شده معتبر نیست.",
     "invalid_intake_action": "درخواست فرم سفارش معتبر نیست.",
     "invalid_answer": "پاسخ وارد شده معتبر نیست.",
+    "document_too_large": "حجم فایل بیشتر از ۲۰ مگابایت است. لطفاً فایل کوچک‌تری بفرستید.",
+    "invalid_document": "فایل معتبر نیست. لطفاً سند دیگری بفرستید.",
+    "document_unavailable": "دریافت فایل ممکن نشد. لطفاً فایل را دوباره بفرستید.",
     "intake_version_conflict": "فرم سفارش تغییر کرده است. لطفاً نسخه به‌روز را ادامه دهید.",
     "intake_step_mismatch": "این مرحله از فرم معتبر نیست. لطفاً از مرحله فعلی ادامه دهید.",
     "discount_code_rejected": "کد تخفیف پذیرفته نشد. لطفاً دوباره تلاش کنید یا این مرحله را رد کنید.",
@@ -332,24 +335,17 @@ async def handle_message(
     else:
         evidence = None
         text = message.text or ""
-        attachment = message.document
-        if attachment is None and message.photo:
-            attachment = message.photo[-1]
-        if attachment is None:
-            for attribute in (
-                "audio",
-                "video",
-                "voice",
-                "video_note",
-                "animation",
-                "sticker",
-            ):
-                candidate = getattr(message, attribute, None)
-                if candidate is not None:
-                    attachment = candidate
-                    break
-        if attachment is not None:
-            evidence = {"file_reference": attachment.file_id}
+        if message.document is not None:
+            evidence = {"telegram_document": {
+                "file_id": message.document.file_id,
+                "file_size": message.document.file_size,
+            }}
+        elif message.photo or any(
+            getattr(message, attribute) is not None
+            for attribute in ("audio", "video", "voice", "video_note", "animation", "sticker")
+        ):
+            evidence = {"telegram_document": {}}
+        if evidence is not None:
             text = message.caption or ""
         acknowledgement = await _acknowledge(
             backend,
