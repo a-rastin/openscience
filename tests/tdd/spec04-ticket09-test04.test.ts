@@ -201,7 +201,7 @@ test("Resuming a completed form after cache loss allows Rush selection while a n
     expect(fresh.body.draft.reference).not.toBe(reference);
 
     const afterFresh = await client.query(
-      `SELECT o.state,
+      `SELECT o.id::int AS order_id, o.state,
               (SELECT count(*)::int FROM quotes_quote q
                WHERE q.order_id = o.id) AS quotes,
               (SELECT count(*)::int FROM orders_intakeanswer a

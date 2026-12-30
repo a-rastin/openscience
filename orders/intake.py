@@ -387,12 +387,41 @@ def start_intake(customer, offering_key, *, retry_key):
 
 
 def resume_intake(customer, reference):
-    draft = IntakeDraft.objects.filter(
-        reference=reference, customer=customer, status="active"
-    ).first()
-    if draft is None:
+    draft = (
+        IntakeDraft.objects.select_related("order")
+        .filter(reference=reference, customer=customer)
+        .first()
+    )
+    if draft is None or draft.status == "discarded":
         raise IntakeNotFound()
-    return intake_view(draft)
+    if draft.status == "active":
+        return intake_view(draft)
+    if draft.status != "completed":
+        raise IntakeNotFound()
+    from quotes import services as quotes_services
+
+    offer = draft.order.price_offers.order_by("-id").first()
+    if offer is not None:
+        result = quotes_services.price_offer_view(customer, offer.reference)
+    else:
+        result = quotes_services.present_price_offer(
+            customer, draft.reference
+        )
+    result = dict(result)
+    result["message"] = (
+        f"فرم سفارش تکمیل شد.\n\n{result['message']}"
+    )
+    result["draft"] = {
+        "reference": draft.reference,
+        "offering": draft.offering,
+        "step": draft.current_step,
+        "version": draft.version,
+        "answers": {
+            item.field: item.value
+            for item in draft.answers.order_by("field")
+        },
+    }
+    return result
 
 
 def _next_step(draft, step, value=None):
