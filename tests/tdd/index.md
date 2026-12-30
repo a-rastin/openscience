@@ -265,3 +265,7 @@
 | `spec07-ticket03-test03` | Racing both invitations against an external first Deposit settles once and keeps only the winning outcome |
 | `spec07-ticket03-test04` | Racing both invitations against a fully Wallet-funded first Deposit settles once and keeps only the winning outcome |
 | `spec07-ticket03-test05` | Refunding the first Deposit keeps the original cutoff and blocks new links after restart |
+| `spec07-ticket04-test01` | A real invitation before Deposits earns 200 Stars from two Final Payments and shows in Persian statistics |
+| `spec07-ticket04-test02` | Referral Rewards link each Order to its Final Payment and distinct grant while strangers and indirect inviters earn nothing |
+| `spec07-ticket04-test03` | Racing and replaying both Final Payment modes keeps one reward per Order and rolls back a failed reward write |
+| `spec07-ticket04-test04` | Link opening, Deposit settlement, top-up, paid Revision and redelivery add no Referral Rewards |
