@@ -149,6 +149,7 @@
 | `spec04-ticket03-test01` | Research proposal asks university, project title and study type with ten choices while rejecting an unknown choice |
 | `spec04-ticket03-test02` | Research proposal requires a main researcher even when other names are supplied and a blank answer preserves the title and study type |
 | `spec04-ticket03-test03` | Other researchers can be supplied or skipped after resume and the researcher names stay with the owning Customer |
+| `spec04-ticket03-test04` | Persian research project conversation shows ten choices and a skip control for other researchers |
 | `spec04-ticket02-test01` | Thesis proposal intake asks required questions in order, keeps missing values on the same question and saves the title |
 | `spec04-ticket02-test02` | All five Degrees keep an unfamiliar Major and preserve the chosen Degree when base prices match |
 | `spec04-ticket02-test03` | Thesis proposal offers all ten study types, accepts the unknown choice and rejects unlisted choices without losing the title |
