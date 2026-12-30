@@ -143,9 +143,12 @@
 | `spec04-ticket05-test01` | Paper intake completes for a thesis or research project source using only its chosen file |
 | `spec04-ticket05-test02` | Unsupported paper source choice, plain text and missing upload leave the source step incomplete |
 | `spec04-ticket05-test03` | Unavailable, wrong-purpose, foreign Customer and foreign Order source references are rejected before an eligible retry succeeds |
+| `spec04-ticket05-test04` | Restart keeps the chosen paper source type and private reference while replies omit the private storage path |
+| `spec04-ticket05-test05` | Persian paper conversation renders both source choices and upload prompts while rejecting plain text |
 | `spec04-ticket04-test01` | Proposal editing requires an available proposal reference for its own Order before asking for comments |
 | `spec04-ticket04-test02` | Thesis editing requires an available thesis reference before accepting a comments file alone |
 | `spec04-ticket04-test03` | Both editing offerings accept text alone, file alone or both and reject empty comments while keeping the original |
+| `spec04-ticket04-test04` | Persian editing conversation accepts document upload and comments |
 | `spec04-ticket03-test01` | Research proposal asks university, project title and study type with ten choices while rejecting an unknown choice |
 | `spec04-ticket03-test02` | Research proposal requires a main researcher even when other names are supplied and a blank answer preserves the title and study type |
 | `spec04-ticket03-test03` | Other researchers can be supplied or skipped after resume and the researcher names stay with the owning Customer |
@@ -154,5 +157,6 @@
 | `spec04-ticket02-test02` | All five Degrees keep an unfamiliar Major and preserve the chosen Degree when base prices match |
 | `spec04-ticket02-test03` | Thesis proposal offers all ten study types, accepts the unknown choice and rejects unlisted choices without losing the title |
 | `spec04-ticket02-test04` | Thesis proposal accepts one or more supervisors and resumes student and supervisors before advisors are supplied or skipped |
+| `spec04-ticket02-test05` | Persian thesis proposal conversation renders ordered questions, ten study types and the advisors skip control |
 | `spec04-ticket06-test02` | Thesis proposal upload rejects missing, unavailable, wrong-purpose and foreign references then resumes at proposal |
 | `spec04-ticket06-test03` | Thesis findings yes requires a findings file, skips data and completes without consent or optional questions |
