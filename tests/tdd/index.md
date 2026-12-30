@@ -250,3 +250,4 @@
 | `spec06-ticket06-test02` | Revision fee checkout rejects free settled inaccessible and mismatched requests and shares the active attempt guard |
 | `spec06-ticket06-test03` | Revision fee approval stays unpaid and verified success settles fee and receipt atomically without confirmation |
 | `spec06-ticket06-test04` | Revision fee replay changes nothing and a distinct charge enters reconciliation without other payment effects |
+| `spec07-ticket01-test01` | Concurrent first requests and a restart keep one stable configured invitation link per Customer |
