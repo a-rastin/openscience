@@ -82,6 +82,27 @@ def record_final_payment_reward(order, obligation):
     )
 
 
+def _closes_invitation_cycle(inviter_id, invited_id):
+    if inviter_id == invited_id:
+        return True
+    children = {}
+    for parent, child in Invitation.objects.values_list(
+        "inviter_id", "invited_id"
+    ):
+        children.setdefault(parent, []).append(child)
+    pending = [invited_id]
+    visited = set()
+    while pending:
+        current = pending.pop()
+        if current == inviter_id:
+            return True
+        if current in visited:
+            continue
+        visited.add(current)
+        pending.extend(children.get(current, ()))
+    return False
+
+
 def attribute_invitation(token, invited_customer):
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(
@@ -91,6 +112,8 @@ def attribute_invitation(token, invited_customer):
             return None
         link = InvitationLink.objects.filter(token=token).first()
         if link is None or link.customer_id == locked.id:
+            return None
+        if _closes_invitation_cycle(link.customer_id, locked.id):
             return None
         invitation, _ = Invitation.objects.get_or_create(
             invited=locked, defaults={"inviter_id": link.customer_id}
