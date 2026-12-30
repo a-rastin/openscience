@@ -338,4 +338,7 @@ def wallet_view(customer):
             "available": balance.available,
             "allocated": balance.allocated,
         },
+        "buttons": [
+            {"text": "اعمال کد تخفیف", "action": "wallet:redeem"},
+        ],
     }

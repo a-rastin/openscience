@@ -49,6 +49,46 @@ class WalletGrant(models.Model):
         ]
 
 
+class DiscountCodeRedemption(models.Model):
+    discount_code = models.OneToOneField(
+        DiscountCode,
+        on_delete=models.PROTECT,
+        related_name="redemption",
+    )
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="discount_code_redemptions",
+    )
+    grant = models.OneToOneField(
+        WalletGrant,
+        on_delete=models.PROTECT,
+        related_name="discount_redemption",
+    )
+    idempotency_key = models.CharField(max_length=255, unique=True)
+    code = models.CharField(max_length=64)
+    amount = models.PositiveIntegerField()
+    offering_scope = models.JSONField(default=list)
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(amount__gt=0),
+                name="wallet_discount_code_redemption_amount_positive",
+            ),
+        ]
+
+
+class WalletRedemptionPrompt(models.Model):
+    customer = models.OneToOneField(
+        "access.Customer",
+        on_delete=models.CASCADE,
+        related_name="wallet_redemption_prompt",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class ImmutableLedgerQuerySet(models.QuerySet):
     def update(self, **kwargs):
         raise ValueError("Wallet ledger entries are immutable")

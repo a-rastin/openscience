@@ -36,6 +36,13 @@ from outbox.services import commit_obligation
 from payments import services as payments
 from quotes import services as quotes
 from referrals import services as referrals
+from wallet.redemptions import (
+    WalletRetryConflict,
+    begin_wallet_redemption,
+    clear_wallet_redemption_prompt,
+    has_wallet_redemption_prompt,
+    redeem_wallet_code,
+)
 from wallet.services import wallet_view
 
 MENU_BUTTONS = [
@@ -150,6 +157,7 @@ def view_response(destination, customer, cursor=None):
     if destination == "prices":
         return Response(prices_view())
     if destination == "wallet":
+        clear_wallet_redemption_prompt(customer)
         return Response(wallet_view(customer))
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
@@ -463,6 +471,10 @@ def _dispatch_update(data, sender_id, customer):
         if separator:
             if action == "intake":
                 return _intake_action(customer, referenced, data)
+            if action == "wallet":
+                if referenced == "redeem":
+                    return Response(begin_wallet_redemption(customer))
+                raise OrderNotFound()
             if action == "view":
                 if referenced == "invitations":
                     return Response(referrals.personal_invitations(customer))
@@ -708,6 +720,21 @@ def _dispatch_update(data, sender_id, customer):
             ).exists()
         )
         file_reference = data.get("file_reference") or data.get("document_reference")
+        if (
+            telegram_document is None
+            and text
+            and not text.startswith("/")
+            and not (has_active_intake or has_intake_replay)
+            and has_wallet_redemption_prompt(customer)
+        ):
+            retry_key = _require_retry_key(data)
+            try:
+                result, status = redeem_wallet_code(
+                    customer, text, retry_key=retry_key
+                )
+            except WalletRetryConflict:
+                raise RetryKeyConflict()
+            return Response(result, status=status)
         if (
             (
                 telegram_document is not None

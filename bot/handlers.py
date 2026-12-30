@@ -87,6 +87,7 @@ _DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلا
 
 _ACTION_BUTTON_LABELS = {
     "return_to_main_menu": "بازگشت به منوی اصلی",
+    "view:wallet": "کیف پول",
     "open_order_detail": "مشاهده سفارش",
     "retry_with_same_request": "تلاش دوباره",
     "check_membership": "بررسی عضویت",
@@ -141,6 +142,12 @@ def _render(
         if not isinstance(reason, str):
             reason = None
         message = _ERROR_MESSAGES.get(reason, _DEFAULT_ERROR_MESSAGE)
+        if (
+            reason == "discount_code_rejected"
+            and isinstance(result.get("message"), str)
+            and result["message"]
+        ):
+            message = result["message"]
         order = result.get("order")
         if (
             reason == "order_version_conflict"

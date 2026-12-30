@@ -167,7 +167,7 @@ test("Race two eligible Customers using the same 80-Star code through intake and
     });
 
     const redemptions = await client.query(
-      `SELECT r.customer_id, g.amount, g.offering_scope
+      `SELECT r.customer_id::int AS customer_id, g.amount, g.offering_scope
        FROM wallet_discountcoderedemption r
        JOIN wallet_walletgrant g ON g.id = r.grant_id
        WHERE r.discount_code_id = $1`,
