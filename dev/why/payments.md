@@ -47,3 +47,34 @@ Settling a Customer's first Deposit sets `Customer.first_deposit_settled_at` onc
 **Reason:** invitation attribution and first Deposit settlement race, so both operations lock the same Customer to let only one outcome commit. Persisting the cutoff separately from mutable payment and Order state makes closure monotonic: a later refund or reopening of the obligation cannot restore eligibility for a later invitation link.
 
 **Rejected alternative:** derive eligibility from the Deposit obligation status or Order state, or allow a refund to reopen attribution. Mutable payment or fulfillment changes would reopen eligibility and let a later inviter claim a Customer who already qualified before being attributed.
+
+## Uncertain approved charges stay pending and unconfirmed evidence becomes reconciliation cases
+
+**Id:** f5a1b808-e17c-4b9c-9992-918a06983b5a
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-06 implementation decisions; ticket-03 acceptance criteria; commits 44313cf, 49a573f, fcc24a5, c2a82bc
+**Revisit when:** Telegram exposes a charge-status lookup, payment purposes other than Deposits need reconciliation, or Managers gain a confirmed evidence-recording workflow
+
+When an approved attempt's charge outcome is uncertain, `mark_attempt_uncertainty` moves it from `active` to `pending`, records an `attempt_uncertain` reconciliation case with its reason and evidence references, and keeps the Wallet reservation. The partial unique active-attempt constraint covers both `active` and `pending`, and `start_deposit` refuses while either exists, so cancellation, expiry and replacement checkout cannot release or reassign the credit until verified evidence arrives. Successful payment evidence that cannot safely settle — missing charge ID, payload, payer, amount or currency mismatch, an unsupported or unapproved attempt, a conflicting replay of an accepted charge, or a distinct charge for an already-settled obligation — is recorded as an `unmatched_payment` or `conflicting_payment` case keyed by a normalized evidence fingerprint, without a receipt, spend or settlement. An identical replay adds no case. A later verified success settles the pending attempt once and resolves only its matching `attempt_uncertain` case; other pending cases remain.
+
+**Reason:** Telegram can deliver a charge result after the local request is lost, and another success can arrive under a different update or charge ID while state is uncertain. Keeping the approved attempt pending preserves the frozen reservation and prevents a cancel/expiry or new invoice from double-spending or orphaning a charge that may have succeeded, while quarantining unmatched or conflicting evidence preserves it for review without guessing whether it created a second financial effect. Deduplicating cases by evidence fingerprint makes retries and replays harmless, and resolving only matching attempt cases on verified settlement closes the uncertainty without hiding unrelated conflicts.
+
+**Rejected alternative:** treat an uncertain charge as a failure and release credit, leave the attempt active so normal cancellation or replacement checkout proceeds, drop unmatched or conflicting evidence, or overwrite the accepted receipt and settle again. Releasing or replacing the reservation could lose paid credit or charge the Customer twice; dropping evidence hides money that may have arrived; overwriting the accepted receipt or settling a second charge would produce duplicate or contradictory financial effects.
+
+## Managers see payment reconciliation cases through read-only Unfold views
+
+**Id:** f6b339e6-efd8-4cc0-b732-c1840ba0a219
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-02 read-only Manager work-list convention; spec-06 ticket-03 acceptance criteria; commits 44313cf, c2a82bc
+**Revisit when:** Managers can record verified reconciliation evidence through a controlled workflow, or role-based access beyond staff/superuser is required
+
+`PaymentObligation`, `PaymentAttempt`, `PaymentReceipt` and `PaymentReconciliationCase` are registered in the Unfold admin with add, change and delete disabled. Lists show references, statuses, safe reasons, Customer identity, purpose, amounts and evidence references derived from stored case and attempt links rather than mutating controls. Authorized Manager access is required, and raw payment payloads are not written to logs.
+
+**Reason:** Managers need to identify uncertain approved attempts and unmatched or conflicting payments without editing financial state by hand. Read-only projections keep the settlement and case-recording seams authoritative while making unresolved cases and their references visible, and disabling mutation prevents a manual status change from marking an obligation settled or triggering an automatic retry of an uncertain charge.
+
+**Rejected alternative:** allow Managers to edit attempt or obligation status, or expose raw payloads in admin or logs. Direct edits could falsely mark a paid obligation or retry a charge that already succeeded, while raw evidence and provider data can leak credentials or private payment details.
