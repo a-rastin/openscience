@@ -173,3 +173,4 @@
 | `spec04-ticket08-test03` | Supplied Discount Code is redeemed for the verified Customer through the shared action and shown without reducing Price Offer totals |
 | `spec04-ticket08-test04` | Rejected codes allow retry or skip without losing instructions and uncertain or confirmed redemptions never redeem twice |
 | `spec04-ticket08-test05` | Persian optional conversation prompts skip rejects attachments and shows redemption |
+| `spec04-ticket09-test01` | Completing a master's thesis proposal through the bot shows current standard and Rush totals with durations |
