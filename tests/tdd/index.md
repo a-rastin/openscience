@@ -236,3 +236,4 @@
 | `spec06-ticket03-test01` | An uncertain approved attempt stays pending across restart and blocks cancellation expiry and replacement checkout |
 | `spec06-ticket03-test02` | Unmatched successful payment evidence records pending reconciliation cases independently of membership without financial effects |
 | `spec06-ticket03-test03` | Conflicting payment evidence preserves the accepted receipt and settled obligation while separate conflicts add no second effect |
+| `spec06-ticket03-test04` | Later verified success settles a pending attempt once resolves its matching case and leaves unresolved conflicts with no Manager manual control |
