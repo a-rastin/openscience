@@ -40,6 +40,8 @@ _MENU_ACTIONS = {
     "سفارش\u200cهای من": "view:order_history",
     "کیف پول": "view:wallet",
     "قیمت\u200cها": "view:prices",
+    "دعوت\u200cها": "view:invitations",
+    "آمار دعوت": "view:statistics",
     "شرایط استفاده": "view:terms",
     "پشتیبانی": "view:support",
 }
