@@ -643,8 +643,17 @@ def reverse_installment_credit(customer, attempt_reference, *, retry_key):
         )
         if any(allocation.status != "spent" for allocation in allocations):
             raise AllocationConflict("cannot reverse unspent allocation")
+        reversed_allocations = set(
+            WalletLedgerEntry.objects.filter(
+                customer=locked,
+                allocation_id__in=[allocation.pk for allocation in allocations],
+                amount__gt=0,
+            ).values_list("allocation_id", flat=True)
+        )
         reversed_total = 0
         for allocation in allocations:
+            if allocation.pk in reversed_allocations:
+                continue
             WalletLedgerEntry.objects.create(
                 customer=locked,
                 grant_id=allocation.grant_id,
