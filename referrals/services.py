@@ -105,8 +105,10 @@ def _closes_invitation_cycle(inviter_id, invited_id):
 
 def attribute_invitation(token, invited_customer):
     with transaction.atomic():
-        locked = Customer.objects.select_for_update().get(
-            pk=invited_customer.pk
+        locked = next(
+            customer
+            for customer in Customer.objects.select_for_update().order_by("pk")
+            if customer.pk == invited_customer.pk
         )
         if locked.first_deposit_settled_at is not None:
             return None
