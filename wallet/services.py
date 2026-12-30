@@ -63,8 +63,6 @@ def adjust_wallet(
         or amount == 0
     ):
         raise InvalidAdjustment("amount must be a nonzero whole number of Stars")
-    if amount < 0:
-        raise InvalidAdjustment("debit adjustments are not implemented yet")
     if (
         isinstance(expected_version, bool)
         or not isinstance(expected_version, int)
@@ -87,17 +85,57 @@ def adjust_wallet(
             "allocated": before_balance.allocated,
             "wallet_version": locked.wallet_version,
         }
-        grant = WalletGrant.objects.create(
-            customer=locked,
-            source_reference=f"manager-adjustment:{correlation_key}",
-            amount=amount,
-            offering_scope=[],
-        )
-        WalletLedgerEntry.objects.create(
-            customer=locked,
-            grant=grant,
-            amount=amount,
-        )
+        if amount > 0:
+            grant = WalletGrant.objects.create(
+                customer=locked,
+                source_reference=f"manager-adjustment:{correlation_key}",
+                amount=amount,
+                offering_scope=[],
+            )
+            WalletLedgerEntry.objects.create(
+                customer=locked,
+                grant=grant,
+                amount=amount,
+            )
+        else:
+            debit = -amount
+            if before_balance.available < debit:
+                raise InsufficientCredit(
+                    "deduction exceeds available unallocated credit"
+                )
+            remaining_debit = debit
+            grants = WalletGrant.objects.select_for_update().filter(
+                customer=locked
+            ).order_by("created_at", "id")
+            for grant in grants:
+                credited = (
+                    WalletLedgerEntry.objects.filter(grant=grant).aggregate(
+                        total=Sum("amount")
+                    )["total"]
+                    or 0
+                )
+                allocated = (
+                    WalletAllocation.objects.filter(
+                        grant=grant, status="allocated"
+                    ).aggregate(total=Sum("amount"))["total"]
+                    or 0
+                )
+                unallocated = credited - allocated
+                if unallocated <= 0:
+                    continue
+                take = min(remaining_debit, unallocated)
+                WalletLedgerEntry.objects.create(
+                    customer=locked,
+                    grant=grant,
+                    amount=-take,
+                )
+                remaining_debit -= take
+                if remaining_debit == 0:
+                    break
+            if remaining_debit:
+                raise InsufficientCredit(
+                    "deduction exceeds available unallocated credit"
+                )
         locked.wallet_version += 1
         locked.save(update_fields=["wallet_version"])
         after_balance = wallet_balance(locked)
