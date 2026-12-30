@@ -244,3 +244,4 @@
 | `spec06-ticket05-test01` | Final Payment starts only for a ready Order and shows the fixed installment funding |
 | `spec06-ticket05-test02` | A fully credit-funded Final Payment settles directly and queues one version-bound release request |
 | `spec06-ticket05-test03` | A verified XTR Final Payment settles after membership lapses and leaves one pending release request |
+| `spec06-ticket05-test04` | An attributed Customer earns one 100-Star Referral Reward per settled Order linked to its settlement and grant |
