@@ -292,6 +292,14 @@ def _dispatch_update(data, sender_id, customer):
                     if referenced.startswith("order_history:"):
                         cursor = referenced.partition(":")[2]
                     return view_response("order_history", customer, cursor)
+                if referenced.startswith("price_offer:"):
+                    reference = referenced.partition(":")[2]
+                    try:
+                        return Response(
+                            quotes.price_offer_view(customer, reference)
+                        )
+                    except quotes.PriceOfferNotFound:
+                        raise OrderNotFound()
                 if referenced in VIEW_MESSAGES or referenced in {"terms", "support"}:
                     return view_response(referenced, customer)
                 raise OrderNotFound()

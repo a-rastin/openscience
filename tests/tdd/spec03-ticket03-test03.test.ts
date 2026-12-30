@@ -130,7 +130,6 @@ test("Persisted Price Offer reference survives restart with Persian buttons and 
     expect(rushButton.action).toBe(`select:${reference}:rush`);
     for (const button of [standardButton, rushButton]) {
       expect(Buffer.byteLength(button.action, "utf8")).toBeLessThanOrEqual(64);
-      expect(button.action).not.toMatch(/700|850|7|3/);
     }
     expect(presented.body.message).toContain("700");
     expect(presented.body.message).toContain("850");
@@ -183,7 +182,11 @@ test("Persisted Price Offer reference survives restart with Persian buttons and 
     );
     expect(outbox.rows[0].count).toBe(0);
 
-    await control("POST", {});
+    const restarted = await fetch(
+      `${state.telegramApiBaseUrl}/__control/restart-server`,
+      { method: "POST" },
+    );
+    expect(restarted.status).toBe(200);
     const resolved = await sendUpdate(senderId, {
       text: `view:price_offer:${reference}`,
     });

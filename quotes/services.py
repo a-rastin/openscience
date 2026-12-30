@@ -94,4 +94,14 @@ def price_offer_view(customer, reference):
                 "days": offer.rush_days,
             },
         },
+        "buttons": [
+            {
+                "text": "انتخاب عادی",
+                "action": f"select:{offer.reference}:standard",
+            },
+            {
+                "text": "انتخاب فوری",
+                "action": f"select:{offer.reference}:rush",
+            },
+        ],
     }
