@@ -57,6 +57,8 @@ OFFERING_STEPS = {
         "student",
         "supervisors",
         "advisors",
+        "instructions",
+        "discount_code",
     ],
     "research_proposal": [
         "university",
@@ -64,8 +66,15 @@ OFFERING_STEPS = {
         "study_type",
         "main_researcher",
         "other_researchers",
+        "instructions",
+        "discount_code",
     ],
-    "proposal_editing": ["proposal", "comments"],
+    "proposal_editing": [
+        "proposal",
+        "comments",
+        "instructions",
+        "discount_code",
+    ],
     "thesis": [
         "university",
         "degree",
@@ -74,8 +83,8 @@ OFFERING_STEPS = {
         "findings",
         "findings_file",
     ],
-    "thesis_editing": ["thesis", "comments"],
-    "paper": ["source_type", "source"],
+    "thesis_editing": ["thesis", "comments", "instructions", "discount_code"],
+    "paper": ["source_type", "source", "instructions", "discount_code"],
 }
 
 STEP_DEFS = {
@@ -141,6 +150,16 @@ STEP_DEFS = {
     "source": {
         "kind": "file",
         "prompt": "فایل پایان‌نامه یا طرح تحقیقاتی خود را بارگذاری کنید",
+    },
+    "instructions": {
+        "kind": "text",
+        "prompt": "توضیحات اضافه خود را وارد کنید",
+        "optional": True,
+    },
+    "discount_code": {
+        "kind": "text",
+        "prompt": "کد تخفیف خود را وارد کنید",
+        "optional": True,
     },
 }
 

@@ -150,12 +150,37 @@ test("Restart keeps the chosen paper source type and private reference while rep
     responses.push(completed);
     expect(completed.status).toBe(200);
     expect(completed.body).toMatchObject({
+      view: "intake",
+      draft: {
+        reference,
+        offering: "paper",
+        step: "instructions",
+        version: 3,
+        answers: {
+          source_type: "research_project",
+          source: sourceReference,
+        },
+      },
+    });
+    const instructionsSkipped = await sendUpdate(
+      { text: `intake:answer:${reference}:instructions:3` },
+      "paper-instructions-940504",
+    );
+    responses.push(instructionsSkipped);
+    expect(instructionsSkipped.status).toBe(200);
+    const finished = await sendUpdate(
+      { text: `intake:answer:${reference}:discount_code:4` },
+      "paper-discount-940504",
+    );
+    responses.push(finished);
+    expect(finished.status).toBe(200);
+    expect(finished.body).toMatchObject({
       view: "intake_completed",
       draft: {
         reference,
         offering: "paper",
         step: "completed",
-        version: 3,
+        version: 5,
         answers: {
           source_type: "research_project",
           source: sourceReference,

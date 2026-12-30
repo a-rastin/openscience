@@ -374,16 +374,38 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
     );
     expect(advisors.status).toBe(200);
     expect(advisors.body).toMatchObject({
+      draft: { step: "instructions", version: 9 },
+    });
+    const instructionsSkipped = await answer(
+      reference,
+      "instructions",
+      9,
+      null,
+      "answer-instructions-skip-940701",
+    );
+    expect(instructionsSkipped.status).toBe(200);
+    expect(instructionsSkipped.body).toMatchObject({
+      draft: { step: "discount_code", version: 10 },
+    });
+    const completed = await answer(
+      reference,
+      "discount_code",
+      10,
+      null,
+      "answer-discount-skip-940701",
+    );
+    expect(completed.status).toBe(200);
+    expect(completed.body).toMatchObject({
       view: "intake_completed",
       message: "فرم سفارش تکمیل شد.",
       draft: {
         reference,
         offering: "thesis_proposal",
         step: "completed",
-        version: 9,
+        version: 11,
       },
     });
-    expect(advisors.body.message).toMatch(persian);
+    expect(completed.body.message).toMatch(persian);
 
     const stored = await client.query(
       `SELECT d.status, d.current_step, d.version, o.title
@@ -396,7 +418,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       {
         status: "completed",
         current_step: "completed",
-        version: 9,
+        version: 11,
         title: "عنوان پروپوزال پایان‌نامه من",
       },
     ]);
@@ -412,6 +434,8 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
     expect(answers.rows).toEqual([
       { field: "advisors", value: "دکتر مشاور" },
       { field: "degree", value: "masters" },
+      { field: "discount_code", value: "" },
+      { field: "instructions", value: "" },
       { field: "major", value: "زیست‌فناوری میان‌رشته‌ای نوین" },
       { field: "student", value: "سارا محمدی" },
       { field: "study_type", value: "cohort" },

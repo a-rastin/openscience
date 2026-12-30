@@ -258,6 +258,40 @@ async def test_research_project_intake_conversation_shows_ten_choices_and_skip_c
         ),
         backend,
     )
+    instructions_reply = sent_messages(session)[-1]
+    assert instructions_reply.text == "توضیحات اضافه خود را وارد کنید"
+    instructions_skip = next(
+        button
+        for button in inline_buttons(instructions_reply)
+        if button.text == "رد کردن"
+    )
+    await handle_callback(
+        callback_query(
+            bot,
+            callback_id="skip-instructions",
+            sender_id=sender_id,
+            message_id=9,
+            data=instructions_skip.callback_data,
+        ),
+        backend,
+    )
+    discount_reply = sent_messages(session)[-1]
+    assert discount_reply.text == "کد تخفیف خود را وارد کنید"
+    discount_skip = next(
+        button
+        for button in inline_buttons(discount_reply)
+        if button.text == "رد کردن"
+    )
+    await handle_callback(
+        callback_query(
+            bot,
+            callback_id="skip-discount",
+            sender_id=sender_id,
+            message_id=10,
+            data=discount_skip.callback_data,
+        ),
+        backend,
+    )
     completed = sent_messages(session)[-1]
     assert completed.text == "فرم سفارش تکمیل شد."
     assert PERSIAN.search(completed.text)

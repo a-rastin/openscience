@@ -230,12 +230,35 @@ test("Resume after proposal upload rejects invalid comments references while kee
       { current_step: "comments", version: 2, answers: 1 },
     ]);
 
-    const completed = await sendUpdate(
+    const comments = await sendUpdate(
       {
         text: `intake:answer:${reference}:comments:2`,
         file_reference: commentsReference,
       },
       "complete-comments-940441",
+    );
+    expect(comments.status).toBe(200);
+    expect(comments.body).toMatchObject({
+      view: "intake",
+      draft: {
+        reference,
+        offering: "proposal_editing",
+        step: "instructions",
+        version: 3,
+        answers: {
+          proposal: proposalReference,
+          comments_file: commentsReference,
+        },
+      },
+    });
+    const instructionsSkipped = await sendUpdate(
+      { text: `intake:answer:${reference}:instructions:3` },
+      "instructions-940441",
+    );
+    expect(instructionsSkipped.status).toBe(200);
+    const completed = await sendUpdate(
+      { text: `intake:answer:${reference}:discount_code:4` },
+      "discount-940441",
     );
     expect(completed.status).toBe(200);
     expect(completed.body).toMatchObject({
@@ -244,7 +267,7 @@ test("Resume after proposal upload rejects invalid comments references while kee
         reference,
         offering: "proposal_editing",
         step: "completed",
-        version: 3,
+        version: 5,
         answers: {
           proposal: proposalReference,
           comments_file: commentsReference,
@@ -262,6 +285,8 @@ test("Resume after proposal upload rejects invalid comments references while kee
     );
     expect(stored.rows).toEqual([
       { field: "comments_file", value: commentsReference },
+      { field: "discount_code", value: "" },
+      { field: "instructions", value: "" },
       { field: "proposal", value: proposalReference },
     ]);
   } finally {

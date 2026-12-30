@@ -197,11 +197,11 @@ test("Other researchers can be supplied or skipped after resume and the research
     );
     expect(completedSupplied.status).toBe(200);
     expect(completedSupplied.body).toMatchObject({
-      view: "intake_completed",
+      view: "intake",
       draft: {
         reference: supplied.reference,
         offering: "research_proposal",
-        step: "completed",
+        step: "instructions",
         version: 6,
         answers: {
           university: "دانشگاه اصفهان",
@@ -220,11 +220,11 @@ test("Other researchers can be supplied or skipped after resume and the research
     );
     expect(completedSkipped.status).toBe(200);
     expect(completedSkipped.body).toMatchObject({
-      view: "intake_completed",
+      view: "intake",
       draft: {
         reference: skipped.reference,
         offering: "research_proposal",
-        step: "completed",
+        step: "instructions",
         version: 6,
         answers: {
           university: "دانشگاه مشهد",
@@ -235,6 +235,37 @@ test("Other researchers can be supplied or skipped after resume and the research
         },
       },
     });
+
+    for (const [senderId, reference] of [
+      [suppliedSenderId, supplied.reference],
+      [skippedSenderId, skipped.reference],
+    ] as const) {
+      const instructionsSkipped = await sendUpdate(
+        senderId,
+        { text: `intake:answer:${reference}:instructions:6` },
+        `instructions-${senderId}`,
+      );
+      expect(instructionsSkipped.status).toBe(200);
+      expect(instructionsSkipped.body.draft.step).toBe("discount_code");
+      const finished = await sendUpdate(
+        senderId,
+        { text: `intake:answer:${reference}:discount_code:7` },
+        `discount-${senderId}`,
+      );
+      expect(finished.status).toBe(200);
+      expect(finished.body).toMatchObject({
+        view: "intake_completed",
+        draft: {
+          reference,
+          step: "completed",
+          version: 8,
+          answers: {
+            instructions: "",
+            discount_code: "",
+          },
+        },
+      });
+    }
 
     const orders = await client.query(
       `SELECT o.title, o.researcher_name, o.intake_completed,

@@ -128,12 +128,36 @@ test("Thesis editing requires an available thesis reference before accepting a c
       },
     });
 
-    const completed = await sendUpdate(
+    const comments = await sendUpdate(
       {
         text: `intake:answer:${reference}:comments:2`,
         file_reference: `comments-file-${reference}`,
       },
       "comments-file-thesis-940421",
+    );
+    expect(comments.status).toBe(200);
+    expect(comments.body).toMatchObject({
+      view: "intake",
+      draft: {
+        reference,
+        offering: "thesis_editing",
+        step: "instructions",
+        version: 3,
+        answers: {
+          thesis: `thesis-valid-${reference}`,
+          comments_file: `comments-file-${reference}`,
+        },
+      },
+    });
+    const instructionsSkipped = await sendUpdate(
+      { text: `intake:answer:${reference}:instructions:3` },
+      "instructions-thesis-940421",
+    );
+    expect(instructionsSkipped.status).toBe(200);
+    expect(instructionsSkipped.body.draft.step).toBe("discount_code");
+    const completed = await sendUpdate(
+      { text: `intake:answer:${reference}:discount_code:4` },
+      "discount-thesis-940421",
     );
     expect(completed.status).toBe(200);
     expect(completed.body).toMatchObject({
@@ -142,7 +166,7 @@ test("Thesis editing requires an available thesis reference before accepting a c
         reference,
         offering: "thesis_editing",
         step: "completed",
-        version: 3,
+        version: 5,
         answers: {
           thesis: `thesis-valid-${reference}`,
           comments_file: `comments-file-${reference}`,

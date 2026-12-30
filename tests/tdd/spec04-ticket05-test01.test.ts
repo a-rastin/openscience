@@ -142,12 +142,35 @@ test("Paper intake completes for a thesis or research project source using only 
     );
     expect(thesisCompleted.status).toBe(200);
     expect(thesisCompleted.body).toMatchObject({
+      view: "intake",
+      draft: {
+        reference: thesisReference,
+        offering: "paper",
+        step: "instructions",
+        version: 3,
+        answers: {
+          source_type: "thesis",
+          source: "private-source-thesis-940501",
+        },
+      },
+    });
+    const thesisInstructions = await sendUpdate(
+      { text: `intake:answer:${thesisReference}:instructions:3` },
+      "paper-thesis-instructions-940501",
+    );
+    expect(thesisInstructions.status).toBe(200);
+    const thesisFinished = await sendUpdate(
+      { text: `intake:answer:${thesisReference}:discount_code:4` },
+      "paper-thesis-discount-940501",
+    );
+    expect(thesisFinished.status).toBe(200);
+    expect(thesisFinished.body).toMatchObject({
       view: "intake_completed",
       draft: {
         reference: thesisReference,
         offering: "paper",
         step: "completed",
-        version: 3,
+        version: 5,
         answers: {
           source_type: "thesis",
           source: "private-source-thesis-940501",
@@ -204,12 +227,35 @@ test("Paper intake completes for a thesis or research project source using only 
     );
     expect(researchCompleted.status).toBe(200);
     expect(researchCompleted.body).toMatchObject({
+      view: "intake",
+      draft: {
+        reference: researchReference,
+        offering: "paper",
+        step: "instructions",
+        version: 3,
+        answers: {
+          source_type: "research_project",
+          source: "private-source-research-940501",
+        },
+      },
+    });
+    const researchInstructions = await sendUpdate(
+      { text: `intake:answer:${researchReference}:instructions:3` },
+      "paper-research-instructions-940501",
+    );
+    expect(researchInstructions.status).toBe(200);
+    const researchFinished = await sendUpdate(
+      { text: `intake:answer:${researchReference}:discount_code:4` },
+      "paper-research-discount-940501",
+    );
+    expect(researchFinished.status).toBe(200);
+    expect(researchFinished.body).toMatchObject({
       view: "intake_completed",
       draft: {
         reference: researchReference,
         offering: "paper",
         step: "completed",
-        version: 3,
+        version: 5,
         answers: {
           source_type: "research_project",
           source: "private-source-research-940501",
@@ -241,6 +287,20 @@ test("Paper intake completes for a thesis or research project source using only 
         status: "completed",
         step: "completed",
         offering: "paper",
+        field: "discount_code",
+        value: "",
+      },
+      {
+        status: "completed",
+        step: "completed",
+        offering: "paper",
+        field: "instructions",
+        value: "",
+      },
+      {
+        status: "completed",
+        step: "completed",
+        offering: "paper",
         field: "source",
         value: "private-source-thesis-940501",
       },
@@ -259,6 +319,20 @@ test("Paper intake completes for a thesis or research project source using only 
       field: row.field,
       value: row.value,
     }))).toEqual([
+      {
+        status: "completed",
+        step: "completed",
+        offering: "paper",
+        field: "discount_code",
+        value: "",
+      },
+      {
+        status: "completed",
+        step: "completed",
+        offering: "paper",
+        field: "instructions",
+        value: "",
+      },
       {
         status: "completed",
         step: "completed",

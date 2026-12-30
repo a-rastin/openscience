@@ -261,8 +261,28 @@ test("All five Degrees keep an unfamiliar Major and preserve the chosen Degree w
     );
     expect(advisors.status).toBe(200);
     expect(advisors.body).toMatchObject({
+      draft: { reference: completingReference, step: "instructions", version: 9 },
+    });
+    const instructionsSkipped = await sendUpdate(
+      completing.senderId,
+      completing.displayName,
+      { text: `intake:answer:${completingReference}:instructions:9` },
+      `instructions-${completing.senderId}`,
+    );
+    expect(instructionsSkipped.status).toBe(200);
+    expect(instructionsSkipped.body).toMatchObject({
+      draft: { reference: completingReference, step: "discount_code", version: 10 },
+    });
+    const completedForm = await sendUpdate(
+      completing.senderId,
+      completing.displayName,
+      { text: `intake:answer:${completingReference}:discount_code:10` },
+      `discount-${completing.senderId}`,
+    );
+    expect(completedForm.status).toBe(200);
+    expect(completedForm.body).toMatchObject({
       view: "intake_completed",
-      draft: { reference: completingReference, step: "completed" },
+      draft: { reference: completingReference, step: "completed", version: 11 },
     });
 
     const completed = await client.query(

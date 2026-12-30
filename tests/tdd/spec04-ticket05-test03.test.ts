@@ -179,12 +179,35 @@ test("Unavailable, wrong-purpose, foreign Customer and foreign Order source refe
     );
     expect(accepted.status).toBe(200);
     expect(accepted.body).toMatchObject({
+      view: "intake",
+      draft: {
+        reference,
+        offering: "paper",
+        step: "instructions",
+        version: 3,
+        answers: {
+          source_type: "thesis",
+          source: `source-eligible-${reference}`,
+        },
+      },
+    });
+    const instructionsSkipped = await sendUpdate(
+      { text: `intake:answer:${reference}:instructions:3` },
+      "instructions-source-940503",
+    );
+    expect(instructionsSkipped.status).toBe(200);
+    const completed = await sendUpdate(
+      { text: `intake:answer:${reference}:discount_code:4` },
+      "discount-source-940503",
+    );
+    expect(completed.status).toBe(200);
+    expect(completed.body).toMatchObject({
       view: "intake_completed",
       draft: {
         reference,
         offering: "paper",
         step: "completed",
-        version: 3,
+        version: 5,
         answers: {
           source_type: "thesis",
           source: `source-eligible-${reference}`,
@@ -201,6 +224,8 @@ test("Unavailable, wrong-purpose, foreign Customer and foreign Order source refe
       [reference],
     );
     expect(stored.rows).toEqual([
+      { field: "discount_code", value: "" },
+      { field: "instructions", value: "" },
       { field: "source", value: `source-eligible-${reference}` },
       { field: "source_type", value: "thesis" },
     ]);

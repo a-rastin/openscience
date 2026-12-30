@@ -269,6 +269,24 @@ async def test_persian_thesis_proposal_conversation_renders_all_questions_and_sk
     assert skip_button.callback_data == f"intake:answer:{reference}:advisors:8"
 
     await press(skip_button.callback_data)
+    instructions_reply = sent_messages(session)[-1]
+    assert instructions_reply.text == "توضیحات اضافه خود را وارد کنید"
+    assert PERSIAN.search(instructions_reply.text)
+    instructions_skip = next(
+        button
+        for button in inline_buttons(instructions_reply)
+        if button.text == "رد کردن"
+    )
+    await press(instructions_skip.callback_data)
+    discount_reply = sent_messages(session)[-1]
+    assert discount_reply.text == "کد تخفیف خود را وارد کنید"
+    assert PERSIAN.search(discount_reply.text)
+    discount_skip = next(
+        button
+        for button in inline_buttons(discount_reply)
+        if button.text == "رد کردن"
+    )
+    await press(discount_skip.callback_data)
     completed_reply = sent_messages(session)[-1]
     assert completed_reply.text == "فرم سفارش تکمیل شد."
     assert PERSIAN.search(completed_reply.text)

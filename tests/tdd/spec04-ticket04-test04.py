@@ -117,6 +117,20 @@ class RealEditingBackend:
             return await sync_to_async(start_intake)(
                 customer, offering, retry_key=f"bot-start-{sender_id}-{offering}"
             )
+        if kind == "callback" and text.startswith("intake:answer:"):
+            from orders.intake import answer_intake
+
+            parts = text.split(":")
+            reference, step, version = parts[2], parts[3], int(parts[4])
+            value = ":".join(parts[5:]) if len(parts) > 5 else None
+            return await sync_to_async(answer_intake)(
+                customer,
+                reference,
+                step,
+                version,
+                value,
+                retry_key=f"bot-answer-{sender_id}-{text}",
+            )
         return {"message": "درخواست شما دریافت شد."}
 
 
@@ -238,6 +252,54 @@ async def test_persian_editing_conversation_accepts_document_upload_and_comments
                 ),
                 backend,
             )
+        async def press(data: str) -> None:
+            return await handle_callback(
+                CallbackQuery.model_validate(
+                    {
+                        "id": f"callback-{data[:20]}",
+                        "from": {
+                            "id": sender_id,
+                            "is_bot": False,
+                            "first_name": "مشتری",
+                        },
+                        "chat_instance": f"chat-instance-{sender_id}",
+                        "message": private_message(
+                            bot,
+                            message_id=5 + offset * 10,
+                            sender_id=sender_id,
+                            text="فروشگاه",
+                        ).model_dump(),
+                        "data": data,
+                    },
+                    context={"bot": bot},
+                ),
+                backend,
+            )
+
+        from aiogram.types import InlineKeyboardMarkup
+
+        def inline_buttons(message: SendMessage):
+            markup = message.reply_markup
+            if not isinstance(markup, InlineKeyboardMarkup):
+                return []
+            return [button for row in markup.inline_keyboard for button in row]
+
+        instructions_reply = sent_messages(session)[-1]
+        assert instructions_reply.text == "توضیحات اضافه خود را وارد کنید"
+        instructions_skip = next(
+            button
+            for button in inline_buttons(instructions_reply)
+            if button.text == "رد کردن"
+        )
+        await press(instructions_skip.callback_data)
+        discount_reply = sent_messages(session)[-1]
+        assert discount_reply.text == "کد تخفیف خود را وارد کنید"
+        discount_skip = next(
+            button
+            for button in inline_buttons(discount_reply)
+            if button.text == "رد کردن"
+        )
+        await press(discount_skip.callback_data)
         completed_reply = sent_messages(session)[-1]
         assert completed_reply.text == "فرم سفارش تکمیل شد."
 

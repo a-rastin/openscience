@@ -260,10 +260,10 @@ test("Thesis proposal accepts one or more supervisors and resumes student and su
     );
     expect(suppliedResult.status).toBe(200);
     expect(suppliedResult.body).toMatchObject({
-      view: "intake_completed",
+      view: "intake",
       draft: {
         reference: suppliedReached.reference,
-        step: "completed",
+        step: "instructions",
         version: 9,
         answers: {
           student: supplied.student,
@@ -283,10 +283,10 @@ test("Thesis proposal accepts one or more supervisors and resumes student and su
     );
     expect(skippedResult.status).toBe(200);
     expect(skippedResult.body).toMatchObject({
-      view: "intake_completed",
+      view: "intake",
       draft: {
         reference: skippedReached.reference,
-        step: "completed",
+        step: "instructions",
         version: 9,
         answers: {
           student: skipped.student,
@@ -295,6 +295,29 @@ test("Thesis proposal accepts one or more supervisors and resumes student and su
         },
       },
     });
+
+    for (const [sender, reference] of [
+      [supplied, suppliedReached.reference],
+      [skipped, skippedReached.reference],
+    ] as const) {
+      const instructionsSkipped = await sendUpdate(
+        sender,
+        { text: `intake:answer:${reference}:instructions:9` },
+        `instructions-${sender.senderId}`,
+      );
+      expect(instructionsSkipped.status).toBe(200);
+      expect(instructionsSkipped.body.draft.step).toBe("discount_code");
+      const completed = await sendUpdate(
+        sender,
+        { text: `intake:answer:${reference}:discount_code:10` },
+        `discount-${sender.senderId}`,
+      );
+      expect(completed.status).toBe(200);
+      expect(completed.body).toMatchObject({
+        view: "intake_completed",
+        draft: { step: "completed", version: 11 },
+      });
+    }
 
     const stored = await client.query(
       `SELECT d.reference,

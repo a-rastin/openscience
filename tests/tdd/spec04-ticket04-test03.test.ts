@@ -166,12 +166,32 @@ test("Both editing offerings accept text alone, file alone or both and reject em
       expectedAnswers.comments_file = commentsRef;
     }
     expect(completed.body).toMatchObject({
+      view: "intake",
+      draft: {
+        reference,
+        offering,
+        step: "instructions",
+        version: 3,
+        answers: expectedAnswers,
+      },
+    });
+    const instructionsSkipped = await sendUpdate(
+      { text: `intake:answer:${reference}:instructions:3` },
+      `instructions-${offering}-${mode}-${senderId}`,
+    );
+    expect(instructionsSkipped.status).toBe(200);
+    const finished = await sendUpdate(
+      { text: `intake:answer:${reference}:discount_code:4` },
+      `discount-${offering}-${mode}-${senderId}`,
+    );
+    expect(finished.status).toBe(200);
+    expect(finished.body).toMatchObject({
       view: "intake_completed",
       draft: {
         reference,
         offering,
         step: "completed",
-        version: 3,
+        version: 5,
         answers: expectedAnswers,
       },
     });
