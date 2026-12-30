@@ -228,9 +228,17 @@ test("Cancellation and expiry before approval invalidate the invoice and release
     const expiresAt = Date.parse(expireStarted.body.attempt.expires_at as string);
     expect(Number.isFinite(expiresAt)).toBe(true);
 
-    await control("PUT", {
-      now: new Date(expiresAt + 60_000).toISOString(),
-    });
+    const clock = await fetch(
+      `${state.telegramApiBaseUrl}/__control/clock`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          now: new Date(expiresAt + 60_000).toISOString(),
+        }),
+      },
+    );
+    expect(clock.status).toBe(200);
     const expiredPrecheckout = await sendUpdate(
       expireSender,
       {
