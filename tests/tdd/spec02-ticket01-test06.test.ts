@@ -48,6 +48,15 @@ test("Pre-checkout is routed synchronously while an earlier update for the same 
       "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7)",
       [customer.rows[0].id, reference, "عنوان اولیه", "", "awaiting_review", "thesis_proposal", 1],
     );
+    await client.query(
+      `INSERT INTO payments_paymentattempt
+         (customer_id, purpose, reference, invoice_payload, amount_due,
+          credit_applied, external_amount, currency, status, expires_at,
+          approval_identity, created_at, updated_at)
+       VALUES ($1, 'deposit', $2, $3, 425, 0, 425, 'XTR', 'active',
+               now() + interval '30 minutes', '', now(), now())`,
+      [customer.rows[0].id, "attempt-820106", "opaque-payload-820106"],
+    );
 
     await lockClient.query("BEGIN");
     await lockClient.query(

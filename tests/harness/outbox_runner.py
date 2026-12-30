@@ -250,6 +250,83 @@ def _wallet_spend(args):
         return 2
 
 
+def _payment_cancel(args):
+    from access.models import Customer
+    from payments.services import AttemptAlreadyApproved, AttemptNotFound, cancel_attempt
+
+    try:
+        customer = Customer.objects.get(
+            telegram_id=int(args.telegram_id)
+        )
+        attempt = cancel_attempt(customer, args.attempt_reference)
+        print(
+            json.dumps(
+                {
+                    "reference": attempt.reference,
+                    "status": attempt.status,
+                }
+            )
+        )
+        return 0
+    except (AttemptNotFound, AttemptAlreadyApproved) as error:
+        print(json.dumps({"error": type(error).__name__}))
+        return 2
+
+
+def _payment_expire(args):
+    from access.models import Customer
+    from payments.services import AttemptNotFound, expire_attempt
+
+    try:
+        customer = Customer.objects.get(
+            telegram_id=int(args.telegram_id)
+        )
+        attempt = expire_attempt(customer, args.attempt_reference)
+        print(
+            json.dumps(
+                {
+                    "reference": attempt.reference,
+                    "status": attempt.status,
+                }
+            )
+        )
+        return 0
+    except AttemptNotFound as error:
+        print(json.dumps({"error": type(error).__name__}))
+        return 2
+
+
+def _payment_uncertain(args):
+    from access.models import Customer
+    from payments.services import (
+        AttemptNotApproved,
+        AttemptNotFound,
+        mark_attempt_uncertainty,
+    )
+
+    evidence = json.loads(args.evidence) if args.evidence else None
+    try:
+        customer = Customer.objects.get(telegram_id=int(args.telegram_id))
+        attempt = mark_attempt_uncertainty(
+            customer,
+            args.attempt_reference,
+            reason=args.reason,
+            evidence=evidence,
+        )
+        print(
+            json.dumps(
+                {
+                    "reference": attempt.reference,
+                    "status": attempt.status,
+                }
+            )
+        )
+        return 0
+    except (AttemptNotFound, AttemptNotApproved) as error:
+        print(json.dumps({"error": type(error).__name__}))
+        return 2
+
+
 def _manager_session(args):
     from django.contrib.auth import get_user_model
     from django.contrib.sessions.backends.db import SessionStore
@@ -327,6 +404,25 @@ def main():
     wallet_spend = subparsers.add_parser("wallet-spend")
     wallet_spend.add_argument("--payload", required=True)
     wallet_spend.set_defaults(handler=_wallet_spend)
+
+    payment_cancel = subparsers.add_parser("payment-cancel")
+    payment_cancel.add_argument("--telegram-id", required=True)
+    payment_cancel.add_argument("--attempt-reference", required=True)
+    payment_cancel.set_defaults(handler=_payment_cancel)
+
+    payment_expire = subparsers.add_parser("payment-expire")
+    payment_expire.add_argument("--telegram-id", required=True)
+    payment_expire.add_argument("--attempt-reference", required=True)
+    payment_expire.set_defaults(handler=_payment_expire)
+
+    payment_uncertain = subparsers.add_parser("payment-uncertain")
+    payment_uncertain.add_argument("--telegram-id", required=True)
+    payment_uncertain.add_argument("--attempt-reference", required=True)
+    payment_uncertain.add_argument(
+        "--reason", default="telegram_outcome_uncertain"
+    )
+    payment_uncertain.add_argument("--evidence", default=None)
+    payment_uncertain.set_defaults(handler=_payment_uncertain)
 
     manager_session = subparsers.add_parser("manager-session")
     manager_session.add_argument("--username", required=True)

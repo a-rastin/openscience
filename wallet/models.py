@@ -94,6 +94,15 @@ class WalletRedemptionPrompt(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class WalletTopUpPrompt(models.Model):
+    customer = models.OneToOneField(
+        "access.Customer",
+        on_delete=models.CASCADE,
+        related_name="wallet_top_up_prompt",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class ImmutableLedgerQuerySet(models.QuerySet):
     def update(self, **kwargs):
         raise ValueError("Wallet ledger entries are immutable")

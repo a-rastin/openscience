@@ -221,3 +221,32 @@
 | `spec05-ticket07-test03` | Settlement replay with a new retry key posts one spend per allocation and invalid allocation states are rejected |
 | `spec05-ticket07-test04` | Reversal after Discount Code deadline restores original grants and replays without extra credit |
 | `spec05-ticket07-test05` | Restored credit keeps scope and leaves Quote and installment amounts fixed |
+| `spec06-ticket01-test01` | Starting a Rush Deposit shows the Persian funding breakdown and issues a 325 XTR invoice with a unique payload |
+| `spec06-ticket01-test02` | Pre-checkout matches the active invoice and approves once while keeping the obligation unpaid without spending |
+| `spec06-ticket01-test03` | Cancellation and expiry before approval invalidate the invoice and release scoped credit once |
+| `spec06-ticket01-test04` | Racing cancellation or expiry against pre-checkout approval yields one valid outcome |
+| `spec06-ticket01-test05` | Racing identical or different Deposit starts keeps one active attempt and resumes its frozen funding after restart |
+| `spec06-ticket01-test06` | Checkout refuses missing Quote, foreign Order, paid obligation and departed membership while fully covered credit skips the invoice |
+| `spec06-ticket01-test07` | Bot adapter sends the Persian checkout summary and XTR invoice while rejecting slow pre-checkout validation |
+| `spec06-ticket02-test01` | A matching Telegram success after membership lapses settles the Deposit once and moves the Order to awaiting review |
+| `spec06-ticket02-test02` | Only a verified payer, approved payload, XTR amount and charge ID settle while original funding and evidence stay preserved |
+| `spec06-ticket02-test03` | Racing and replaying matching successes settles once while a failed settlement transaction leaves a retryable reservation |
+| `spec06-ticket02-test04` | A fully credit-funded Deposit settles directly with one spend and no invoice or charge receipt across retries |
+| `spec06-ticket02-test05` | First Deposit settlement preserves prior invitation attribution and keeps a cutoff that rejects later attribution after refunds |
+| `spec06-ticket03-test01` | An uncertain approved attempt stays pending across restart and blocks cancellation expiry and replacement checkout |
+| `spec06-ticket03-test02` | Unmatched successful payment evidence records pending reconciliation cases independently of membership without financial effects |
+| `spec06-ticket03-test03` | Conflicting payment evidence preserves the accepted receipt and settled obligation while separate conflicts add no second effect |
+| `spec06-ticket03-test04` | Later verified success settles a pending attempt once resolves its matching case and leaves unresolved conflicts with no Manager manual control |
+| `spec06-ticket04-test01` | Wallet top-up rejects invalid amounts and shows 100 Stars with zero applied credit and a 100 XTR invoice |
+| `spec06-ticket04-test02` | Racing top-up and Deposit keeps one active attempt while reopening the same top-up resumes its amount and payload |
+| `spec06-ticket04-test03` | Top-up approval leaves the balance unchanged and verified success records one receipt and unrestricted grant atomically |
+| `spec06-ticket04-test04` | Top-up creates no Order settlement or Referral Reward and conflicting receipts enter reconciliation without extra credit |
+| `spec06-ticket05-test01` | Final Payment starts only for a ready Order and shows the fixed installment funding |
+| `spec06-ticket05-test02` | A fully credit-funded Final Payment settles directly and queues one version-bound release request |
+| `spec06-ticket05-test03` | A verified XTR Final Payment settles after membership lapses and leaves one pending release request |
+| `spec06-ticket05-test04` | An attributed Customer earns one 100-Star Referral Reward per settled Order linked to its settlement and grant |
+| `spec06-ticket05-test05` | Racing and replaying Final Payment settles once and reward or release failures roll back settlement |
+| `spec06-ticket06-test01` | Revision fee checkout shows 100 and 350 Stars with zero applied credit and issues XTR invoices despite Wallet balance |
+| `spec06-ticket06-test02` | Revision fee checkout rejects free settled inaccessible and mismatched requests and shares the active attempt guard |
+| `spec06-ticket06-test03` | Revision fee approval stays unpaid and verified success settles fee and receipt atomically without confirmation |
+| `spec06-ticket06-test04` | Revision fee replay changes nothing and a distinct charge enters reconciliation without other payment effects |

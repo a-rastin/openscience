@@ -13,6 +13,7 @@ class Customer(models.Model):
     display_name = models.CharField(max_length=255, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     wallet_version = models.PositiveIntegerField(default=0)
+    first_deposit_settled_at = models.DateTimeField(null=True, blank=True)
 
 
 class Configuration(models.Model):

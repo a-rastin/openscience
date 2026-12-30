@@ -158,6 +158,7 @@ def view_response(destination, customer, cursor=None):
         return Response(prices_view())
     if destination == "wallet":
         clear_wallet_redemption_prompt(customer)
+        payments.clear_wallet_top_up_prompt(customer)
         return Response(wallet_view(customer))
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
@@ -454,14 +455,44 @@ def _intake_action(customer, referenced, data):
     return response
 
 
+def _top_up_response(operation):
+    try:
+        return Response(operation())
+    except payments.InvalidTopUpAmount:
+        return Response(
+            {
+                "reason": "invalid_top_up_amount",
+                "action": "view:wallet",
+                "message": "مبلغ شارژ کیف پول باید یک عدد صحیح مثبت باشد.",
+            },
+            status=400,
+        )
+    except payments.ActiveAttemptExists as exc:
+        return Response(
+            {
+                "reason": "active_attempt_exists",
+                "action": "resume_active_attempt",
+                "active_attempt": payments.attempt_summary(exc.attempt),
+            },
+            status=409,
+        )
+
+
 def _dispatch_update(data, sender_id, customer):
     require_private_chat(data.get("chat_type"))
     kind = data.get("kind")
-    if kind in {"successful_payment", "refund_request"}:
+    if kind == "successful_payment":
+        result = payments.handle_successful_payment(customer, dict(data))
+        if result is not None:
+            return Response(result)
+        return Response({"message": "درخواست شما دریافت شد."})
+    if kind == "refund_request":
         payments.record_event(customer, kind, dict(data))
         return Response({"message": "درخواست شما دریافت شد."})
     if kind == "pre_checkout_query":
-        return Response({"ok": True})
+        return Response(payments.handle_precheckout(customer, dict(data)))
+    if kind == "pre_checkout_outcome":
+        return Response(payments.record_precheckout_outcome(customer, dict(data)))
     require_channel_membership(sender_id)
     if kind == "callback":
         text = data.get("text", "")
@@ -473,7 +504,15 @@ def _dispatch_update(data, sender_id, customer):
                 return _intake_action(customer, referenced, data)
             if action == "wallet":
                 if referenced == "redeem":
+                    payments.clear_wallet_top_up_prompt(customer)
                     return Response(begin_wallet_redemption(customer))
+                if referenced == "top_up":
+                    return Response(payments.begin_wallet_top_up(customer))
+                if referenced.startswith("top_up:"):
+                    amount_text = referenced.partition(":")[2]
+                    return _top_up_response(
+                        lambda: payments.start_top_up(customer, amount_text)
+                    )
                 raise OrderNotFound()
             if action == "view":
                 if referenced == "invitations":
@@ -525,6 +564,195 @@ def _dispatch_update(data, sender_id, customer):
                     raise PriceOfferUnavailable()
                 except quotes.PriceOfferNotFound:
                     raise OrderNotFound()
+            if action == "pay":
+                purpose, purpose_separator, order_reference = (
+                    referenced.partition(":")
+                )
+                if not purpose_separator:
+                    raise OrderNotFound()
+                if purpose == "cancel":
+                    try:
+                        attempt = payments.cancel_attempt(
+                            customer, order_reference
+                        )
+                    except payments.AttemptNotFound:
+                        return Response(
+                            {
+                                "reason": "payment_not_found",
+                                "action": "return_to_main_menu",
+                            },
+                            status=404,
+                        )
+                    except payments.AttemptAlreadyApproved:
+                        return Response(
+                            {
+                                "reason": "attempt_already_approved",
+                                "action": "return_to_main_menu",
+                            },
+                            status=409,
+                        )
+                    return Response(
+                        {
+                            "view": "checkout_cancelled",
+                            "message": "پرداخت لغو شد.",
+                            "attempt": payments.attempt_summary(attempt),
+                        }
+                    )
+                if purpose == "top_up":
+                    return _top_up_response(
+                        lambda: payments.start_top_up(
+                            customer, order_reference
+                        )
+                    )
+                if purpose == "revision_fee":
+                    revision_reference, amount_separator, amount_text = (
+                        order_reference.partition(":")
+                    )
+                    requested_amount = None
+                    if amount_separator:
+                        if (
+                            not amount_text.isascii()
+                            or not amount_text.isdigit()
+                        ):
+                            return Response(
+                                {
+                                    "reason": "amount_mismatch",
+                                    "action": "return_to_main_menu",
+                                },
+                                status=400,
+                            )
+                        requested_amount = int(amount_text)
+                    if "amount" in data:
+                        body_amount = data.get("amount")
+                        if (
+                            isinstance(body_amount, bool)
+                            or not isinstance(body_amount, int)
+                            or (
+                                requested_amount is not None
+                                and body_amount != requested_amount
+                            )
+                        ):
+                            return Response(
+                                {
+                                    "reason": "amount_mismatch",
+                                    "action": "return_to_main_menu",
+                                },
+                                status=400,
+                            )
+                        requested_amount = body_amount
+                    try:
+                        return Response(
+                            payments.start_revision_fee(
+                                customer,
+                                revision_reference,
+                                amount=requested_amount,
+                            )
+                        )
+                    except payments.RevisionNotFound:
+                        return Response(
+                            {
+                                "reason": "revision_not_found",
+                                "action": "return_to_main_menu",
+                            },
+                            status=404,
+                        )
+                    except payments.RevisionFeeNotRequired:
+                        return Response(
+                            {
+                                "reason": "revision_fee_not_required",
+                                "action": "return_to_main_menu",
+                            },
+                            status=409,
+                        )
+                    except payments.RevisionFeeAlreadyPaid:
+                        return Response(
+                            {
+                                "reason": "revision_fee_already_paid",
+                                "action": "return_to_main_menu",
+                            },
+                            status=409,
+                        )
+                    except payments.RevisionAmountMismatch:
+                        return Response(
+                            {
+                                "reason": "amount_mismatch",
+                                "action": "return_to_main_menu",
+                            },
+                            status=400,
+                        )
+                    except payments.ActiveAttemptExists as exc:
+                        summary = payments.attempt_summary(exc.attempt)
+                        return Response(
+                            {
+                                "reason": "active_attempt_exists",
+                                "action": "resume_active_attempt",
+                                "active_attempt": summary,
+                            },
+                            status=409,
+                        )
+                if purpose in {"deposit", "final_payment"}:
+                    start = (
+                        payments.start_deposit
+                        if purpose == "deposit"
+                        else payments.start_final_payment
+                    )
+                    try:
+                        return Response(start(customer, order_reference))
+                    except payments.QuoteMissing:
+                        return Response(
+                            {
+                                "reason": "quote_missing",
+                                "action": "open_order_detail",
+                            },
+                            status=409,
+                        )
+                    except payments.ObligationAlreadyPaid:
+                        return Response(
+                            {
+                                "reason": "obligation_already_paid",
+                                "action": "open_order_detail",
+                            },
+                            status=409,
+                        )
+                    except payments.FinalPaymentNotReady:
+                        return Response(
+                            {
+                                "reason": "checkout_unavailable",
+                                "action": "open_order_detail",
+                            },
+                            status=409,
+                        )
+                    except payments.ReleaseTargetMissing:
+                        return Response(
+                            {
+                                "reason": "checkout_unavailable",
+                                "action": "open_order_detail",
+                            },
+                            status=409,
+                        )
+                    except payments.ActiveAttemptExists as exc:
+                        summary = payments.attempt_summary(exc.attempt)
+                        return Response(
+                            {
+                                "reason": "active_attempt_exists",
+                                "action": "resume_active_attempt",
+                                "active_attempt": summary,
+                            },
+                            status=409,
+                        )
+                    except payments.CheckoutUnavailable:
+                        raise OrderNotFound()
+                if not Order.objects.filter(
+                    customer=customer, reference=order_reference
+                ).exists():
+                    raise OrderNotFound()
+                return Response(
+                    {
+                        "reason": "checkout_unavailable",
+                        "action": "open_order_detail",
+                    },
+                    status=409,
+                )
             if action == "select":
                 reference, choice_separator, choice = referenced.partition(":")
                 if not choice_separator:
@@ -708,6 +936,19 @@ def _dispatch_update(data, sender_id, customer):
         )
         has_intake_replay = retries.filter(action="intake_answer").exists()
         file_reference = data.get("file_reference") or data.get("document_reference")
+        if (
+            telegram_document is None
+            and not file_reference
+            and not has_intake_replay
+            and not text.startswith("/")
+            and payments.has_wallet_top_up_prompt(customer)
+        ):
+            def top_up_operation():
+                result = payments.start_top_up(customer, text)
+                payments.clear_wallet_top_up_prompt(customer)
+                return result
+
+            return _top_up_response(top_up_operation)
         if (
             telegram_document is None
             and not file_reference

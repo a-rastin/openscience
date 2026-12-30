@@ -8,7 +8,7 @@ from access.membership import (
     ChannelMembershipRequired,
     require_channel_membership,
 )
-from orders.models import FileReference, Order
+from orders.models import DELIVERY_ARCHIVE_PURPOSES, FileReference, Order
 from outbox import clock
 from outbox.models import OutboxWork, RefundPortion
 from outbox.refunds import ensure_refund_portions
@@ -21,6 +21,14 @@ class WorkSkipped(Exception):
     pass
 
 
+class WorkDeferred(Exception):
+    pass
+
+
+class WorkWaitingForMembership(Exception):
+    pass
+
+
 def claim_work(work_id, *, now=None, lease_seconds=None):
     now = now or clock.now()
     if lease_seconds is None:
@@ -28,7 +36,10 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
     token = secrets.token_hex(16)
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
-        if work.completed_at is not None or work.status != "pending":
+        if work.completed_at is not None or work.status not in {
+            "pending",
+            "waiting_for_membership",
+        }:
             return None, work
         if work.next_retry_at > now:
             return None, work
@@ -38,9 +49,12 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
             and work.lease_expires_at > now
         ):
             return None, work
+        work.status = "pending"
         work.claim_token = token
         work.lease_expires_at = now + timedelta(seconds=lease_seconds)
-        work.save(update_fields=["claim_token", "lease_expires_at"])
+        work.save(
+            update_fields=["status", "claim_token", "lease_expires_at"]
+        )
         return token, work
 
 
@@ -110,15 +124,51 @@ def _check_eligibility(work):
         document = payload.get("document_reference") or payload.get("document")
         if not isinstance(document, str) or not document:
             raise WorkSkipped("release_ineligible")
-        if not FileReference.objects.filter(
+        document_reference = FileReference.objects.filter(
             order=order, reference=document
-        ).exists():
+        ).first()
+        if document_reference is None:
+            if not FileReference.objects.filter(reference=document).exists():
+                raise WorkDeferred("release_archive_unavailable")
+            raise WorkSkipped("release_ineligible")
+        if not document_reference.available:
+            raise WorkDeferred("release_archive_unavailable")
+        if (
+            document_reference.purpose
+            and document_reference.purpose not in DELIVERY_ARCHIVE_PURPOSES
+        ):
             raise WorkSkipped("release_ineligible")
         try:
             require_channel_membership(telegram_id)
         except ChannelMembershipRequired:
-            raise WorkSkipped("release_ineligible")
+            raise WorkWaitingForMembership("channel_membership_required")
     return order
+
+
+def _record_waiting_for_membership(work_id, *, token, reason):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return work
+        work.status = "waiting_for_membership"
+        work.outcome = None
+        work.failure_reason = reason
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "status",
+                "outcome",
+                "failure_reason",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        return work
 
 
 def _record_skipped(work_id, *, token, reason, now):
@@ -405,6 +455,14 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
     except WorkSkipped as skipped:
         return _record_skipped(
             work_id, token=token, reason=str(skipped), now=now
+        )
+    except WorkDeferred as deferred:
+        return _record_retry(
+            work_id, token=token, now=now, reason=str(deferred)
+        )
+    except WorkWaitingForMembership as waiting:
+        return _record_waiting_for_membership(
+            work_id, token=token, reason=str(waiting)
         )
     telegram = telegram or TelegramAdapter()
     if work.work_type == "refund":

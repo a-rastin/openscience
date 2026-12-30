@@ -61,6 +61,9 @@ def require_channel_membership(telegram_id: int) -> None:
     if status in {"creator", "administrator", "member"} or (
         status == "restricted" and result.get("is_member") is True
     ):
+        from outbox.services import reactivate_waiting_releases
+
+        reactivate_waiting_releases(telegram_id)
         return
     if status in {"left", "kicked"} or (
         status == "restricted" and result.get("is_member") is False

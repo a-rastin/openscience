@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import json
 import os
@@ -6,10 +7,14 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LabeledPrice,
     Message,
 )
 
 from bot.backend import Backend
+
+PRE_CHECKOUT_TIMEOUT = 9.0
+PRE_CHECKOUT_OUTCOME_TIMEOUT = 2.0
 
 
 class DeliveryError(Exception):
@@ -82,6 +87,19 @@ _ERROR_MESSAGES = {
     "discount_code_rejected": "کد تخفیف پذیرفته نشد. لطفاً دوباره تلاش کنید یا این مرحله را رد کنید.",
     "discount_redemption_unavailable": "امکان بررسی کد تخفیف در حال حاضر وجود ندارد. می‌توانید دوباره تلاش کنید یا این مرحله را رد کنید.",
     "discount_redemption_uncertain": "وضعیت کد تخفیف نامشخص است. می‌توانید همین کد را دوباره بفرستید یا این مرحله را رد کنید.",
+    "quote_missing": "برای این سفارش ابتدا باید قیمت قطعی انتخاب شود.",
+    "obligation_already_paid": "این قسط قبلاً پرداخت شده است.",
+    "active_attempt_exists": "یک پرداخت فعال دیگر دارید. ابتدا آن را تکمیل یا لغو کنید.",
+    "checkout_unavailable": "امکان شروع پرداخت برای این سفارش وجود ندارد.",
+    "attempt_cancelled": "این پرداخت لغو شده است.",
+    "attempt_expired": "مهلت این پرداخت به پایان رسیده است.",
+    "attempt_already_approved": "این پرداخت قبلاً تأیید شده است.",
+    "payment_not_found": "پرداخت مورد نظر پیدا نشد.",
+    "invalid_top_up_amount": "مبلغ شارژ کیف پول باید یک عدد صحیح مثبت باشد.",
+    "revision_not_found": "اصلاحیه مورد نظر پیدا نشد.",
+    "revision_fee_not_required": "برای این اصلاحیه پرداخت هزینه لازم نیست.",
+    "revision_fee_already_paid": "هزینه این اصلاحیه قبلاً پرداخت شده است.",
+    "amount_mismatch": "مبلغ پرداخت با هزینه اصلاحیه یکسان نیست.",
 }
 _DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
 
@@ -233,6 +251,41 @@ def _is_incomplete(result) -> bool:
     return getattr(result, "update_status", None) in {"pending", "failed"}
 
 
+async def _send_invoice(message: Message, invoice) -> None:
+    if not isinstance(invoice, dict):
+        return
+    amount = invoice.get("amount")
+    payload = invoice.get("payload")
+    currency = invoice.get("currency", "XTR")
+    title = invoice.get("title")
+    description = invoice.get("description") or title
+    label = invoice.get("label") or title
+    if (
+        isinstance(amount, bool)
+        or not isinstance(amount, int)
+        or amount <= 0
+        or not isinstance(payload, str)
+        or not payload
+        or not isinstance(title, str)
+        or not title
+        or not isinstance(description, str)
+        or not description
+        or not isinstance(label, str)
+        or not label
+        or not isinstance(currency, str)
+        or not currency
+    ):
+        return
+    await message.bot.send_invoice(
+        chat_id=message.chat.id,
+        title=title,
+        description=description,
+        payload=payload,
+        currency=currency,
+        prices=[LabeledPrice(label=label, amount=amount)],
+    )
+
+
 async def _acknowledge(
     backend: Backend,
     sender_id: int,
@@ -370,6 +423,10 @@ async def handle_message(
     await _deliver(
         lambda: message.answer(text, reply_markup=markup)
     )
+    if isinstance(acknowledgement, dict) and "invoice" in acknowledgement:
+        await _deliver(
+            lambda: _send_invoice(message, acknowledgement["invoice"])
+        )
     return acknowledgement
 
 
@@ -405,11 +462,34 @@ async def handle_callback(
                 await callback.answer()
                 answered = True
             await callback.message.answer(text, reply_markup=markup)
+            if isinstance(acknowledgement, dict) and "invoice" in acknowledgement:
+                await _send_invoice(
+                    callback.message, acknowledgement["invoice"]
+                )
 
         await _deliver(deliver)
     else:
         await _deliver(lambda: callback.answer(text))
     return acknowledgement
+
+
+async def _report_pre_checkout_outcome(
+    backend: Backend,
+    sender_id: int,
+    outcome: str,
+    evidence: dict,
+    update_id: int | None,
+) -> None:
+    report = getattr(backend, "report_pre_checkout_outcome", None)
+    if not callable(report):
+        return
+    try:
+        await asyncio.wait_for(
+            report(sender_id, outcome, dict(evidence), update_id),
+            timeout=PRE_CHECKOUT_OUTCOME_TIMEOUT,
+        )
+    except Exception:
+        return
 
 
 async def handle_pre_checkout_query(
@@ -418,31 +498,66 @@ async def handle_pre_checkout_query(
     sender = query.from_user
     evidence = query.model_dump(mode="json", exclude_none=True)
     try:
-        acknowledgement = await _acknowledge(
-            backend,
-            sender.id,
-            "pre_checkout_query",
-            "",
-            evidence=evidence,
-            update_id=update_id,
+        acknowledgement = await asyncio.wait_for(
+            _acknowledge(
+                backend,
+                sender.id,
+                "pre_checkout_query",
+                "",
+                evidence=evidence,
+                update_id=update_id,
+            ),
+            timeout=PRE_CHECKOUT_TIMEOUT,
         )
     except Exception:
+        try:
+            await _deliver(
+                lambda: query.bot.answer_pre_checkout_query(
+                    query.id,
+                    ok=False,
+                    error_message="خطای موقت در بررسی پرداخت.",
+                )
+            )
+        finally:
+            await _report_pre_checkout_outcome(
+                backend, sender.id, "unknown", evidence, update_id
+            )
+        return None
+    ok = (
+        isinstance(acknowledgement, dict)
+        and not _is_incomplete(acknowledgement)
+        and acknowledgement.get("ok") is True
+    )
+    if ok:
+        try:
+            await _deliver(
+                lambda: query.bot.answer_pre_checkout_query(
+                    query.id, ok=True, error_message=None
+                )
+            )
+        except Exception:
+            await _report_pre_checkout_outcome(
+                backend, sender.id, "unknown", evidence, update_id
+            )
+            raise
+        await _report_pre_checkout_outcome(
+            backend, sender.id, "delivered", evidence, update_id
+        )
+        return acknowledgement
+    confirmed_rejection = (
+        isinstance(acknowledgement, dict)
+        and not _is_incomplete(acknowledgement)
+        and acknowledgement.get("ok") is False
+    )
+    try:
         await _deliver(
             lambda: query.bot.answer_pre_checkout_query(
-                query.id, ok=False, error_message="خطای موقت در بررسی پرداخت."
+                query.id, ok=False, error_message="پرداخت قابل تایید نیست."
             )
         )
-        return None
-    ok = True
-    if isinstance(acknowledgement, dict):
-        if "ok" in acknowledgement:
-            ok = bool(acknowledgement["ok"])
-        elif _is_incomplete(acknowledgement) or "reason" in acknowledgement:
-            ok = False
-    error_message = None if ok else "پرداخت قابل تایید نیست."
-    await _deliver(
-        lambda: query.bot.answer_pre_checkout_query(
-            query.id, ok=ok, error_message=error_message
-        )
-    )
+    finally:
+        if not confirmed_rejection:
+            await _report_pre_checkout_outcome(
+                backend, sender.id, "unknown", evidence, update_id
+            )
     return acknowledgement

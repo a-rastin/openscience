@@ -35,6 +35,9 @@ class Order(models.Model):
         ]
 
 
+DELIVERY_ARCHIVE_PURPOSES = ("archive", "delivery", "delivery_archive")
+
+
 class FileReference(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE)
     reference = models.CharField(max_length=255, unique=True)
