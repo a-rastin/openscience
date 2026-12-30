@@ -235,3 +235,4 @@
 | `spec06-ticket02-test05` | First Deposit settlement preserves prior invitation attribution and keeps a cutoff that rejects later attribution after refunds |
 | `spec06-ticket03-test01` | An uncertain approved attempt stays pending across restart and blocks cancellation expiry and replacement checkout |
 | `spec06-ticket03-test02` | Unmatched successful payment evidence records pending reconciliation cases independently of membership without financial effects |
+| `spec06-ticket03-test03` | Conflicting payment evidence preserves the accepted receipt and settled obligation while separate conflicts add no second effect |
