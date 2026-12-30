@@ -10,6 +10,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 
 ## [Unreleased]
 
+### Added
+
+- **[wallet]** Customers have a Wallet with credit that is usable only at Open Science and cannot be withdrawn. The Wallet shows available and allocated Star amounts separately, records grants with their source, Customer, offering scope and time, keeps an append-only signed ledger, and ignores a repeated grant source. (`wallet/models.py`, `wallet/services.py`, `wallet/migrations/0001_initial.py`, `access/views.py`)
+
 ### Fixed
 
 - **[intake]** Submitting a Discount Code could leave a Telegram update unfinished and block later updates for the same Customer. Wallet unavailability and uncertain redemption now return a recoverable response and complete the update, so the Customer can skip the step, discard the draft, or return to the main menu. (`access/views.py`, `orders/intake.py`, `wallet/redemption.py`)
@@ -24,3 +28,4 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 - Spec 03 and Spec 04 passed 57 Vitest tests and 35 pytest tests. Both focused recovery cases passed. See the [Bug 02 progress record](dev/progress-tracker/spec-04-bug-02.md).
 - The PostgreSQL Vitest scenario verified that intake rejects a 256-character name and saves a 255-character correction. All 73 pytest tests passed. See the [Bug 03 progress record](dev/progress-tracker/spec-04-bug-03.md).
 - All 74 pytest tests passed, including the bot-to-Django regression for a proposal and its comments attachment. Django found no migration drift. See the [Bug 04 progress record](dev/progress-tracker/spec-04-bug-04.md).
+- Targeted Wallet Vitest scenarios passed (3 files / 3 tests) and targeted pytest scenarios passed (9 tests). See the [Ticket 01 progress record](dev/progress-tracker/spec-05-ticket-01.md).
