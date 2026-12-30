@@ -602,11 +602,14 @@ def _dispatch_update(data, sender_id, customer):
                             customer, order_reference
                         )
                     )
-                if purpose == "deposit":
+                if purpose in {"deposit", "final_payment"}:
+                    start = (
+                        payments.start_deposit
+                        if purpose == "deposit"
+                        else payments.start_final_payment
+                    )
                     try:
-                        return Response(
-                            payments.start_deposit(customer, order_reference)
-                        )
+                        return Response(start(customer, order_reference))
                     except payments.QuoteMissing:
                         return Response(
                             {
@@ -619,6 +622,14 @@ def _dispatch_update(data, sender_id, customer):
                         return Response(
                             {
                                 "reason": "obligation_already_paid",
+                                "action": "open_order_detail",
+                            },
+                            status=409,
+                        )
+                    except payments.FinalPaymentNotReady:
+                        return Response(
+                            {
+                                "reason": "checkout_unavailable",
                                 "action": "open_order_detail",
                             },
                             status=409,

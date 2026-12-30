@@ -84,6 +84,10 @@ class ObligationAlreadyPaid(CheckoutUnavailable):
     pass
 
 
+class FinalPaymentNotReady(CheckoutUnavailable):
+    pass
+
+
 class ActiveAttemptExists(CheckoutUnavailable):
     def __init__(self, attempt):
         self.attempt = attempt
@@ -240,9 +244,26 @@ def attempt_summary(attempt):
     return summary
 
 
+_INSTALLMENT_COPY = {
+    "deposit": {
+        "heading": "پرداخت پیش‌پرداخت",
+        "invoice_title": "پیش‌پرداخت سفارش",
+        "description_prefix": "پیش‌پرداخت سفارش",
+        "label": "پیش‌پرداخت",
+    },
+    "final_payment": {
+        "heading": "پرداخت تسویه‌حساب",
+        "invoice_title": "تسویه‌حساب سفارش",
+        "description_prefix": "تسویه‌حساب سفارش",
+        "label": "تسویه‌حساب",
+    },
+}
+
+
 def _checkout_view(attempt, quote, order):
+    copy = _INSTALLMENT_COPY[attempt.purpose]
     lines = [
-        "پرداخت پیش‌پرداخت",
+        copy["heading"],
         f"مبلغ قطعی سفارش: {quote.total} استار",
         f"مدت تحویل: {quote.duration} روز",
         f"مبلغ این قسط: {attempt.amount_due} استار",
@@ -267,12 +288,12 @@ def _checkout_view(attempt, quote, order):
     }
     if attempt.external_amount > 0:
         result["invoice"] = {
-            "title": "پیش‌پرداخت سفارش",
-            "description": f"پیش‌پرداخت سفارش {order.reference}",
+            "title": copy["invoice_title"],
+            "description": f"{copy['description_prefix']} {order.reference}",
             "payload": attempt.invoice_payload,
             "currency": attempt.currency,
             "amount": attempt.external_amount,
-            "label": "پیش‌پرداخت",
+            "label": copy["label"],
         }
     else:
         result["direct_settlement"] = True
@@ -350,7 +371,7 @@ def expire_due_attempts(customer, *, at=None):
         _expire_locked(customer, attempt)
 
 
-def start_deposit(customer, order_reference):
+def _start_installment(customer, order_reference, *, purpose):
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)
         order = (
@@ -365,7 +386,7 @@ def start_deposit(customer, order_reference):
             raise QuoteMissing()
         obligation = (
             PaymentObligation.objects.select_for_update()
-            .filter(quote=quote, kind="deposit")
+            .filter(quote=quote, kind=purpose)
             .first()
         )
         if obligation is None:
@@ -375,7 +396,7 @@ def start_deposit(customer, order_reference):
                 PaymentAttempt.objects.filter(
                     customer=locked,
                     obligation=obligation,
-                    purpose="deposit",
+                    purpose=purpose,
                     status="settled",
                 )
                 .order_by("-id")
@@ -384,6 +405,8 @@ def start_deposit(customer, order_reference):
             if settled is not None:
                 return _order_detail_for_attempt(locked, settled)
             raise ObligationAlreadyPaid()
+        if purpose == "final_payment" and order.state != "ready_for_final_payment":
+            raise FinalPaymentNotReady()
 
         expire_due_attempts(locked)
         existing = (
@@ -395,7 +418,7 @@ def start_deposit(customer, order_reference):
             if existing.status == "pending":
                 raise ActiveAttemptExists(existing)
             if (
-                existing.purpose == "deposit"
+                existing.purpose == purpose
                 and existing.obligation_id == obligation.pk
             ):
                 return _checkout_view(existing, quote, order)
@@ -404,22 +427,19 @@ def start_deposit(customer, order_reference):
         reference = secrets.token_urlsafe(18)
         attempt = PaymentAttempt.objects.create(
             customer=locked,
-            purpose="deposit",
+            purpose=purpose,
             obligation=obligation,
             reference=reference,
             amount_due=obligation.amount,
             expires_at=clock_now() + PAYMENT_ATTEMPT_TTL,
         )
-        try:
-            reservation = reserve_installment_credit(
-                locked,
-                reference,
-                kind="deposit",
-                offering=order.offering,
-                amount_due=obligation.amount,
-            )
-        except IntegrityError:
-            raise
+        reservation = reserve_installment_credit(
+            locked,
+            reference,
+            kind=purpose,
+            offering=order.offering,
+            amount_due=obligation.amount,
+        )
         attempt.credit_applied = reservation.credit_applied
         attempt.external_amount = reservation.stars_due
         if attempt.external_amount > 0:
@@ -438,8 +458,20 @@ def start_deposit(customer, order_reference):
             ]
         )
         if attempt.external_amount == 0:
-            return _settle_deposit_locked(locked, attempt, obligation)
+            if purpose == "deposit":
+                return _settle_deposit_locked(locked, attempt, obligation)
+            return _settle_final_payment_locked(locked, attempt, obligation)
         return _checkout_view(attempt, quote, order)
+
+
+def start_deposit(customer, order_reference):
+    return _start_installment(customer, order_reference, purpose="deposit")
+
+
+def start_final_payment(customer, order_reference):
+    return _start_installment(
+        customer, order_reference, purpose="final_payment"
+    )
 
 
 def start_top_up(customer, amount):

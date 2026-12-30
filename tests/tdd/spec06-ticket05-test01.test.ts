@@ -202,8 +202,9 @@ test("Final Payment starts only for a ready Order and shows the fixed installmen
     expect(invoicePayload.length).toBeGreaterThan(8);
 
     const attempt = await client.query(
-      `SELECT purpose, status, obligation_id, amount_due, credit_applied,
-              external_amount, currency, invoice_payload
+      `SELECT purpose, status, obligation_id::int AS obligation_id,
+              amount_due, credit_applied, external_amount, currency,
+              invoice_payload
        FROM payments_paymentattempt WHERE reference = $1`,
       [attemptReference],
     );
