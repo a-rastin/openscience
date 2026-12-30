@@ -256,3 +256,4 @@
 | `spec07-ticket01-test04` | Statistics show invited Customers and earned Stars from Referrals after spending while isolating other Customers and logs |
 | `spec07-ticket02-test01` | Invitation attribution rejects reciprocal and transitive invitation cycles while preserving accepted invitations |
 | `spec07-ticket02-test02` | Racing reciprocal invitations never create a cycle and accept one direction per pair |
+| `spec07-ticket02-test03` | Invitation link entry keeps the signed-in Customer, attributes the inviter with UTC time and grants no Wallet credit |
