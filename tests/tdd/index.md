@@ -104,3 +104,4 @@
 | `spec03-ticket01-test02` | Initial Catalog contains all fourteen rates and rejects duplicates while allowing equal prices for distinct Degrees |
 | `spec03-ticket01-test03` | Bot renders Catalog Persian prices for command and menu button |
 | `spec03-ticket01-test04` | Rerunning deployment seeding preserves a PhD thesis price edit and leaves fourteen rates |
+| `spec03-ticket03-test01` | A member presents a Price Offer only for their own completed intake while incomplete and foreign Orders stay protected |
