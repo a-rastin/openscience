@@ -139,6 +139,7 @@
 | `spec04-ticket01-test06` | Persian shop starts intake and a plain Persian message saves the university answer |
 | `spec04-ticket01-test07` | Persian aiogram conversation renders shop, intake questions and degree buttons |
 | `spec04-ticket01-test08` | Stale intake answer renders a Persian error with the current Degree buttons |
+| `spec04-ticket06-test01` | Thesis writing requires university, five Degrees and an unfamiliar Major before the proposal upload prompt |
 | `spec04-ticket05-test01` | Paper intake completes for a thesis or research project source using only its chosen file |
 | `spec04-ticket04-test01` | Proposal editing requires an available proposal reference for its own Order before asking for comments |
 | `spec04-ticket03-test01` | Research proposal asks university, project title and study type with ten choices while rejecting an unknown choice |
