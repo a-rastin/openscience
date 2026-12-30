@@ -1,3 +1,5 @@
+import hashlib
+import json
 import secrets
 from datetime import timedelta
 
@@ -13,6 +15,7 @@ from payments.models import (
     PaymentEvent,
     PaymentObligation,
     PaymentReceipt,
+    PaymentReconciliationCase,
 )
 from quotes.models import Quote
 from referrals.services import close_invitation_eligibility
@@ -53,6 +56,115 @@ class AttemptNotExpired(Exception):
 
 class AttemptAlreadyApproved(Exception):
     pass
+
+
+class AttemptNotApproved(Exception):
+    pass
+
+
+_TRANSPORT_EVIDENCE_KEYS = {
+    "update_id",
+    "retry_key",
+    "display_name",
+    "chat_type",
+    "text",
+}
+
+
+def _fingerprint(value):
+    raw = json.dumps(
+        value,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+        default=str,
+    )
+    return hashlib.sha256(raw.encode()).hexdigest()
+
+
+def _record_case(
+    *,
+    customer,
+    kind,
+    reason,
+    fingerprint,
+    evidence=None,
+    attempt=None,
+    obligation=None,
+    receipt=None,
+    event=None,
+    purpose="",
+    amount=None,
+    currency="",
+    invoice_payload="",
+    telegram_payment_charge_id="",
+):
+    case, _ = PaymentReconciliationCase.objects.get_or_create(
+        evidence_fingerprint=fingerprint,
+        defaults={
+            "customer": customer,
+            "attempt": attempt,
+            "obligation": obligation,
+            "receipt": receipt,
+            "event": event,
+            "kind": kind,
+            "reason": reason,
+            "purpose": purpose,
+            "amount": amount,
+            "currency": currency,
+            "invoice_payload": invoice_payload,
+            "telegram_payment_charge_id": telegram_payment_charge_id,
+            "evidence": evidence if isinstance(evidence, dict) else {},
+        },
+    )
+    return case
+
+
+def mark_attempt_uncertainty(
+    customer,
+    attempt_reference,
+    *,
+    reason="telegram_outcome_uncertain",
+    evidence=None,
+):
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        attempt = (
+            PaymentAttempt.objects.select_for_update()
+            .filter(customer=locked, reference=attempt_reference)
+            .first()
+        )
+        if attempt is None:
+            raise AttemptNotFound()
+        if attempt.status not in {"active", "pending"} or attempt.approved_at is None:
+            raise AttemptNotApproved()
+        if attempt.status == "active":
+            attempt.status = "pending"
+            attempt.save(update_fields=["status", "updated_at"])
+        _record_case(
+            customer=locked,
+            kind="attempt_uncertain",
+            reason=reason,
+            fingerprint=_fingerprint(
+                {"kind": "attempt_uncertain", "attempt_id": attempt.pk}
+            ),
+            evidence=evidence,
+            attempt=attempt,
+            obligation=(
+                PaymentObligation.objects.get(pk=attempt.obligation_id)
+                if attempt.obligation_id is not None
+                else None
+            ),
+            purpose=attempt.purpose,
+            amount=(
+                attempt.external_amount
+                if attempt.external_amount > 0
+                else attempt.amount_due
+            ),
+            currency=attempt.currency,
+            invoice_payload=attempt.invoice_payload or "",
+        )
+        return attempt
 
 
 def _attempt_view(attempt):
@@ -192,10 +304,12 @@ def start_deposit(customer, order_reference):
         expire_due_attempts(locked)
         existing = (
             PaymentAttempt.objects.select_for_update()
-            .filter(customer=locked, status="active")
+            .filter(customer=locked, status__in=["active", "pending"])
             .first()
         )
         if existing is not None:
+            if existing.status == "pending":
+                raise ActiveAttemptExists(existing)
             if (
                 existing.purpose == "deposit"
                 and existing.obligation_id == obligation.pk

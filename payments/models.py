@@ -81,7 +81,7 @@ class PaymentAttempt(models.Model):
         constraints = [
             models.UniqueConstraint(
                 fields=["customer"],
-                condition=models.Q(status="active"),
+                condition=models.Q(status__in=["active", "pending"]),
                 name="one_active_payment_attempt_per_customer",
             ),
             models.CheckConstraint(
@@ -97,7 +97,13 @@ class PaymentAttempt(models.Model):
             ),
             models.CheckConstraint(
                 condition=models.Q(
-                    status__in=["active", "cancelled", "expired", "settled"]
+                    status__in=[
+                        "active",
+                        "pending",
+                        "cancelled",
+                        "expired",
+                        "settled",
+                    ]
                 ),
                 name="payment_attempt_status_valid",
             ),
@@ -154,6 +160,108 @@ class PaymentReceipt(models.Model):
                 name="one_payment_receipt_per_obligation",
             ),
         ]
+
+
+class PaymentReconciliationCase(models.Model):
+    KINDS = (
+        ("attempt_uncertain", "Attempt uncertain"),
+        ("unmatched_payment", "Unmatched payment"),
+        ("conflicting_payment", "Conflicting payment"),
+    )
+    STATUSES = (
+        ("pending", "Pending"),
+        ("resolved", "Resolved"),
+    )
+
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="payment_reconciliation_cases",
+    )
+    attempt = models.ForeignKey(
+        PaymentAttempt,
+        on_delete=models.PROTECT,
+        related_name="reconciliation_cases",
+        null=True,
+        blank=True,
+    )
+    obligation = models.ForeignKey(
+        PaymentObligation,
+        on_delete=models.PROTECT,
+        related_name="reconciliation_cases",
+        null=True,
+        blank=True,
+    )
+    receipt = models.ForeignKey(
+        PaymentReceipt,
+        on_delete=models.PROTECT,
+        related_name="reconciliation_cases",
+        null=True,
+        blank=True,
+    )
+    event = models.ForeignKey(
+        "PaymentEvent",
+        on_delete=models.PROTECT,
+        related_name="reconciliation_cases",
+        null=True,
+        blank=True,
+    )
+    kind = models.CharField(max_length=32)
+    reason = models.CharField(max_length=64)
+    status = models.CharField(max_length=16, default="pending")
+    purpose = models.CharField(max_length=32, blank=True, default="")
+    amount = models.BigIntegerField(null=True, blank=True)
+    currency = models.CharField(max_length=8, blank=True, default="")
+    invoice_payload = models.CharField(max_length=255, blank=True, default="")
+    telegram_payment_charge_id = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    evidence = models.JSONField(default=dict, blank=True)
+    evidence_fingerprint = models.CharField(max_length=64, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    resolved_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(
+                    kind__in=[
+                        "attempt_uncertain",
+                        "unmatched_payment",
+                        "conflicting_payment",
+                    ]
+                ),
+                name="payment_reconciliation_case_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(status__in=["pending", "resolved"]),
+                name="payment_reconciliation_case_status_valid",
+            ),
+        ]
+
+    def references(self):
+        refs = [f"case:{self.pk}"]
+        if self.event_id is not None:
+            refs.append(f"event:{self.event_id}")
+        if self.receipt_id is not None:
+            refs.append(f"receipt:{self.receipt_id}")
+        if self.attempt_id is not None:
+            refs.append(f"attempt:{self.attempt.reference}")
+            approval = (
+                self.attempt.approval_evidence
+                if isinstance(self.attempt.approval_evidence, dict)
+                else {}
+            )
+            query_id = approval.get("query_id")
+            if isinstance(query_id, str) and query_id:
+                refs.append(f"approval:{query_id}")
+        if self.telegram_payment_charge_id:
+            refs.append(f"charge:{self.telegram_payment_charge_id}")
+        evidence = self.evidence if isinstance(self.evidence, dict) else {}
+        reference = evidence.get("reference")
+        if isinstance(reference, str) and reference:
+            refs.append(f"evidence:{reference}")
+        return ", ".join(refs)
 
 
 class PaymentEvent(models.Model):
