@@ -559,6 +559,11 @@ def _validate_answer(draft, step, answer, file_reference=None):
             if len(value) > 255:
                 raise ValueError("discount code is too long")
             return value
+        if step == "main_researcher":
+            limit = Order._meta.get_field("researcher_name").max_length
+            if len(value) > limit:
+                raise ValueError("researcher name is too long")
+            return value
         if len(value) > 500:
             raise ValueError("text answer is too long")
         if step == "title" and len(value) > 255:
