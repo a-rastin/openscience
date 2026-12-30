@@ -698,15 +698,6 @@ def _dispatch_update(data, sender_id, customer):
     if kind == "message":
         text = data.get("text", "")
         telegram_document = data.get("telegram_document")
-        if telegram_document is None and (
-            text == "/start" or text.startswith("/start ")
-        ):
-            token = text[len("/start "):].strip() if text.startswith("/start ") else ""
-            if token:
-                referrals.attribute_invitation(token, customer)
-            return _menu_response()
-        if telegram_document is None and text in COMMAND_VIEWS:
-            return view_response(COMMAND_VIEWS[text], customer)
         candidate_retry_key = data.get("retry_key")
         retries = (
             MutationRetry.objects.filter(
@@ -720,11 +711,13 @@ def _dispatch_update(data, sender_id, customer):
         if (
             telegram_document is None
             and not file_reference
-            and text
-            and not text.startswith("/")
             and not has_intake_replay
             and (
-                has_wallet_redemption_prompt(customer)
+                (
+                    text
+                    and not text.startswith("/")
+                    and has_wallet_redemption_prompt(customer)
+                )
                 or retries.filter(action="wallet_redeem").exists()
             )
         ):
@@ -736,6 +729,15 @@ def _dispatch_update(data, sender_id, customer):
             except WalletRetryConflict:
                 raise RetryKeyConflict()
             return Response(result, status=status)
+        if telegram_document is None and (
+            text == "/start" or text.startswith("/start ")
+        ):
+            token = text[len("/start "):].strip() if text.startswith("/start ") else ""
+            if token:
+                referrals.attribute_invitation(token, customer)
+            return _menu_response()
+        if telegram_document is None and text in COMMAND_VIEWS:
+            return view_response(COMMAND_VIEWS[text], customer)
         has_active_intake = IntakeDraft.objects.filter(
             customer=customer, status="active"
         ).exists()
