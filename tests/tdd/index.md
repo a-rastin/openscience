@@ -188,3 +188,4 @@
 | `spec05-ticket02-test02` | A signed-in Manager deducts 40 Stars with a reason and the Customer sees 60 available with a traceable ledger debit |
 | `spec05-ticket02-test03` | Rejected adjustments from unauthorized users or with blank reasons zero fractional or missing versions leave balance and history unchanged |
 | `spec05-ticket02-test04` | Retrying the same adjustment key applies once while changed amount reason actor or version under that key is rejected |
+| `spec05-ticket02-test05` | Wallet ledger grant and Manager audit history are read-only in the dashboard |
