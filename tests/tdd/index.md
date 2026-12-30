@@ -133,3 +133,4 @@
 | `spec03-bug06-test01` | Manager dashboard labels Degree and Offering by their titles rather than default object reprs |
 | `spec04-ticket01-test01` | Concurrent starts keep one active draft, block another offering and resume the same form |
 | `spec04-ticket01-test02` | Submitted university survives restart and cache loss at Degree while invalid input keeps the step and answers |
+| `spec04-ticket01-test03` | Wrong step and stale version return the current step while retry replay advances once and conflicts on changed input |
