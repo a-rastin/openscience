@@ -211,3 +211,4 @@
 | `spec05-ticket05-test03` | Installment reservation caps applied credit returns the Stars remainder preserves the Quote and rejects top-ups and Revision fees |
 | `spec05-ticket05-test04` | Resuming an attempt after new credit returns the original split and conflicting details for that attempt are rejected |
 | `spec05-ticket05-test05` | Competing reservations and Manager debits lock credit without making available negative |
+| `spec05-ticket06-test01` | Manager cannot deduct reserved credit and cancellation before approval releases it |
