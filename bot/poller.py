@@ -219,7 +219,23 @@ class UpdatePoller:
         )
 
     async def run_forever(self) -> None:
+        poll_attempt = 0
         while True:
-            updates = await self.poll_once()
-            if updates or self._tasks:
-                await asyncio.sleep(self.idle_delay)
+            try:
+                updates = await self.poll_once()
+            except Exception as exc:
+                poll_attempt += 1
+                delay = self._backoff_delay(poll_attempt)
+                retry_after = getattr(exc, "retry_after", None)
+                if isinstance(retry_after, (int, float)):
+                    delay = max(delay, retry_after)
+                logger.warning(
+                    "telegram_polling_failed attempt=%s error_type=%s delay=%s",
+                    poll_attempt,
+                    type(exc).__name__,
+                    delay,
+                )
+                await asyncio.sleep(delay)
+                continue
+            poll_attempt = 0
+            await asyncio.sleep(self.idle_delay)
