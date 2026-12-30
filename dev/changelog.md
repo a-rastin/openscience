@@ -106,6 +106,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[orders]** Orders in `awaiting_selection` were missing from the unpaid Deposit state check, so customers with a Price Offer but no selection yet saw their Deposit as settled → `awaiting_selection` is now treated as unpaid alongside `intake` and `awaiting_deposit`. (`orders/services.py`)
 - **[catalog]** Managers could configure a 1-Star base price that passed validation but later produced a zero Final Payment and an `IntegrityError` during selection → rate validation and the database Rate constraint now require a minimum base price of two Stars. (`catalog/services.py`, `catalog/models.py`, `catalog/migrations/0003_remove_rate_catalog_rate_base_price_positive_and_more.py`)
 - **[quotes]** Price Offer presentation created new offers for Orders already awaiting deposit, accepted, or delivered, showing conflicting prices after a Quote was fixed → `present_price_offer()` now rejects Orders outside `intake` or `awaiting_selection` with `SelectionUnavailable` before reading rates or creating an offer, mapped to the existing 409 `price_offer_unavailable` response. (`quotes/services.py`, `access/views.py`)
+- **[quotes]** Quote immutability relied only on the model `save()` override, so `QuerySet.update()`, `bulk_update()` and deletion could rewrite fixed financial terms → database triggers now reject Quote updates and deletions on PostgreSQL and SQLite. (`quotes/migrations/0003_quote_immutability_triggers.py`)
+- **[payments]** Payment Obligation immutability relied only on the model `save()` override, so `QuerySet.update()`, `bulk_update()` and deletion could rewrite fixed amounts or remove obligations → database triggers now reject financial field changes and deletion while keeping `status` transitions updateable. (`payments/migrations/0005_paymentobligation_immutability_triggers.py`)
 
 ### Security
 - **[access]** Reject missing, incorrect, and Telegram-only bot credentials with 401 before Customer creation; ignore form identity claims; sanitize errors and logs to exclude credentials, exceptions, and private paths. (`access/authentication.py`, `access/customers.py`, `openscience/exceptions.py`)
@@ -153,3 +155,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec03-bug01-test01.py` (pytest, `2 passed`); full pytest 51 passed
 - `tests/tdd/spec03-bug02-test01.py` (pytest, `2 passed`); full pytest 53 passed
 - `tests/tdd/spec03-bug03-test01.py` (pytest, `4 passed`); full pytest 57 passed
+- `tests/tdd/spec03-bug04-test01.py` (pytest, `3 passed`); full pytest 60 passed
