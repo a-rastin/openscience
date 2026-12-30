@@ -108,12 +108,12 @@ def parse_tehran_datetime(value):
     return local.astimezone(datetime_timezone.utc)
 
 
-def format_tehran_datetime(instant):
+def format_tehran_datetime(instant, *, include_seconds=False):
     local = instant.astimezone(TEHRAN_TZ)
     jy, jm, jd = _solar_hijri(local.year, local.month, local.day)
-    return _persian_digits(
-        f"{jy:04d}/{jm:02d}/{jd:02d} {local.hour:02d}:{local.minute:02d}"
-    )
+    timespec = "seconds" if include_seconds and local.second else "minutes"
+    time = local.time().isoformat(timespec=timespec)
+    return _persian_digits(f"{jy:04d}/{jm:02d}/{jd:02d} {time}")
 
 
 def _persian_digits(value):

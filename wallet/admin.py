@@ -25,7 +25,7 @@ class TehranSolarHijriDateTimeField(forms.CharField):
         if value in self.empty_values:
             return ""
         if isinstance(value, datetime_type):
-            return format_tehran_datetime(value)
+            return format_tehran_datetime(value, include_seconds=True)
         return super().prepare_value(value)
 
     def to_python(self, value):
