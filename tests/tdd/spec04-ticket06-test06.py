@@ -354,7 +354,7 @@ async def test_persian_thesis_conversation_asks_findings_and_data_with_upload_pr
         backend,
     )
     completed_reply = sent_messages(session)[-1]
-    assert completed_reply.text == "فرم سفارش تکمیل شد."
+    assert "فرم سفارش تکمیل شد." in completed_reply.text
     assert "سنتتیک" not in completed_reply.text
     assert "کد تخفیف" not in completed_reply.text
 

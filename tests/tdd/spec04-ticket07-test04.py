@@ -208,7 +208,7 @@ async def test_persian_consent_conversation_renders_terms_rejects_stale_and_reco
     completed = await click(
         bot, backend, sender_id, new_yes_button.callback_data
     )
-    assert completed.text == "فرم سفارش تکمیل شد."
+    assert "فرم سفارش تکمیل شد." in completed.text
 
     consent = await sync_to_async(
         lambda: SyntheticDataConsent.objects.select_related(

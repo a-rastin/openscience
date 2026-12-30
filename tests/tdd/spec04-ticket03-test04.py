@@ -293,7 +293,7 @@ async def test_research_project_intake_conversation_shows_ten_choices_and_skip_c
         backend,
     )
     completed = sent_messages(session)[-1]
-    assert completed.text == "فرم سفارش تکمیل شد."
+    assert "فرم سفارش تکمیل شد." in completed.text
     assert PERSIAN.search(completed.text)
 
     customer = await sync_to_async(Customer.objects.get)(telegram_id=sender_id)

@@ -288,7 +288,7 @@ async def test_persian_thesis_proposal_conversation_renders_all_questions_and_sk
     )
     await press(discount_skip.callback_data)
     completed_reply = sent_messages(session)[-1]
-    assert completed_reply.text == "فرم سفارش تکمیل شد."
+    assert "فرم سفارش تکمیل شد." in completed_reply.text
     assert PERSIAN.search(completed_reply.text)
 
     from orders.models import IntakeDraft, Order

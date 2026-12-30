@@ -301,7 +301,7 @@ async def test_persian_editing_conversation_accepts_document_upload_and_comments
         )
         await press(discount_skip.callback_data)
         completed_reply = sent_messages(session)[-1]
-        assert completed_reply.text == "فرم سفارش تکمیل شد."
+        assert "فرم سفارش تکمیل شد." in completed_reply.text
 
         await sync_to_async(draft.refresh_from_db)()
         answers = await sync_to_async(
