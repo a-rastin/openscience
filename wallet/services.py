@@ -48,6 +48,13 @@ class CreditSpend:
     balance: WalletBalance
 
 
+@dataclass(frozen=True)
+class CreditReversal:
+    attempt_reference: str
+    reversed: int
+    balance: WalletBalance
+
+
 class InvalidGrant(ValueError):
     pass
 
@@ -576,6 +583,14 @@ def spend_installment_credit(customer, attempt_reference, *, retry_key):
             )
             .order_by("id")
         )
+        if allocations and all(
+            allocation.status == "spent" for allocation in allocations
+        ):
+            return CreditSpend(
+                attempt_reference=attempt_reference,
+                spent=0,
+                balance=wallet_balance(locked),
+            )
         if any(allocation.status != "allocated" for allocation in allocations):
             raise AllocationConflict("allocation is not spendable")
         spent = 0
@@ -593,6 +608,53 @@ def spend_installment_credit(customer, attempt_reference, *, retry_key):
         return CreditSpend(
             attempt_reference=attempt_reference,
             spent=spent,
+            balance=wallet_balance(locked),
+        )
+
+
+def reverse_installment_credit(customer, attempt_reference, *, retry_key):
+    attempt_reference = _validate_attempt_reference(attempt_reference)
+    if (
+        not isinstance(retry_key, str)
+        or not retry_key
+        or len(retry_key) > 255
+    ):
+        raise InvalidReservation("retry_key must be a non-empty string")
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        reservation = (
+            WalletReservation.objects.select_for_update()
+            .filter(attempt_reference=attempt_reference)
+            .first()
+        )
+        if reservation is None:
+            raise InvalidReservation("reservation not found")
+        if reservation.customer_id != locked.pk:
+            raise ReservationConflict(
+                "attempt_reference belongs to a different customer"
+            )
+        allocations = list(
+            WalletAllocation.objects.select_for_update()
+            .filter(
+                grant__customer=locked,
+                attempt_reference=attempt_reference,
+            )
+            .order_by("id")
+        )
+        if any(allocation.status != "spent" for allocation in allocations):
+            raise AllocationConflict("cannot reverse unspent allocation")
+        reversed_total = 0
+        for allocation in allocations:
+            WalletLedgerEntry.objects.create(
+                customer=locked,
+                grant_id=allocation.grant_id,
+                allocation=allocation,
+                amount=allocation.amount,
+            )
+            reversed_total += allocation.amount
+        return CreditReversal(
+            attempt_reference=attempt_reference,
+            reversed=reversed_total,
             balance=wallet_balance(locked),
         )
 
