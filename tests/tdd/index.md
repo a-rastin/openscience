@@ -153,3 +153,4 @@
 | `spec04-ticket02-test02` | All five Degrees keep an unfamiliar Major and preserve the chosen Degree when base prices match |
 | `spec04-ticket02-test03` | Thesis proposal offers all ten study types, accepts the unknown choice and rejects unlisted choices without losing the title |
 | `spec04-ticket06-test02` | Thesis proposal upload rejects missing, unavailable, wrong-purpose and foreign references then resumes at proposal |
+| `spec04-ticket06-test03` | Thesis findings yes requires a findings file, skips data and completes without consent or optional questions |
