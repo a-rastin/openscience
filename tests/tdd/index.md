@@ -240,3 +240,4 @@
 | `spec06-ticket04-test01` | Wallet top-up rejects invalid amounts and shows 100 Stars with zero applied credit and a 100 XTR invoice |
 | `spec06-ticket04-test02` | Racing top-up and Deposit keeps one active attempt while reopening the same top-up resumes its amount and payload |
 | `spec06-ticket04-test03` | Top-up approval leaves the balance unchanged and verified success records one receipt and unrestricted grant atomically |
+| `spec06-ticket04-test04` | Top-up creates no Order settlement or Referral Reward and conflicting receipts enter reconciliation without extra credit |
