@@ -36,6 +36,7 @@ from outbox.services import commit_obligation
 from payments import services as payments
 from quotes import services as quotes
 from referrals import services as referrals
+from wallet.services import wallet_view
 
 MENU_BUTTONS = [
     {"text": "فروشگاه", "action": "view:shop"},
@@ -148,6 +149,8 @@ def view_response(destination, customer, cursor=None):
         return _order_history_response(customer, cursor)
     if destination == "prices":
         return Response(prices_view())
+    if destination == "wallet":
+        return Response(wallet_view(customer))
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
         terms = configuration.terms if configuration else ""

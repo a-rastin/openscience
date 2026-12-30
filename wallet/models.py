@@ -1,0 +1,81 @@
+from django.db import models
+from django.db.models import Q
+from django.db.models.functions import Now
+from django.utils import timezone
+
+
+class WalletGrant(models.Model):
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="wallet_grants",
+    )
+    source_reference = models.CharField(max_length=255, unique=True)
+    amount = models.PositiveIntegerField()
+    offering_scope = models.JSONField(default=list)
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(amount__gt=0),
+                name="wallet_grant_amount_positive",
+            ),
+        ]
+
+
+class WalletLedgerEntry(models.Model):
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="wallet_ledger_entries",
+    )
+    grant = models.ForeignKey(
+        WalletGrant,
+        on_delete=models.PROTECT,
+        related_name="ledger_entries",
+    )
+    amount = models.IntegerField()
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(amount=0),
+                name="wallet_ledger_entry_amount_nonzero",
+            ),
+        ]
+
+    def save(self, *args, **kwargs):
+        if not self._state.adding:
+            raise ValueError("Wallet ledger entries are immutable")
+        return super().save(*args, **kwargs)
+
+    def delete(self, *args, **kwargs):
+        raise ValueError("Wallet ledger entries are immutable")
+
+
+class WalletAllocation(models.Model):
+    grant = models.ForeignKey(
+        WalletGrant,
+        on_delete=models.PROTECT,
+        related_name="allocations",
+    )
+    attempt_reference = models.CharField(max_length=255)
+    amount = models.PositiveIntegerField()
+    status = models.CharField(
+        max_length=16, default="allocated", db_default="allocated"
+    )
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=Q(amount__gt=0),
+                name="wallet_allocation_amount_positive",
+            ),
+            models.CheckConstraint(
+                condition=Q(status__in=["allocated", "spent", "released"]),
+                name="wallet_allocation_status_valid",
+            ),
+        ]
