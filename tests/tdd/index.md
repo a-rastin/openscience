@@ -115,6 +115,7 @@
 | `spec03-ticket05-test02` | Selecting standard from a replacement offer preserves its 801-Star terms and splits 401 and 400 |
 | `spec03-ticket05-test03` | Repricing and restart leave a selected Quote and its obligations unchanged when the Order reopens |
 | `spec03-ticket05-test04` | Second obligation failure rolls back selection and allows retry |
+| `spec03-ticket05-test05` | Selection retries replay the original Quote while conflicting keys and distinct keys create no second Quote |
 | `spec03-ticket02-test01` | A Manager edits PhD thesis terms in the dashboard and the Persian prices view shows them after redeployment |
 | `spec03-ticket02-test02` | Only an authenticated Manager can save rates and the committed Manager action history is read-only |
 | `spec03-ticket02-test03` | A failed history write rolls back the Catalog rate edit and version |
