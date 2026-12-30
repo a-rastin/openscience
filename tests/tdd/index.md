@@ -247,3 +247,4 @@
 | `spec06-ticket05-test04` | An attributed Customer earns one 100-Star Referral Reward per settled Order linked to its settlement and grant |
 | `spec06-ticket05-test05` | Racing and replaying Final Payment settles once and reward or release failures roll back settlement |
 | `spec06-ticket06-test01` | Revision fee checkout shows 100 and 350 Stars with zero applied credit and issues XTR invoices despite Wallet balance |
+| `spec06-ticket06-test02` | Revision fee checkout rejects free settled inaccessible and mismatched requests and shares the active attempt guard |
