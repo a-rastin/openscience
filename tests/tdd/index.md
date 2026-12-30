@@ -169,3 +169,4 @@
 | `spec04-ticket07-test03` | A Manager changes current Synthetic Data terms while the accepted Order consent stays read-only and unchanged |
 | `spec04-ticket07-test04` | Persian consent conversation renders terms rejects stale agreement and records affirmative consent |
 | `spec04-ticket08-test01` | Each eligible form skips instructions and Discount Code independently while thesis writing shows neither |
+| `spec04-ticket08-test02` | Extra instructions accept 500 words and reject 501 words and attachments while keeping earlier answers and allowing correction or skip |
