@@ -168,3 +168,4 @@
 | `spec04-ticket07-test02` | Consent records displayed wording and version with Customer Order and UTC time while stale foreign and non-affirmative responses fail |
 | `spec04-ticket07-test03` | A Manager changes current Synthetic Data terms while the accepted Order consent stays read-only and unchanged |
 | `spec04-ticket07-test04` | Persian consent conversation renders terms rejects stale agreement and records affirmative consent |
+| `spec04-ticket08-test01` | Each eligible form skips instructions and Discount Code independently while thesis writing shows neither |
