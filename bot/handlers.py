@@ -1,3 +1,4 @@
+import asyncio
 import inspect
 import json
 import os
@@ -6,10 +7,13 @@ from aiogram.types import (
     CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
+    LabeledPrice,
     Message,
 )
 
 from bot.backend import Backend
+
+PRE_CHECKOUT_TIMEOUT = 9.0
 
 
 class DeliveryError(Exception):
@@ -241,6 +245,41 @@ def _is_incomplete(result) -> bool:
     return getattr(result, "update_status", None) in {"pending", "failed"}
 
 
+async def _send_invoice(message: Message, invoice) -> None:
+    if not isinstance(invoice, dict):
+        return
+    amount = invoice.get("amount")
+    payload = invoice.get("payload")
+    currency = invoice.get("currency", "XTR")
+    title = invoice.get("title")
+    description = invoice.get("description") or title
+    label = invoice.get("label") or title
+    if (
+        isinstance(amount, bool)
+        or not isinstance(amount, int)
+        or amount <= 0
+        or not isinstance(payload, str)
+        or not payload
+        or not isinstance(title, str)
+        or not title
+        or not isinstance(description, str)
+        or not description
+        or not isinstance(label, str)
+        or not label
+        or not isinstance(currency, str)
+        or not currency
+    ):
+        return
+    await message.bot.send_invoice(
+        chat_id=message.chat.id,
+        title=title,
+        description=description,
+        payload=payload,
+        currency=currency,
+        prices=[LabeledPrice(label=label, amount=amount)],
+    )
+
+
 async def _acknowledge(
     backend: Backend,
     sender_id: int,
@@ -378,6 +417,10 @@ async def handle_message(
     await _deliver(
         lambda: message.answer(text, reply_markup=markup)
     )
+    if isinstance(acknowledgement, dict) and "invoice" in acknowledgement:
+        await _deliver(
+            lambda: _send_invoice(message, acknowledgement["invoice"])
+        )
     return acknowledgement
 
 
@@ -413,6 +456,10 @@ async def handle_callback(
                 await callback.answer()
                 answered = True
             await callback.message.answer(text, reply_markup=markup)
+            if isinstance(acknowledgement, dict) and "invoice" in acknowledgement:
+                await _send_invoice(
+                    callback.message, acknowledgement["invoice"]
+                )
 
         await _deliver(deliver)
     else:
@@ -426,13 +473,16 @@ async def handle_pre_checkout_query(
     sender = query.from_user
     evidence = query.model_dump(mode="json", exclude_none=True)
     try:
-        acknowledgement = await _acknowledge(
-            backend,
-            sender.id,
-            "pre_checkout_query",
-            "",
-            evidence=evidence,
-            update_id=update_id,
+        acknowledgement = await asyncio.wait_for(
+            _acknowledge(
+                backend,
+                sender.id,
+                "pre_checkout_query",
+                "",
+                evidence=evidence,
+                update_id=update_id,
+            ),
+            timeout=PRE_CHECKOUT_TIMEOUT,
         )
     except Exception:
         await _deliver(
