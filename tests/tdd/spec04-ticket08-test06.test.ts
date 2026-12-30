@@ -1,3 +1,5 @@
+import { spawnSync } from "node:child_process";
+import { dirname, join } from "node:path";
 import { expect, test } from "vitest";
 import { readHarnessState } from "../harness/state";
 
@@ -87,4 +89,66 @@ test("an unconfigured Wallet completes the Discount Code update and lets the Cus
   } finally {
     await control("/__control/restart-server", "POST");
   }
+});
+
+test("an uncertain Discount Code update completes and reconciliation survives discard", async () => {
+  const state = readHarnessState();
+  const { send, reference } = await reachDiscountCode("940836");
+  await control("/__control/wallet", "PUT", {
+    codes: {
+      PENDING: {
+        responses: [{ status: "uncertain" }, { status: "confirmed", credit: 45 }],
+      },
+    },
+  });
+
+  const submitted = await send("PENDING", "message");
+  expect(submitted).toMatchObject({
+    status: 409,
+    updateStatus: "completed",
+    body: {
+      reason: "discount_redemption_uncertain",
+      action: "resume_intake",
+      draft: { reference, step: "discount_code", version: 7 },
+    },
+  });
+  expect(submitted.body).not.toHaveProperty("redemption");
+  expect(await send("PENDING", "message", undefined, submitted.id)).toEqual(submitted);
+  expect(await send(`intake:discard:${reference}:7`)).toMatchObject({
+    status: 200, updateStatus: "completed",
+  });
+  expect(await send("return_to_main_menu")).toMatchObject({
+    status: 200, updateStatus: "completed", body: { view: "menu" },
+  });
+
+  const reconcile = () => spawnSync(
+    ".venv/bin/python", ["manage.py", "reconcile_intake_discounts"], {
+      env: {
+        ...process.env,
+        SECRET_KEY: state.secretKey,
+        BOT_API_TOKEN: state.botApiToken,
+        TELEGRAM_BOT_TOKEN: state.telegramBotToken,
+        TELEGRAM_BOT_USERNAME: state.telegramBotUsername,
+        DB_NAME: state.database.name,
+        DB_USER: state.database.user,
+        DB_PASSWORD: state.database.password,
+        DB_HOST: state.database.host,
+        DB_PORT: String(state.database.port),
+        WALLET_REDEMPTION_ACTION: "tests.harness.wallet_adapter.TestRedemptionAdapter",
+        WALLET_ADAPTER_STATE_FILE: join(dirname(state.logFile), "wallet.json"),
+      },
+      encoding: "utf8",
+    },
+  );
+  for (let run = 0; run < 2; run++) {
+    const result = reconcile();
+    expect(result.status, result.stderr).toBe(0);
+  }
+  const wallet = await control("/__control/wallet", "GET");
+  expect(wallet.grants).toBe(1);
+  expect(wallet.calls).toEqual([
+    expect.objectContaining({ code: "PENDING", telegram_id: "940836" }),
+    expect.objectContaining({ code: "PENDING", telegram_id: "940836" }),
+  ]);
+  expect(wallet.calls[1].idempotency_key).toBe(wallet.calls[0].idempotency_key);
 });
