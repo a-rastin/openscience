@@ -157,6 +157,7 @@ test("Unmatched successful payment evidence records pending reconciliation cases
         reason: "payload_mismatch",
         telegramId: senderId,
         chargeId: "charge-963201-payload",
+        linkedAttempt: false,
       },
       {
         response: await success(
@@ -172,6 +173,7 @@ test("Unmatched successful payment evidence records pending reconciliation cases
         reason: "payer_mismatch",
         telegramId: otherId,
         chargeId: "charge-963201-payer",
+        linkedAttempt: true,
       },
       {
         response: await success(
@@ -187,6 +189,7 @@ test("Unmatched successful payment evidence records pending reconciliation cases
         reason: "amount_mismatch",
         telegramId: senderId,
         chargeId: "charge-963201-amount",
+        linkedAttempt: true,
       },
       {
         response: await success(
@@ -202,6 +205,7 @@ test("Unmatched successful payment evidence records pending reconciliation cases
         reason: "currency_mismatch",
         telegramId: senderId,
         chargeId: "charge-963201-currency",
+        linkedAttempt: true,
       },
       {
         response: await success(
@@ -216,6 +220,7 @@ test("Unmatched successful payment evidence records pending reconciliation cases
         reason: "missing_charge_id",
         telegramId: senderId,
         chargeId: "",
+        linkedAttempt: true,
       },
     ];
     for (const item of unmatched) {
@@ -253,6 +258,7 @@ test("Unmatched successful payment evidence records pending reconciliation cases
         reason: row.reason,
         status: row.status,
         charge: row.telegram_payment_charge_id,
+        linked_attempt: row.linked_attempt,
       })),
     ).toEqual(
       unmatched.map((item) => ({
@@ -261,9 +267,9 @@ test("Unmatched successful payment evidence records pending reconciliation cases
         reason: item.reason,
         status: "pending",
         charge: item.chargeId,
+        linked_attempt: item.linkedAttempt,
       })),
     );
-    expect(cases.rows.every((row) => row.linked_attempt === true)).toBe(true);
 
     const stateRows = await client.query(
       `SELECT ord.state AS order_state,
