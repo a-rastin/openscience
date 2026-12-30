@@ -131,3 +131,4 @@
 | `spec03-bug04-test01` | Quote and obligation financial fields reject bulk writes and deletion while obligation status remains updateable |
 | `spec03-bug05-test01` | Rate validation and the database reject combined Rush totals above 10,000 Stars |
 | `spec03-bug06-test01` | Manager dashboard labels Degree and Offering by their titles rather than default object reprs |
+| `spec04-ticket01-test01` | Concurrent starts keep one active draft, block another offering and resume the same form |
