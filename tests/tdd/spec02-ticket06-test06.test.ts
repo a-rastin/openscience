@@ -64,8 +64,8 @@ test("An ambiguous Telegram outcome records uncertainty leaving release pending 
       "SELECT id::int AS id FROM access_customer WHERE telegram_id = $1",
       [customerId],
     );
-    await client.query(
-      "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    const insertedReleaseOrder = await client.query(
+      "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::int AS id",
       [
         customer.rows[0].id,
         releaseReference,
@@ -75,6 +75,10 @@ test("An ambiguous Telegram outcome records uncertainty leaving release pending 
         "thesis_proposal",
         1,
       ],
+    );
+    await client.query(
+      "INSERT INTO orders_filereference (order_id, reference) VALUES ($1, $2)",
+      [insertedReleaseOrder.rows[0].id, "PRIVATE-DOC-UNCERTAIN-830606"],
     );
     await client.query(
       "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7)",

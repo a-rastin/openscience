@@ -8,7 +8,7 @@ from access.membership import (
     ChannelMembershipRequired,
     require_channel_membership,
 )
-from orders.models import Order
+from orders.models import FileReference, Order
 from outbox import clock
 from outbox.models import OutboxWork, RefundPortion
 from outbox.refunds import ensure_refund_portions
@@ -99,13 +99,26 @@ def _check_eligibility(work):
     if work.work_type == "file_release":
         if order is None or order.state not in RELEASE_ELIGIBLE_STATES:
             raise WorkSkipped("release_ineligible")
-        telegram_id = payload.get("telegram_id")
-        if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
-            telegram_id = order.customer.telegram_id
+        telegram_id = order.customer.telegram_id
+        for key in ("telegram_id", "user_id"):
+            if key in payload and (
+                isinstance(payload[key], bool)
+                or not isinstance(payload[key], int)
+                or payload[key] != telegram_id
+            ):
+                raise WorkSkipped("release_ineligible")
+        document = payload.get("document_reference") or payload.get("document")
+        if not isinstance(document, str) or not document:
+            raise WorkSkipped("release_ineligible")
+        if not FileReference.objects.filter(
+            order=order, reference=document
+        ).exists():
+            raise WorkSkipped("release_ineligible")
         try:
             require_channel_membership(telegram_id)
         except ChannelMembershipRequired:
             raise WorkSkipped("release_ineligible")
+    return order
 
 
 def _record_skipped(work_id, *, token, reason, now):
@@ -225,10 +238,19 @@ def _record_retry(
         return work
 
 
-def _prepare_action(work, telegram):
+def _prepare_action(work, telegram, *, order=None):
     if work.work_type not in {"notification", "file_release", "refund"}:
         raise ValueError(f"unsupported work type: {work.work_type}")
     payload = work.payload if isinstance(work.payload, dict) else {}
+    if work.work_type == "file_release":
+        document = payload.get("document_reference") or payload.get("document")
+        if not isinstance(document, str) or not document:
+            raise ValueError("invalid file release payload")
+        if order is None:
+            raise ValueError("file release requires an order")
+        return "send_document", lambda: telegram.send_document(
+            order.customer.telegram_id, document
+        )
     telegram_id = payload.get("telegram_id") or payload.get("user_id")
     if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
         raise ValueError("invalid telegram recipient")
@@ -238,13 +260,6 @@ def _prepare_action(work, telegram):
             raise ValueError("invalid notification payload")
         return "send_message", lambda: telegram.send_message(
             telegram_id, text
-        )
-    if work.work_type == "file_release":
-        document = payload.get("document_reference") or payload.get("document")
-        if not isinstance(document, str) or not document:
-            raise ValueError("invalid file release payload")
-        return "send_document", lambda: telegram.send_document(
-            telegram_id, document
         )
     charge_id = payload.get("telegram_payment_charge_id") or payload.get(
         "charge_id"
@@ -386,7 +401,7 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
     if work.outcome is not None:
         return complete_work(work_id, token=token, now=now)
     try:
-        _check_eligibility(work)
+        order = _check_eligibility(work)
     except WorkSkipped as skipped:
         return _record_skipped(
             work_id, token=token, reason=str(skipped), now=now
@@ -394,7 +409,7 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
     telegram = telegram or TelegramAdapter()
     if work.work_type == "refund":
         return _process_refund(work, token=token, telegram=telegram, now=now)
-    action, perform = _prepare_action(work, telegram)
+    action, perform = _prepare_action(work, telegram, order=order)
     try:
         response = perform()
     except TelegramError as error:

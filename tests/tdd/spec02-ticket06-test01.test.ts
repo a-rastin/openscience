@@ -54,8 +54,8 @@ test("A lost Valkey job waits for lease expiry then a new job resumes the same f
       "SELECT id::int AS id FROM access_customer WHERE telegram_id = $1",
       [customerId],
     );
-    await client.query(
-      "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    const insertedOrder = await client.query(
+      "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::int AS id",
       [
         customer.rows[0].id,
         reference,
@@ -65,6 +65,10 @@ test("A lost Valkey job waits for lease expiry then a new job resumes the same f
         "thesis_proposal",
         4,
       ],
+    );
+    await client.query(
+      "INSERT INTO orders_filereference (order_id, reference) VALUES ($1, $2)",
+      [insertedOrder.rows[0].id, "PRIVATE-DOC-830601"],
     );
     await client.query(
       "UPDATE outbox_outboxwork SET completed_at = NOW() WHERE completed_at IS NULL AND effect_key NOT LIKE '%830601%'",

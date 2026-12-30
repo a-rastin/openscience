@@ -55,8 +55,8 @@ test("The worker skips obsolete versions, revoked release eligibility and comple
       "SELECT id::int AS id FROM access_customer WHERE telegram_id = $1",
       [customerId],
     );
-    await client.query(
-      "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7)",
+    const order = await client.query(
+      "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id::int AS id",
       [
         customer.rows[0].id,
         reference,
@@ -65,6 +65,15 @@ test("The worker skips obsolete versions, revoked release eligibility and comple
         "paid_awaiting_delivery",
         "thesis_proposal",
         5,
+      ],
+    );
+    await client.query(
+      "INSERT INTO orders_filereference (order_id, reference) VALUES ($1, $2), ($1, $3), ($1, $4)",
+      [
+        order.rows[0].id,
+        "PRIVATE-DOC-OBSOLETE-830604",
+        "PRIVATE-DOC-UNAUTHORIZED-830604",
+        "PRIVATE-DOC-COMPLETED-830604",
       ],
     );
     await client.query(
@@ -151,6 +160,7 @@ test("The worker skips obsolete versions, revoked release eligibility and comple
         memberships: { [customerId]: { status: "left" } },
       }),
     });
+    expect((await setClock(fixedNow)).status).toBe(200);
     const unauthorized = await runOutbox([
       "worker",
       "--work-id",
@@ -183,6 +193,7 @@ test("The worker skips obsolete versions, revoked release eligibility and comple
         memberships: { [customerId]: { status: "member" } },
       }),
     });
+    expect((await setClock(fixedNow)).status).toBe(200);
     const completed = await runOutbox([
       "worker",
       "--work-id",
