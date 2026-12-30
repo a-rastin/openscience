@@ -12,6 +12,9 @@ class Degree(models.Model):
     class Meta:
         ordering = ["position", "id"]
 
+    def __str__(self):
+        return self.title
+
 
 class Offering(models.Model):
     key = models.CharField(max_length=64, unique=True)
@@ -20,6 +23,9 @@ class Offering(models.Model):
 
     class Meta:
         ordering = ["position", "id"]
+
+    def __str__(self):
+        return self.title
 
 
 class Rate(models.Model):
