@@ -8,8 +8,12 @@ test("Top-up approval leaves the balance unchanged and verified success records 
   const rollbackSender = "964302";
   const persian = /[\u0600-\u06FF]/;
 
-  const control = async (method: string, body?: unknown) => {
-    const response = await fetch(`${state.telegramApiBaseUrl}/__control`, {
+  const control = async (
+    path: string,
+    method: string,
+    body?: unknown,
+  ) => {
+    const response = await fetch(`${state.telegramApiBaseUrl}${path}`, {
       method,
       headers:
         body === undefined
@@ -83,7 +87,7 @@ test("Top-up approval leaves the balance unchanged and verified success records 
   };
 
   try {
-    await control("PUT", {
+    await control("/__control", "PUT", {
       memberships: {
         [senderId]: { status: "member" },
         [rollbackSender]: { status: "member" },
@@ -145,7 +149,7 @@ test("Top-up approval leaves the balance unchanged and verified success records 
     );
     expect(ledgerAfterApproval.rows.map((row) => row.amount)).toEqual([40]);
 
-    await control("PUT", {
+    await control("/__control", "PUT", {
       memberships: {
         [senderId]: { status: "left" },
         [rollbackSender]: { status: "member" },

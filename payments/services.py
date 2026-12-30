@@ -656,6 +656,20 @@ def _order_detail_for_attempt(customer, attempt):
     return order_detail(customer, order.reference)
 
 
+def _resolve_attempt_cases(attempt):
+    current = clock_now()
+    pending_cases = PaymentReconciliationCase.objects.select_for_update().filter(
+        kind="attempt_uncertain",
+        attempt=attempt,
+        status="pending",
+    )
+    for case in pending_cases:
+        case.status = "resolved"
+        case.resolved_at = current
+        case.save(update_fields=["status", "resolved_at"])
+    return current
+
+
 def _settle_deposit_locked(
     customer, attempt, obligation, *, receipt_payload=None
 ):
@@ -686,16 +700,7 @@ def _settle_deposit_locked(
     obligation.save(update_fields=["status"])
     attempt.status = "settled"
     attempt.save(update_fields=["status", "updated_at"])
-    current = clock_now()
-    pending_cases = PaymentReconciliationCase.objects.select_for_update().filter(
-        kind="attempt_uncertain",
-        attempt=attempt,
-        status="pending",
-    )
-    for case in pending_cases:
-        case.status = "resolved"
-        case.resolved_at = current
-        case.save(update_fields=["status", "resolved_at"])
+    current = _resolve_attempt_cases(attempt)
     order = Order.objects.select_for_update().get(
         pk=obligation.quote.order_id
     )
@@ -703,6 +708,38 @@ def _settle_deposit_locked(
     order.save(update_fields=["state"])
     close_invitation_eligibility(customer, at=current)
     return order_detail(customer, order.reference)
+
+
+def _settle_top_up_locked(customer, attempt, receipt_payload):
+    receipt = PaymentReceipt.objects.create(
+        customer=customer,
+        obligation=None,
+        attempt=attempt,
+        purpose=attempt.purpose,
+        currency=attempt.currency,
+        amount=attempt.external_amount,
+        credit_applied=attempt.credit_applied,
+        invoice_payload=attempt.invoice_payload,
+        telegram_payment_charge_id=_text(
+            receipt_payload, "telegram_payment_charge_id"
+        ),
+        provider_payment_charge_id=_text(
+            receipt_payload, "provider_payment_charge_id"
+        ),
+        evidence=receipt_payload,
+    )
+    grant_credit(
+        customer,
+        attempt.external_amount,
+        source_reference=f"top-up-receipt:{receipt.pk}",
+        offering_scope=[],
+    )
+    attempt.status = "settled"
+    attempt.save(update_fields=["status", "updated_at"])
+    _resolve_attempt_cases(attempt)
+    view = wallet_view(customer)
+    view["message"] = f"کیف پول با موفقیت شارژ شد.\n\n{view['message']}"
+    return view
 
 
 def _evidence_fingerprint(customer, payload):
@@ -806,6 +843,8 @@ def handle_successful_payment(customer, evidence):
         )
         if existing is not None:
             if _receipt_matches_evidence(existing, locked, payload):
+                if existing.purpose == "top_up":
+                    return wallet_view(locked)
                 return _order_detail_for_attempt(locked, existing.attempt)
             _record_evidence_case(
                 locked,
@@ -839,7 +878,7 @@ def handle_successful_payment(customer, evidence):
                 attempt=attempt,
             )
             return None
-        if attempt.purpose != "deposit":
+        if attempt.purpose not in {"deposit", "top_up"}:
             _record_evidence_case(
                 locked,
                 payload,
@@ -881,6 +920,26 @@ def handle_successful_payment(customer, evidence):
                 attempt=attempt,
             )
             return None
+        if attempt.purpose == "top_up":
+            accepted = (
+                PaymentReceipt.objects.select_for_update()
+                .filter(attempt=attempt)
+                .first()
+            )
+            if accepted is not None or attempt.status == "settled":
+                _record_evidence_case(
+                    locked,
+                    payload,
+                    event,
+                    kind="conflicting_payment",
+                    reason="attempt_already_settled",
+                    attempt=attempt,
+                    receipt=accepted,
+                )
+                return None
+            if attempt.status not in {"active", "pending"}:
+                return None
+            return _settle_top_up_locked(locked, attempt, payload)
         obligation = PaymentObligation.objects.select_for_update().get(
             pk=attempt.obligation_id
         )
