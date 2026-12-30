@@ -261,3 +261,4 @@
 | `spec07-ticket02-test05` | Replaying the original link or opening a replacement link preserves the first inviter, time and counts |
 | `spec07-ticket02-test06` | Checkout and pre-checkout approval leave attribution open until the first Deposit settles and closes eligibility on another Order |
 | `spec07-ticket03-test01` | Concurrent reciprocal invitations serialize on the pair without waiting for unrelated Customers and never form a cycle |
+| `spec07-ticket03-test02` | Two eligible inviters racing for one Customer leave one winner and replay preserves attribution time |
