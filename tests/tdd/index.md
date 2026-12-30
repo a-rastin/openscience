@@ -135,3 +135,4 @@
 | `spec04-ticket01-test02` | Submitted university survives restart and cache loss at Degree while invalid input keeps the step and answers |
 | `spec04-ticket01-test03` | Wrong step and stale version return the current step while retry replay advances once and conflicts on changed input |
 | `spec04-ticket01-test04` | Intake actions require private chat and fresh membership while another Customer cannot read, answer or discard |
+| `spec04-ticket01-test05` | Explicit discard allows a fresh form, rejects late old answers and preserves a quoted Order and its obligations |
