@@ -251,3 +251,4 @@
 | `spec06-ticket06-test03` | Revision fee approval stays unpaid and verified success settles fee and receipt atomically without confirmation |
 | `spec06-ticket06-test04` | Revision fee replay changes nothing and a distinct charge enters reconciliation without other payment effects |
 | `spec07-ticket01-test01` | Concurrent first requests and a restart keep one stable configured invitation link per Customer |
+| `spec07-ticket01-test02` | Persian invitation and statistics menu labels route to Referrals views through the bot adapter |
