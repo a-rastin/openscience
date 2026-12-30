@@ -31,6 +31,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 - **[intake]** Telegram document uploads required a pre-existing private file reference. Intake now downloads and checks each document, stores it privately, and registers it for the Order and current step. If an upload fails, the Customer stays on that step and can send a replacement. (`bot/handlers.py`, `orders/intake.py`, `orders/documents.py`)
 - **[wallet]** An active research proposal intake could save a Wallet Discount Code as the proposal title. The Wallet prompt now receives the code and its retries, so the Customer can redeem the code and resume intake at the same step with their answers intact. (`access/views.py`)
 - **[wallet]** Concurrent Manager submissions could create two Discount Codes that differed only in case. PostgreSQL now enforces case-insensitive uniqueness while preserving submitted casing, and the Manager dashboard returns HTTP 409 if another submission has already claimed the code. (`wallet/models.py`, `wallet/promotions.py`, `wallet/admin.py`, `wallet/migrations/0006_alter_discountcode_code_and_more.py`)
+- **[wallet]** Changed redemption retries could bypass the stored result when the message began with `/` or was empty. Wallet now checks the stored retry before handling commands, so the same Discount Code replays its original confirmation after the prompt closes and changed text returns HTTP 409. (`access/views.py`)
 
 ### Verified
 
@@ -47,3 +48,4 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 - Targeted Wallet spend and reversal Vitest scenarios passed (4 files / 4 tests) and targeted pytest scenarios passed (13 tests). See the [Ticket 07 progress record](dev/progress-tracker/spec-05-ticket-07.md).
 - The focused Vitest regression passed for Wallet redemption and retry during active intake. See the [Spec 05 Bug 01 progress record](dev/progress-tracker/spec-05-bug-01.md).
 - All four Ticket 03 Vitest tests passed, including the concurrent Discount Code issuance regression. All 36 Spec 05 pytest tests passed, and Django found no migration drift. See the [Spec 05 Bug 02 progress record](dev/progress-tracker/spec-05-bug-02.md).
+- All six Ticket 04 Vitest tests passed, including the Wallet redemption retry regression. All four targeted pytest tests passed. See the [Spec 05 Bug 03 progress record](dev/progress-tracker/spec-05-bug-03.md).
