@@ -521,6 +521,15 @@ export default async function setup(): Promise<() => Promise<void>> {
       throw new Error(`Django migrate failed:\n${migrate.stdout}\n${migrate.stderr}`);
     }
 
+    const seed = spawnSync(python, ["manage.py", "seed_catalog"], {
+      cwd: root,
+      env,
+      encoding: "utf8",
+    });
+    if (seed.status !== 0) {
+      throw new Error(`Django catalog seed failed:\n${seed.stdout}\n${seed.stderr}`);
+    }
+
     const startDjango = async () => {
       const logFd = openSync(logFile, "a");
       server = spawn(

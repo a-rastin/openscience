@@ -14,6 +14,7 @@ from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
 from access.membership import require_channel_membership
 from access.models import Configuration, MutationRetry, OrderHistoryCursor
+from catalog.services import prices_view
 from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
 from outbox.services import commit_obligation
@@ -129,6 +130,8 @@ def _menu_response():
 def view_response(destination, customer, cursor=None):
     if destination == "order_history":
         return _order_history_response(customer, cursor)
+    if destination == "prices":
+        return Response(prices_view())
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
         terms = configuration.terms if configuration else ""
