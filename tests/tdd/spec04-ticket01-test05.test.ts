@@ -65,11 +65,49 @@ test("Explicit discard allows a fresh form, rejects late old answers and preserv
     const masters = await client.query(
       "SELECT id::int AS id FROM catalog_degree WHERE key = 'masters'",
     );
+    const oldDraft = await client.query(
+      "SELECT id::int AS id FROM orders_intakedraft WHERE reference = $1",
+      [oldReference],
+    );
+    const oldDraftId = oldDraft.rows[0].id as number;
     await client.query(
       `UPDATE orders_order
-       SET intake_completed = TRUE, degree_id = $2
+       SET intake_completed = TRUE, degree_id = $2,
+           title = $3, researcher_name = $4
        WHERE reference = $1`,
-      [oldReference, masters.rows[0].id],
+      [
+        oldReference,
+        masters.rows[0].id,
+        "عنوان قدیمی",
+        "علی رضایی",
+      ],
+    );
+    await client.query(
+      `UPDATE orders_intakedraft
+       SET status = 'completed', current_step = 'completed'
+       WHERE reference = $1`,
+      [oldReference],
+    );
+    await client.query(
+      `INSERT INTO orders_intakeanswer (draft_id, field, value)
+       VALUES
+         ($1, 'university', to_jsonb($2::text)),
+         ($1, 'degree', to_jsonb($3::text)),
+         ($1, 'major', to_jsonb($4::text)),
+         ($1, 'title', to_jsonb($5::text)),
+         ($1, 'study_type', to_jsonb($6::text)),
+         ($1, 'student', to_jsonb($7::text)),
+         ($1, 'supervisors', to_jsonb($8::text))`,
+      [
+        oldDraftId,
+        "دانشگاه قدیمی",
+        "masters",
+        "مهندسی",
+        "عنوان قدیمی",
+        "cohort",
+        "علی رضایی",
+        "دکتر مریم احمدی",
+      ],
     );
     const presented = await sendUpdate(
       { text: `price_offer:${oldReference}` },
@@ -202,7 +240,7 @@ test("Explicit discard allows a fresh form, rejects late old answers and preserv
       {
         reference: oldReference,
         status: "discarded",
-        current_step: "university",
+        current_step: "completed",
         version: 2,
       },
       {
@@ -224,10 +262,19 @@ test("Explicit discard allows a fresh form, rejects late old answers and preserv
       `SELECT a.field, a.value
        FROM orders_intakeanswer a
        JOIN orders_intakedraft d ON d.id = a.draft_id
-       WHERE d.reference = $1`,
+       WHERE d.reference = $1
+       ORDER BY a.field`,
       [oldReference],
     );
-    expect(oldAnswers.rows).toEqual([]);
+    expect(oldAnswers.rows).toEqual([
+      { field: "degree", value: "masters" },
+      { field: "major", value: "مهندسی" },
+      { field: "student", value: "علی رضایی" },
+      { field: "study_type", value: "cohort" },
+      { field: "supervisors", value: "دکتر مریم احمدی" },
+      { field: "title", value: "عنوان قدیمی" },
+      { field: "university", value: "دانشگاه قدیمی" },
+    ]);
     const freshAnswers = await client.query(
       `SELECT a.field, a.value
        FROM orders_intakeanswer a

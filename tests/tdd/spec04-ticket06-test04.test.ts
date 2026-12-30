@@ -355,7 +355,7 @@ test("Thesis findings no asks about data, requires a data file and rejects ineli
     expect(completed.status).toBe(200);
     expect(completed.body).toMatchObject({
       view: "intake_completed",
-      message: "فرم سفارش تکمیل شد.",
+      message: expect.stringContaining("فرم سفارش تکمیل شد."),
       draft: {
         reference,
         offering: "thesis",

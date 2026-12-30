@@ -238,13 +238,13 @@ test("Forged completion flags missing required files and absent consent never cr
                WHERE q.order_id = o.id) AS quotes
        FROM orders_order o
        WHERE o.reference = ANY($1::text[])
-       ORDER BY o.reference`,
+       ORDER BY o.id`,
       [[forgedReference, missingFileReference, consentReference]],
     );
     expect(stored.rows).toEqual(
-      [forgedReference, missingFileReference, consentReference]
-        .sort()
-        .map((reference) => ({ reference, offers: 0, quotes: 0 })),
+      [forgedReference, missingFileReference, consentReference].map(
+        (reference) => ({ reference, offers: 0, quotes: 0 }),
+      ),
     );
   } finally {
     await client.end();

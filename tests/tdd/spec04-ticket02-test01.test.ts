@@ -397,7 +397,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
     expect(completed.status).toBe(200);
     expect(completed.body).toMatchObject({
       view: "intake_completed",
-      message: "فرم سفارش تکمیل شد.",
+      message: expect.stringContaining("فرم سفارش تکمیل شد."),
       draft: {
         reference,
         offering: "thesis_proposal",

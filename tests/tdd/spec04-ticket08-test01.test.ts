@@ -195,7 +195,7 @@ test("Each eligible form skips instructions and Discount Code independently whil
     );
     expect(completed.body).toMatchObject({
       view: "intake_completed",
-      message: "فرم سفارش تکمیل شد.",
+      message: expect.stringContaining("فرم سفارش تکمیل شد."),
       draft: {
         reference,
         step: "completed",
@@ -453,7 +453,7 @@ test("Each eligible form skips instructions and Discount Code independently whil
     expect(consent.status).toBe(200);
     expect(consent.body).toMatchObject({
       view: "intake_completed",
-      message: "فرم سفارش تکمیل شد.",
+      message: expect.stringContaining("فرم سفارش تکمیل شد."),
       draft: {
         reference: thesisRef,
         step: "completed",

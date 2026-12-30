@@ -51,8 +51,10 @@ test("Configured terms and support contacts update Persian views and start menu"
     supportEmail: string,
   ) => {
     await client.query(
-      `INSERT INTO access_configuration (id, terms, support_telegram, support_email)
-       VALUES (1, $1, $2, $3)
+      `INSERT INTO access_configuration
+         (id, terms, support_telegram, support_email,
+          synthetic_data_terms, synthetic_data_terms_version)
+       VALUES (1, $1, $2, $3, 'synthetic data terms', 1)
        ON CONFLICT (id) DO UPDATE SET
          terms = EXCLUDED.terms,
          support_telegram = EXCLUDED.support_telegram,

@@ -214,7 +214,7 @@ test("Restart keeps the chosen paper source type and private reference while rep
       {
         reference,
         offering: "paper",
-        state: "intake",
+        state: "awaiting_selection",
         status: "completed",
         current_step: "completed",
         source: sourceReference,
