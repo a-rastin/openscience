@@ -112,6 +112,7 @@
 | `spec03-ticket04-test02` | A stale selection keeps the Order awaiting selection and replays its replacement retry |
 | `spec03-ticket04-test03` | Selection enforces access and rejects unknown choices or mismatched references without exposing terms |
 | `spec03-ticket05-test01` | Selecting Rush fixes the Quote and creates separate unpaid Deposit and Final Payment obligations |
+| `spec03-ticket05-test02` | Selecting standard from a replacement offer preserves its 801-Star terms and splits 401 and 400 |
 | `spec03-ticket02-test01` | A Manager edits PhD thesis terms in the dashboard and the Persian prices view shows them after redeployment |
 | `spec03-ticket02-test02` | Only an authenticated Manager can save rates and the committed Manager action history is read-only |
 | `spec03-ticket02-test03` | A failed history write rolls back the Catalog rate edit and version |
