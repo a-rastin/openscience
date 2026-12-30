@@ -19,6 +19,7 @@ from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
 from outbox.services import commit_obligation
 from payments import services as payments
+from quotes import services as quotes
 from referrals import services as referrals
 
 MENU_BUTTONS = [
@@ -160,6 +161,27 @@ class OrderNotFound(APIException):
         )
 
 
+class IncompleteIntake(APIException):
+    status_code = 409
+
+    def __init__(self):
+        super().__init__(
+            {"reason": "intake_incomplete", "action": "open_order_detail"}
+        )
+
+
+class PriceOfferUnavailable(APIException):
+    status_code = 409
+
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "price_offer_unavailable",
+                "action": "return_to_main_menu",
+            }
+        )
+
+
 def _order_version_body(order):
     return {
         "reference": order.reference,
@@ -289,6 +311,17 @@ def _dispatch_update(data, sender_id, customer):
                 if detail is None:
                     raise OrderNotFound()
                 return Response(detail)
+            if action == "price_offer":
+                try:
+                    return Response(
+                        quotes.present_price_offer(customer, referenced)
+                    )
+                except quotes.IntakeIncomplete:
+                    raise IncompleteIntake()
+                except quotes.RateUnavailable:
+                    raise PriceOfferUnavailable()
+                except quotes.PriceOfferNotFound:
+                    raise OrderNotFound()
             if action == "edit_title":
                 reference, version_separator, version_text = (
                     referenced.partition(":")

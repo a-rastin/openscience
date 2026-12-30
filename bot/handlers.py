@@ -48,6 +48,8 @@ def _persian_digits(value) -> str:
 
 _ERROR_MESSAGES = {
     "order_not_found": "سفارش مورد نظر پیدا نشد.",
+    "intake_incomplete": "اطلاعات سفارش هنوز کامل نشده است.",
+    "price_offer_unavailable": "در حال حاضر قیمت این سفارش در دسترس نیست.",
     "title_locked": "امکان ویرایش عنوان این سفارش وجود ندارد.",
     "order_version_conflict": "عنوان سفارش تغییر کرده است. لطفاً نسخه به‌روز را باز کنید.",
     "invalid_title_edit": "عنوان سفارش معتبر نیست.",

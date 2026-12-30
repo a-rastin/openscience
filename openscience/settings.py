@@ -52,6 +52,7 @@ INSTALLED_APPS = [
     "access",
     "catalog",
     "orders",
+    "quotes",
     "payments",
     "referrals",
     "outbox",

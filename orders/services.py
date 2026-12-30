@@ -7,6 +7,7 @@ PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 
 STATE_LABELS = {
     "intake": "در حال تکمیل اطلاعات",
+    "awaiting_selection": "در انتظار انتخاب",
     "awaiting_deposit": "در انتظار پیش‌پرداخت",
     "awaiting_review": "در انتظار بررسی",
     "accepted": "پذیرفته‌شده",
@@ -54,6 +55,10 @@ def format_tehran_datetime(instant):
 
 def _persian_digits(value):
     return value.translate(PERSIAN_DIGITS)
+
+
+def intake_is_complete(order):
+    return bool(order.intake_completed)
 
 
 def title_is_editable(order):
