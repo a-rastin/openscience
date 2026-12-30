@@ -127,3 +127,4 @@
 | `spec03-ticket02-test05` | Invalid rate edits leave terms version and history unchanged |
 | `spec03-bug01-test01` | Order awaiting selection or deposit shows Deposit unpaid |
 | `spec03-bug02-test01` | Base price validation and database constraint require at least two Stars |
+| `spec03-bug03-test01` | Price Offers are rejected for Orders beyond awaiting selection |

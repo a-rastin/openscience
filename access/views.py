@@ -338,7 +338,7 @@ def _dispatch_update(data, sender_id, customer):
                     )
                 except quotes.IntakeIncomplete:
                     raise IncompleteIntake()
-                except quotes.RateUnavailable:
+                except (quotes.RateUnavailable, quotes.SelectionUnavailable):
                     raise PriceOfferUnavailable()
                 except quotes.PriceOfferNotFound:
                     raise OrderNotFound()

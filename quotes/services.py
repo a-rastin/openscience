@@ -60,6 +60,8 @@ def present_price_offer(customer, order_reference):
         )
         if order is None:
             raise PriceOfferNotFound()
+        if order.state not in {"intake", "awaiting_selection"}:
+            raise SelectionUnavailable()
         if not intake_is_complete(order):
             raise IntakeIncomplete()
         if order.degree_id is not None:
