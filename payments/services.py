@@ -574,13 +574,78 @@ def _settle_deposit_locked(
     return order_detail(customer, order.reference)
 
 
+def _evidence_fingerprint(customer, payload):
+    normalized = {
+        key: value
+        for key, value in payload.items()
+        if key not in _TRANSPORT_EVIDENCE_KEYS
+    }
+    normalized["customer_id"] = customer.pk
+    return _fingerprint(normalized)
+
+
+def _record_evidence_case(
+    customer,
+    payload,
+    event,
+    *,
+    kind,
+    reason,
+    attempt=None,
+    obligation=None,
+    receipt=None,
+):
+    charge_id = _text(payload, "telegram_payment_charge_id")
+    amount = _amount(payload)
+    if amount is None and attempt is not None:
+        amount = attempt.external_amount
+    return _record_case(
+        customer=customer,
+        kind=kind,
+        reason=reason,
+        fingerprint=_evidence_fingerprint(customer, payload),
+        evidence=payload,
+        attempt=attempt,
+        obligation=obligation,
+        receipt=receipt,
+        event=event,
+        purpose=attempt.purpose if attempt is not None else "",
+        amount=amount,
+        currency=_text(payload, "currency")
+        or (attempt.currency if attempt is not None else ""),
+        invoice_payload=_text(payload, "invoice_payload")
+        or (
+            attempt.invoice_payload
+            if attempt is not None and attempt.invoice_payload
+            else ""
+        ),
+        telegram_payment_charge_id=charge_id,
+    )
+
+
 def handle_successful_payment(customer, evidence):
     payload = dict(evidence)
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)
-        record_event(locked, "successful_payment", payload)
+        event = record_event(locked, "successful_payment", payload)
         charge_id = _text(payload, "telegram_payment_charge_id")
+        invoice_payload = _text(payload, "invoice_payload")
+        attempt = None
+        if invoice_payload:
+            attempt = (
+                PaymentAttempt.objects.select_for_update()
+                .filter(invoice_payload=invoice_payload)
+                .first()
+            )
         if not charge_id.strip():
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="unmatched_payment",
+                reason="missing_charge_id",
+                attempt=attempt,
+            )
             return None
         existing = (
             PaymentReceipt.objects.select_for_update()
@@ -591,29 +656,68 @@ def handle_successful_payment(customer, evidence):
             if existing.customer_id != locked.pk:
                 return None
             return _order_detail_for_attempt(locked, existing.attempt)
-        invoice_payload = _text(payload, "invoice_payload")
-        if not invoice_payload:
+        if attempt is None:
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="unmatched_payment",
+                reason="payload_mismatch",
+            )
             return None
-        attempt = (
-            PaymentAttempt.objects.select_for_update()
-            .filter(invoice_payload=invoice_payload)
-            .first()
-        )
-        if (
-            attempt is None
-            or attempt.customer_id != locked.pk
-            or attempt.purpose != "deposit"
+        if attempt.customer_id != locked.pk or not _payer_matches(
+            locked, payload
         ):
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="unmatched_payment",
+                reason="payer_mismatch",
+                attempt=attempt,
+            )
             return None
-        if not _payer_matches(locked, payload):
+        if attempt.purpose != "deposit":
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="unmatched_payment",
+                reason="unsupported_purpose",
+                attempt=attempt,
+            )
             return None
         if attempt.approved_at is None or attempt.external_amount <= 0:
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="unmatched_payment",
+                reason="attempt_not_approved",
+                attempt=attempt,
+            )
             return None
         currency = _text(payload, "currency")
         amount = _amount(payload)
         if currency != "XTR" or currency != attempt.currency:
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="unmatched_payment",
+                reason="currency_mismatch",
+                attempt=attempt,
+            )
             return None
         if amount != attempt.external_amount:
+            _record_evidence_case(
+                locked,
+                payload,
+                event,
+                kind="unmatched_payment",
+                reason="amount_mismatch",
+                attempt=attempt,
+            )
             return None
         obligation = PaymentObligation.objects.select_for_update().get(
             pk=attempt.obligation_id
