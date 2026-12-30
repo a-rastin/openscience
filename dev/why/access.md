@@ -141,10 +141,10 @@ The membership-denial payload includes `reason`, `action`, `join_url`, `button`,
 **Type:** workaround
 **Status:** active
 **Evidence:** inferred
-**Source:** ticket-04 acceptance criteria and aiogram scenarios; commits c85896d, 8187160
+**Source:** ticket-04 and spec-07 ticket-01 acceptance criteria and aiogram scenarios; commits c85896d, 8187160, 8d24ca8
 **Revisit when:** old Persian-label menu buttons are no longer retained in Telegram chats
 
-`handle_callback` maps the Persian menu labels (shop, order history, Wallet, prices, terms, support) to the same `view:*` actions used by new menu buttons before forwarding to the backend.
+`handle_callback` maps the Persian menu labels (shop, order history, Wallet, prices, invitations, statistics, terms, support) to the same `view:*` actions used by new menu buttons before forwarding to the backend.
 
 **Reason:** inline keyboards already delivered to Telegram chats keep their old callback data; ticket-04 requires old menu buttons to trigger a fresh membership check. Mapping the labels routes old presses through the backend gate instead of letting them fall through as unknown actions. The retention constraint is inferred from Telegram behavior and the ticket-04 scenario.
 
