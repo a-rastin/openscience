@@ -269,3 +269,4 @@
 | `spec07-ticket04-test02` | Referral Rewards link each Order to its Final Payment and distinct grant while strangers and indirect inviters earn nothing |
 | `spec07-ticket04-test03` | Racing and replaying both Final Payment modes keeps one reward per Order and rolls back a failed reward write |
 | `spec07-ticket04-test04` | Link opening, Deposit settlement, top-up, paid Revision and redelivery add no Referral Rewards |
+| `spec07-bug01-test01` | Concurrent disjoint invitation races leave exactly one new invitation and no cycle |
