@@ -21,6 +21,14 @@ class Backend(Protocol):
         retry_key: str | None = None,
     ) -> str | dict: ...
 
+    async def report_pre_checkout_outcome(
+        self,
+        sender_id: int,
+        outcome: str,
+        evidence: dict | None = None,
+        update_id: int | None = None,
+    ) -> str | dict: ...
+
 
 class HttpBackend:
     def __init__(self, base_url: str, token: str) -> None:
@@ -69,10 +77,38 @@ class HttpBackend:
                 except (aiohttp.ContentTypeError, ValueError):
                     response.raise_for_status()
                     raise
-                if response.status >= 400 and not isinstance(payload, dict):
+                if response.status >= 400 and not (
+                    isinstance(payload, dict)
+                    and isinstance(payload.get("reason"), str)
+                    and isinstance(payload.get("action"), str)
+                ):
                     response.raise_for_status()
                 if isinstance(payload, dict):
                     return BackendResult(
                         payload, update_status=update_status
                     )
                 return payload
+
+    async def report_pre_checkout_outcome(
+        self,
+        sender_id: int,
+        outcome: str,
+        evidence: dict | None = None,
+        update_id: int | None = None,
+    ) -> str | dict:
+        body_evidence = dict(evidence or {})
+        body_evidence["outcome"] = outcome
+        if update_id is not None:
+            body_evidence["telegram_update_id"] = update_id
+        retry_key = (
+            f"pre-checkout-outcome-{update_id}-{outcome}"
+            if update_id is not None
+            else None
+        )
+        return await self.acknowledge(
+            sender_id,
+            "pre_checkout_outcome",
+            "",
+            evidence=body_evidence,
+            retry_key=retry_key,
+        )

@@ -3,7 +3,7 @@ import { expect, test } from "vitest";
 import { runOutbox } from "../harness/outbox";
 import { readHarnessState } from "../harness/state";
 
-test("The worker skips obsolete versions, revoked release eligibility and completed effects without sending a file", async () => {
+test("The worker skips obsolete versions, waits for membership on revoked access and completes eligible effects without duplicate sends", async () => {
   const state = readHarnessState();
   const customerId = "830604";
   const reference = "opaque-order-830604";
@@ -175,10 +175,10 @@ test("The worker skips obsolete versions, revoked release eligibility and comple
       [unauthorizedId],
     );
     expect(row.rows[0]).toMatchObject({
-      status: "skipped",
-      outcome: { state: "skipped", reason: "release_ineligible" },
+      status: "waiting_for_membership",
+      outcome: null,
     });
-    expect(row.rows[0].completed_at).not.toBeNull();
+    expect(row.rows[0].completed_at).toBeNull();
     expect(row.rows[0].lease_expires_at).toBeNull();
 
     await fetch(`${state.telegramApiBaseUrl}/__control/telegram`, {

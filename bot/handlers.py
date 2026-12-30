@@ -14,6 +14,7 @@ from aiogram.types import (
 from bot.backend import Backend
 
 PRE_CHECKOUT_TIMEOUT = 9.0
+PRE_CHECKOUT_OUTCOME_TIMEOUT = 2.0
 
 
 class DeliveryError(Exception):
@@ -472,6 +473,25 @@ async def handle_callback(
     return acknowledgement
 
 
+async def _report_pre_checkout_outcome(
+    backend: Backend,
+    sender_id: int,
+    outcome: str,
+    evidence: dict,
+    update_id: int | None,
+) -> None:
+    report = getattr(backend, "report_pre_checkout_outcome", None)
+    if not callable(report):
+        return
+    try:
+        await asyncio.wait_for(
+            report(sender_id, outcome, dict(evidence), update_id),
+            timeout=PRE_CHECKOUT_OUTCOME_TIMEOUT,
+        )
+    except Exception:
+        return
+
+
 async def handle_pre_checkout_query(
     query, backend: Backend, update_id: int | None = None
 ) -> str | dict | None:
@@ -490,22 +510,54 @@ async def handle_pre_checkout_query(
             timeout=PRE_CHECKOUT_TIMEOUT,
         )
     except Exception:
+        try:
+            await _deliver(
+                lambda: query.bot.answer_pre_checkout_query(
+                    query.id,
+                    ok=False,
+                    error_message="خطای موقت در بررسی پرداخت.",
+                )
+            )
+        finally:
+            await _report_pre_checkout_outcome(
+                backend, sender.id, "unknown", evidence, update_id
+            )
+        return None
+    ok = (
+        isinstance(acknowledgement, dict)
+        and not _is_incomplete(acknowledgement)
+        and acknowledgement.get("ok") is True
+    )
+    if ok:
+        try:
+            await _deliver(
+                lambda: query.bot.answer_pre_checkout_query(
+                    query.id, ok=True, error_message=None
+                )
+            )
+        except Exception:
+            await _report_pre_checkout_outcome(
+                backend, sender.id, "unknown", evidence, update_id
+            )
+            raise
+        await _report_pre_checkout_outcome(
+            backend, sender.id, "delivered", evidence, update_id
+        )
+        return acknowledgement
+    confirmed_rejection = (
+        isinstance(acknowledgement, dict)
+        and not _is_incomplete(acknowledgement)
+        and acknowledgement.get("ok") is False
+    )
+    try:
         await _deliver(
             lambda: query.bot.answer_pre_checkout_query(
-                query.id, ok=False, error_message="خطای موقت در بررسی پرداخت."
+                query.id, ok=False, error_message="پرداخت قابل تایید نیست."
             )
         )
-        return None
-    ok = True
-    if isinstance(acknowledgement, dict):
-        if "ok" in acknowledgement:
-            ok = bool(acknowledgement["ok"])
-        elif _is_incomplete(acknowledgement) or "reason" in acknowledgement:
-            ok = False
-    error_message = None if ok else "پرداخت قابل تایید نیست."
-    await _deliver(
-        lambda: query.bot.answer_pre_checkout_query(
-            query.id, ok=ok, error_message=error_message
-        )
-    )
+    finally:
+        if not confirmed_rejection:
+            await _report_pre_checkout_outcome(
+                backend, sender.id, "unknown", evidence, update_id
+            )
     return acknowledgement
