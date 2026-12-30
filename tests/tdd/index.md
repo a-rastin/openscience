@@ -177,3 +177,4 @@
 | `spec04-ticket09-test02` | Forged completion flags missing required files and absent consent never create a Price Offer or Quote |
 | `spec04-ticket09-test03` | All six offerings complete through the bot with every branch showing current totals and durations |
 | `spec04-ticket09-test04` | Resuming a completed form after cache loss allows Rush selection while a new form starts without altering that Order |
+| `spec04-ticket09-test05` | Discarded drafts cannot acquire a Quote and selection survives a slower discard race |
