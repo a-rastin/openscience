@@ -263,3 +263,4 @@
 | `spec07-ticket03-test01` | Concurrent reciprocal invitations serialize on the pair without waiting for unrelated Customers and never form a cycle |
 | `spec07-ticket03-test02` | Two eligible inviters racing for one Customer leave one winner and replay preserves attribution time |
 | `spec07-ticket03-test03` | Racing both invitations against an external first Deposit settles once and keeps only the winning outcome |
+| `spec07-ticket03-test04` | Racing both invitations against a fully Wallet-funded first Deposit settles once and keeps only the winning outcome |
