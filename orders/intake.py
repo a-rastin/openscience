@@ -3,9 +3,20 @@ import secrets
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from access.models import Customer, MutationRetry
+from access.models import (
+    DEFAULT_SYNTHETIC_DATA_TERMS,
+    Configuration,
+    Customer,
+    MutationRetry,
+)
 from catalog.models import Degree, Offering
-from orders.models import FileReference, IntakeAnswer, IntakeDraft, Order
+from orders.models import (
+    FileReference,
+    IntakeAnswer,
+    IntakeDraft,
+    Order,
+    SyntheticDataConsent,
+)
 
 UNIVERSITY_PROMPTS = {
     "thesis_proposal": "نام دانشگاه محل تحصیل خود را وارد کنید",
@@ -171,6 +182,16 @@ PROMPT_OVERRIDES = {
 }
 
 
+def synthetic_data_terms():
+    configuration = Configuration.objects.filter(pk=1).first()
+    if configuration is None:
+        return DEFAULT_SYNTHETIC_DATA_TERMS, 1
+    wording = (
+        configuration.synthetic_data_terms or DEFAULT_SYNTHETIC_DATA_TERMS
+    )
+    return wording, configuration.synthetic_data_terms_version
+
+
 def _question(draft):
     definition = STEP_DEFS[draft.current_step]
     prompt = PROMPT_OVERRIDES.get(
@@ -209,6 +230,9 @@ def _question(draft):
         ]
     elif definition.get("options") == "consent":
         options = [{"value": "yes", "label": "بله"}]
+        wording, version = synthetic_data_terms()
+        question["terms"] = wording
+        question["terms_version"] = version
     if options is not None:
         question["options"] = options
     return question
@@ -220,17 +244,18 @@ def intake_view(draft):
         answer.field: answer.value
         for answer in draft.answers.order_by("field")
     }
+    message = question["prompt"]
+    if draft.current_step == "consent":
+        message = f"{question['terms']}\n\n{question['prompt']}"
     buttons = []
     for option in question.get("options", []):
-        buttons.append(
-            {
-                "text": option["label"],
-                "action": (
-                    f"intake:answer:{draft.reference}:{draft.current_step}:"
-                    f"{draft.version}:{option['value']}"
-                ),
-            }
+        action = (
+            f"intake:answer:{draft.reference}:{draft.current_step}:"
+            f"{draft.version}:{option['value']}"
         )
+        if draft.current_step == "consent" and option["value"] == "yes":
+            action = f"{action}:{question['terms_version']}"
+        buttons.append({"text": option["label"], "action": action})
     if not question["required"]:
         buttons.append(
             {
@@ -249,7 +274,7 @@ def intake_view(draft):
     )
     return {
         "view": "intake",
-        "message": question["prompt"],
+        "message": message,
         "draft": {
             "reference": draft.reference,
             "offering": draft.offering,

@@ -91,3 +91,19 @@ class IntakeAnswer(models.Model):
                 name="unique_intake_answer_per_draft_field",
             ),
         ]
+
+
+class SyntheticDataConsent(models.Model):
+    order = models.OneToOneField(
+        Order,
+        on_delete=models.PROTECT,
+        related_name="synthetic_data_consent",
+    )
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="synthetic_data_consents",
+    )
+    wording = models.TextField()
+    wording_version = models.PositiveIntegerField()
+    accepted_at = models.DateTimeField(default=timezone.now)
