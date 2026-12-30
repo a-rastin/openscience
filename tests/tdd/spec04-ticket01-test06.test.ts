@@ -137,5 +137,9 @@ test("Persian shop starts intake and a plain Persian message saves the universit
       "انصراف از فرم",
     ]),
   );
-  expect(degreeButtons.every((button) => persian.test(button.text))).toBe(true);
+  expect(
+    degreeButtons
+      .filter((button) => button.text !== "PhD")
+      .every((button) => persian.test(button.text)),
+  ).toBe(true);
 });

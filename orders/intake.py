@@ -441,3 +441,19 @@ def discard_intake(customer, reference, version, *, retry_key):
         if existing.input != mutation_input:
             raise IntakeRetryConflict()
         return existing.result
+
+
+def answer_active_intake(customer, text, *, retry_key):
+    draft = IntakeDraft.objects.filter(
+        customer=customer, status="active"
+    ).first()
+    if draft is None:
+        return None
+    return answer_intake(
+        customer,
+        draft.reference,
+        draft.current_step,
+        draft.version,
+        text,
+        retry_key=retry_key,
+    )

@@ -14,6 +14,7 @@ from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
 from access.membership import require_channel_membership
 from access.models import Configuration, MutationRetry, OrderHistoryCursor
+from catalog.models import Offering
 from catalog.services import prices_view
 from orders.intake import (
     IntakeInProgress,
@@ -23,12 +24,13 @@ from orders.intake import (
     IntakeStepMismatch,
     InvalidAnswer,
     InvalidOffering,
+    answer_active_intake,
     answer_intake,
     discard_intake,
     resume_intake,
     start_intake,
 )
-from orders.models import FileReference, Order
+from orders.models import FileReference, IntakeDraft, Order
 from orders.services import order_detail, title_is_editable
 from outbox.services import commit_obligation
 from payments import services as payments
@@ -160,6 +162,21 @@ def view_response(destination, customer, cursor=None):
             {
                 "view": "support",
                 "message": f"پشتیبانی تلگرام: {telegram}\nایمیل پشتیبانی: {email}",
+            }
+        )
+    if destination == "shop":
+        offerings = Offering.objects.order_by("position", "id")
+        return Response(
+            {
+                "view": "shop",
+                "message": "فروشگاه\nخدمت مورد نظر خود را انتخاب کنید",
+                "buttons": [
+                    {
+                        "text": offering.title,
+                        "action": f"intake:start:{offering.key}",
+                    }
+                    for offering in offerings
+                ],
             }
         )
     return Response({"view": destination, "message": VIEW_MESSAGES[destination]})
@@ -317,59 +334,12 @@ def _intake_state_error(state, reason):
     )
 
 
-def _intake_action(customer, referenced, data):
+def _intake_response(operation):
     try:
-        if referenced.startswith("start:"):
-            offering_key = referenced.partition(":")[2]
-            retry_key = _require_retry_key(data)
-            return Response(
-                start_intake(customer, offering_key, retry_key=retry_key)
-            )
-        if referenced.startswith("resume:"):
-            reference = referenced.partition(":")[2]
-            return Response(resume_intake(customer, reference))
-        if referenced.startswith("answer:"):
-            parts = referenced.split(":")
-            if len(parts) < 4:
-                raise InvalidIntakeAction()
-            reference, step, version_text = parts[1], parts[2], parts[3]
-            if not version_text.isascii() or not version_text.isdigit():
-                raise InvalidIntakeAction()
-            version = int(version_text)
-            if version < 1:
-                raise InvalidIntakeAction()
-            inline_value = ":".join(parts[4:]) if len(parts) > 4 else None
-            if "answer" in data:
-                answer = data.get("answer")
-            else:
-                answer = inline_value
-            retry_key = _require_retry_key(data)
-            return Response(
-                answer_intake(
-                    customer,
-                    reference,
-                    step,
-                    version,
-                    answer,
-                    retry_key=retry_key,
-                )
-            )
-        if referenced.startswith("discard:"):
-            parts = referenced.split(":")
-            if len(parts) != 3:
-                raise InvalidIntakeAction()
-            reference, version_text = parts[1], parts[2]
-            if not version_text.isascii() or not version_text.isdigit():
-                raise InvalidIntakeAction()
-            version = int(version_text)
-            if version < 1:
-                raise InvalidIntakeAction()
-            retry_key = _require_retry_key(data)
-            return Response(
-                discard_intake(
-                    customer, reference, version, retry_key=retry_key
-                )
-            )
+        result = operation()
+        if result is None:
+            return None
+        return Response(result)
     except InvalidOffering:
         return Response(
             {"reason": "invalid_offering", "action": "view_shop"},
@@ -399,7 +369,68 @@ def _intake_action(customer, referenced, data):
         return _intake_state_error(exc.state, "intake_step_mismatch")
     except IntakeRetryConflict:
         raise RetryKeyConflict()
-    raise OrderNotFound()
+
+
+def _intake_action(customer, referenced, data):
+    matched = False
+
+    def operation():
+        nonlocal matched
+        if referenced.startswith("start:"):
+            matched = True
+            offering_key = referenced.partition(":")[2]
+            retry_key = _require_retry_key(data)
+            return start_intake(customer, offering_key, retry_key=retry_key)
+        if referenced.startswith("resume:"):
+            matched = True
+            reference = referenced.partition(":")[2]
+            return resume_intake(customer, reference)
+        if referenced.startswith("answer:"):
+            matched = True
+            parts = referenced.split(":")
+            if len(parts) < 4:
+                raise InvalidIntakeAction()
+            reference, step, version_text = parts[1], parts[2], parts[3]
+            if not version_text.isascii() or not version_text.isdigit():
+                raise InvalidIntakeAction()
+            version = int(version_text)
+            if version < 1:
+                raise InvalidIntakeAction()
+            inline_value = ":".join(parts[4:]) if len(parts) > 4 else None
+            if "answer" in data:
+                answer = data.get("answer")
+            else:
+                answer = inline_value
+            retry_key = _require_retry_key(data)
+            return answer_intake(
+                customer,
+                reference,
+                step,
+                version,
+                answer,
+                retry_key=retry_key,
+            )
+        if referenced.startswith("discard:"):
+            matched = True
+            parts = referenced.split(":")
+            if len(parts) != 3:
+                raise InvalidIntakeAction()
+            reference, version_text = parts[1], parts[2]
+            if not version_text.isascii() or not version_text.isdigit():
+                raise InvalidIntakeAction()
+            version = int(version_text)
+            if version < 1:
+                raise InvalidIntakeAction()
+            retry_key = _require_retry_key(data)
+            return discard_intake(
+                customer, reference, version, retry_key=retry_key
+            )
+        return None
+
+    response = _intake_response(operation)
+    if response is None and not matched:
+        raise OrderNotFound()
+    return response
 
 
 def _dispatch_update(data, sender_id, customer):
@@ -648,6 +679,21 @@ def _dispatch_update(data, sender_id, customer):
             return _menu_response()
         if text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
+        if (
+            text
+            and not text.startswith("/")
+            and IntakeDraft.objects.filter(
+                customer=customer, status="active"
+            ).exists()
+        ):
+            retry_key = _require_retry_key(data)
+            response = _intake_response(
+                lambda: answer_active_intake(
+                    customer, text, retry_key=retry_key
+                )
+            )
+            if response is not None:
+                return response
     return Response({"message": "درخواست شما دریافت شد."})
 
 
