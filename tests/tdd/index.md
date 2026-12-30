@@ -218,3 +218,4 @@
 | `spec05-ticket06-test05` | Racing a 120-Star reservation and a 61-Star deduction against 180 yields a serial outcome |
 | `spec05-ticket07-test01` | Settling 120 Stars posts spends of 80 and 40 against the original allocations |
 | `spec05-ticket07-test02` | Partial and full credit settlements commit while an enclosing rollback leaves reservations intact |
+| `spec05-ticket07-test03` | Settlement replay with a new retry key posts one spend per allocation and invalid allocation states are rejected |
