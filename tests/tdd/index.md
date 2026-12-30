@@ -90,3 +90,4 @@
 | `spec02-ticket07-test04` | A refund timeout leaves its unresolved portion for reconciliation and lease expiry or restart cannot refund twice |
 | `spec02-ticket07-test05` | Refund evidence closes completed portions without another call and only confirmed failure reopens an unresolved portion |
 | `spec02-bug01-test01` | Refund portion is durably in flight before the Telegram refund call |
+| `spec02-bug01-test02` | An expired claim with an in-flight refund enters reconciliation without another Telegram call |
