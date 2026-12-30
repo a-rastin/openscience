@@ -21,6 +21,7 @@ from wallet.services import (  # noqa: E402
     grant_credit,
     release_installment_credit,
     reserve_installment_credit,
+    wallet_balance,
 )
 
 
@@ -55,7 +56,9 @@ def test_replaying_release_is_idempotent_and_leaves_other_attempts_and_ledger_in
         offering="paper",
         amount_due=60,
     )
-    assert WalletBalance(available=0, allocated=180)
+    assert wallet_balance(customer) == WalletBalance(
+        available=0, allocated=180
+    )
 
     other = Customer.objects.create(
         telegram_id=9506104, display_name="مشتری 9506104"

@@ -214,3 +214,4 @@
 | `spec05-ticket06-test01` | Manager cannot deduct reserved credit and cancellation before approval releases it |
 | `spec05-ticket06-test02` | Expiry before approval releases reserved credit for a separate attempt |
 | `spec05-ticket06-test03` | Replaying cancellation or expiry releases nothing twice and leaves other attempts and the ledger intact |
+| `spec05-ticket06-test04` | Late release keeps spent settled allocations and pending allocations intact |
