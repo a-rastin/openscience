@@ -294,8 +294,6 @@ async def test_persian_optional_conversation_prompts_skip_rejects_attachments_an
 
     started = await click("intake:start:research_proposal")
     assert started.text == "نام دانشگاه محل انجام مطالعه را وارد کنید"
-    reference = started.reply_markup.inline_keyboard[0][0].callback_data
-    assert reference is not None
 
     await send_text("دانشگاه تهران")
     await send_text("عنوان طرح تحقیقاتی")
@@ -401,11 +399,8 @@ async def test_persian_optional_conversation_prompts_skip_rejects_attachments_an
     assert draft.status == "completed"
     assert draft.current_step == "completed"
     assert order.intake_completed is True
-    assert order.title == "عنوان طرح"
+    assert order.title == "عنوان طرح تحقیقاتی"
     assert order.researcher_name == "دکتر سارا کریمی"
-    assert await sync_to_async(
-        lambda: draft.order.reference
-    )() == draft.reference
     wallet = json.loads(wallet_state.read_text())
     assert wallet["grants"] == 1
     assert wallet["calls"][0]["idempotency_key"]

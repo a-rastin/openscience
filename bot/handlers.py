@@ -331,8 +331,24 @@ async def handle_message(
     else:
         evidence = None
         text = message.text or ""
-        if message.document is not None:
-            evidence = {"file_reference": message.document.file_id}
+        attachment = message.document
+        if attachment is None and message.photo:
+            attachment = message.photo[-1]
+        if attachment is None:
+            for attribute in (
+                "audio",
+                "video",
+                "voice",
+                "video_note",
+                "animation",
+                "sticker",
+            ):
+                candidate = getattr(message, attribute, None)
+                if candidate is not None:
+                    attachment = candidate
+                    break
+        if attachment is not None:
+            evidence = {"file_reference": attachment.file_id}
             text = message.caption or ""
         acknowledgement = await _acknowledge(
             backend,
