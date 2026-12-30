@@ -65,6 +65,7 @@ INSTALLED_APPS = [
     "audit",
     "catalog",
     "orders",
+    "revisions",
     "quotes",
     "payments",
     "referrals",

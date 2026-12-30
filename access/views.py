@@ -602,6 +602,25 @@ def _dispatch_update(data, sender_id, customer):
                             customer, order_reference
                         )
                     )
+                if purpose == "revision_fee":
+                    try:
+                        return Response(
+                            payments.start_revision_fee(
+                                customer, order_reference
+                            )
+                        )
+                    except payments.ActiveAttemptExists as exc:
+                        summary = payments.attempt_summary(exc.attempt)
+                        return Response(
+                            {
+                                "reason": "active_attempt_exists",
+                                "action": "resume_active_attempt",
+                                "active_attempt": summary,
+                            },
+                            status=409,
+                        )
+                    except payments.CheckoutUnavailable:
+                        raise OrderNotFound()
                 if purpose in {"deposit", "final_payment"}:
                     start = (
                         payments.start_deposit

@@ -23,6 +23,7 @@ from referrals.services import (
     close_invitation_eligibility,
     record_final_payment_reward,
 )
+from revisions.models import Revision
 from wallet.models import WalletTopUpPrompt
 from wallet.services import (
     grant_credit,
@@ -89,6 +90,22 @@ class ObligationAlreadyPaid(CheckoutUnavailable):
 
 
 class FinalPaymentNotReady(CheckoutUnavailable):
+    pass
+
+
+class RevisionNotFound(CheckoutUnavailable):
+    pass
+
+
+class RevisionFeeNotRequired(CheckoutUnavailable):
+    pass
+
+
+class RevisionFeeAlreadyPaid(CheckoutUnavailable):
+    pass
+
+
+class RevisionAmountMismatch(CheckoutUnavailable):
     pass
 
 
@@ -245,6 +262,8 @@ def attempt_summary(attempt):
         summary["order_reference"] = (
             attempt.obligation.quote.order.reference
         )
+    if attempt.revision_id is not None:
+        summary["revision_reference"] = attempt.revision.reference
     return summary
 
 
@@ -478,6 +497,50 @@ def start_final_payment(customer, order_reference):
     )
 
 
+def _revision_checkout_view(attempt, revision):
+    lines = [
+        "پرداخت هزینه اصلاحیه",
+        f"مبلغ هزینه اصلاحیه: {attempt.amount_due} استار",
+        f"اعتبار اعمال‌شده: {attempt.credit_applied} استار",
+        f"مبلغ قابل پرداخت با استار تلگرام: {attempt.external_amount} استار",
+    ]
+    result = {
+        "view": "checkout",
+        "purpose": "revision_fee",
+        "message": "\n".join(lines),
+        "total": revision.fee,
+        "revision": {
+            "reference": revision.reference,
+            "order_reference": revision.order.reference,
+            "fee": revision.fee,
+            "status": revision.status,
+        },
+        "funding": {
+            "amount_due": attempt.amount_due,
+            "credit_applied": attempt.credit_applied,
+            "external_amount": attempt.external_amount,
+        },
+        "attempt": attempt_summary(attempt),
+    }
+    if attempt.external_amount > 0:
+        result["invoice"] = {
+            "title": "هزینه اصلاحیه",
+            "description": f"هزینه اصلاحیه سفارش {revision.order.reference}",
+            "payload": attempt.invoice_payload,
+            "currency": attempt.currency,
+            "amount": attempt.external_amount,
+            "label": "هزینه اصلاحیه",
+        }
+    if attempt.status == "active":
+        result["buttons"] = [
+            {
+                "text": "لغو پرداخت",
+                "action": f"pay:cancel:{attempt.reference}",
+            }
+        ]
+    return result
+
+
 def start_top_up(customer, amount):
     amount = parse_top_up_amount(amount)
     with transaction.atomic():
@@ -513,6 +576,51 @@ def start_top_up(customer, amount):
             expires_at=clock_now() + PAYMENT_ATTEMPT_TTL,
         )
         return _top_up_checkout_view(attempt)
+
+
+def start_revision_fee(customer, revision_reference, *, amount=None):
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        revision = (
+            Revision.objects.select_for_update()
+            .select_related("order")
+            .filter(reference=revision_reference)
+            .first()
+        )
+        if revision is None or revision.order.customer_id != locked.pk:
+            raise RevisionNotFound()
+        expire_due_attempts(locked)
+        existing = (
+            PaymentAttempt.objects.select_for_update()
+            .filter(customer=locked, status__in=["active", "pending"])
+            .first()
+        )
+        if existing is not None:
+            if (
+                existing.status == "active"
+                and existing.purpose == "revision_fee"
+                and existing.revision_id == revision.pk
+            ):
+                return _revision_checkout_view(existing, revision)
+            raise ActiveAttemptExists(existing)
+        reference = secrets.token_urlsafe(18)
+        payload = secrets.token_urlsafe(24)
+        while PaymentAttempt.objects.filter(invoice_payload=payload).exists():
+            payload = secrets.token_urlsafe(24)
+        attempt = PaymentAttempt.objects.create(
+            customer=locked,
+            purpose="revision_fee",
+            obligation=None,
+            revision=revision,
+            reference=reference,
+            invoice_payload=payload,
+            amount_due=revision.fee,
+            credit_applied=0,
+            external_amount=revision.fee,
+            currency="XTR",
+            expires_at=clock_now() + PAYMENT_ATTEMPT_TTL,
+        )
+        return _revision_checkout_view(attempt, revision)
 
 
 def _precheckout_reject(reason):

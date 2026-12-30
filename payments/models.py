@@ -61,6 +61,13 @@ class PaymentAttempt(models.Model):
         null=True,
         blank=True,
     )
+    revision = models.ForeignKey(
+        "revisions.Revision",
+        on_delete=models.PROTECT,
+        related_name="payment_attempts",
+        null=True,
+        blank=True,
+    )
     reference = models.CharField(max_length=255, unique=True)
     invoice_payload = models.CharField(
         max_length=255, unique=True, null=True, blank=True
