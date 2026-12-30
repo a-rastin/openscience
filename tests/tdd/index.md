@@ -183,3 +183,4 @@
 | `spec05-ticket01-test02` | Grant credit persists owner source scope time and signed ledger while replaying the same source adds nothing |
 | `spec05-ticket01-test03` | Invalid grant amounts write no partial records while new credit preserves immutable ledger history |
 | `spec05-ticket01-test04` | Wallet shows 60 available and 40 allocated from credited and reserved fixture after a restart |
+| `spec05-ticket01-test05` | Wallet derives the Customer from the verified sender checks membership and isolates balances |
