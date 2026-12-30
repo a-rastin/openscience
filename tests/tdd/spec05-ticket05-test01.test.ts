@@ -5,7 +5,7 @@ import { readHarnessState } from "../harness/state";
 
 test("Reserving 120 thesis credits from 80 thesis-only and 100 unrestricted allocates 80 and 40 with 120 allocated and 60 available", async () => {
   const state = readHarnessState();
-  const senderId = "950501";
+  const senderId = "950551";
   const displayName = "مشتری 950501";
 
   const control = async (method: string, body?: unknown) => {

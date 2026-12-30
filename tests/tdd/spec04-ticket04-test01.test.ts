@@ -92,8 +92,8 @@ test("Proposal editing requires an available proposal reference for its own Orde
       [customerId, `other-order-${reference}`],
     );
     const otherCustomer = await client.query(
-      `INSERT INTO access_customer (telegram_id, display_name, created_at)
-       VALUES ($1, 'دیگر', now())
+      `INSERT INTO access_customer (telegram_id, display_name, created_at, wallet_version)
+       VALUES ($1, 'دیگر', now(), 0)
        RETURNING id::int AS id`,
       ["940412"],
     );
