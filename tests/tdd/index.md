@@ -172,3 +172,4 @@
 | `spec04-ticket08-test02` | Extra instructions accept 500 words and reject 501 words and attachments while keeping earlier answers and allowing correction or skip |
 | `spec04-ticket08-test03` | Supplied Discount Code is redeemed for the verified Customer through the shared action and shown without reducing Price Offer totals |
 | `spec04-ticket08-test04` | Rejected codes allow retry or skip without losing instructions and uncertain or confirmed redemptions never redeem twice |
+| `spec04-ticket08-test05` | Persian optional conversation prompts skip rejects attachments and shows redemption |
