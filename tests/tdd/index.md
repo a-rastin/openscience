@@ -107,7 +107,9 @@
 | `spec03-ticket03-test01` | A member presents a Price Offer only for their own completed intake while incomplete and foreign Orders stay protected |
 | `spec03-ticket03-test02` | Price Offer resolves standard and Rush from stored offering and Degree including Degree-less offerings |
 | `spec03-ticket03-test03` | Persisted Price Offer reference survives restart with Persian buttons and no Quote obligations |
+| `spec03-ticket03-test04` | Bot renders Persian Price Offer buttons for the offer and both choices |
 | `spec03-ticket02-test01` | A Manager edits PhD thesis terms in the dashboard and the Persian prices view shows them after redeployment |
 | `spec03-ticket02-test02` | Only an authenticated Manager can save rates and the committed Manager action history is read-only |
 | `spec03-ticket02-test03` | A failed history write rolls back the Catalog rate edit and version |
 | `spec03-ticket02-test04` | Competing dashboard saves against one version let one advance once and show the other the latest conflict |
+| `spec03-ticket02-test05` | Invalid rate edits leave terms version and history unchanged |
