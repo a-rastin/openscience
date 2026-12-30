@@ -158,10 +158,13 @@ class CustomerAdmin(ModelAdmin):
             except AdjustmentConflict as exc:
                 context["error"] = str(exc)
                 return render(request, template, context, status=409)
-            except AdjustmentStale:
+            except AdjustmentStale as exc:
+                customer.refresh_from_db()
+                context["customer"] = customer
+                context["balance"] = wallet_balance(customer)
                 context["error"] = (
                     "Wallet changed since it was last read. "
-                    f"Latest version is {customer.wallet_version}."
+                    f"Latest version is {exc.customer.wallet_version}."
                 )
                 return render(request, template, context, status=409)
             except InsufficientCredit as exc:
