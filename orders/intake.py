@@ -761,19 +761,26 @@ def discard_intake(customer, reference, version, *, retry_key):
             )
             if replayed is not None:
                 return replayed
-            draft = (
-                IntakeDraft.objects.select_for_update()
-                .filter(
-                    reference=reference,
-                    customer=customer,
-                    status="active",
-                )
-                .first()
+            existing = IntakeDraft.objects.filter(
+                reference=reference, customer=customer
+            ).first()
+            if existing is None or existing.status not in {
+                "active",
+                "completed",
+            }:
+                raise IntakeNotFound()
+            order = Order.objects.select_for_update().get(
+                pk=existing.order_id
             )
-            if draft is None:
+            draft = IntakeDraft.objects.select_for_update().get(
+                pk=existing.pk
+            )
+            if draft.status not in {"active", "completed"}:
                 raise IntakeNotFound()
             if draft.version != version:
-                raise IntakeStale(intake_view(draft))
+                if draft.status == "active":
+                    raise IntakeStale(intake_view(draft))
+                raise IntakeStale({"draft": {"reference": draft.reference}})
             draft.status = "discarded"
             draft.discarded_at = timezone.now()
             draft.version += 1
