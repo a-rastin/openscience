@@ -162,3 +162,4 @@
 | `spec04-ticket06-test02` | Thesis proposal upload rejects missing, unavailable, wrong-purpose and foreign references then resumes at proposal |
 | `spec04-ticket06-test03` | Thesis findings yes requires a findings file, skips data and completes without consent or optional questions |
 | `spec04-ticket06-test04` | Thesis findings no asks about data, requires a data file and rejects ineligible references before completing |
+| `spec04-ticket06-test05` | Missing promised files never become negative answers and only two explicit negatives reach consent with pricing blocked |
