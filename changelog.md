@@ -16,9 +16,11 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 - **[intake]** Uncertain redemption attempts are saved independently and retried with the original Wallet idempotency key. Run `python manage.py reconcile_intake_discounts` to reconcile pending attempts, including attempts from discarded drafts. A Customer can also resubmit the same code while their draft is on the Discount Code step. (`orders/migrations/0014_intakediscountattempt.py`, `orders/management/commands/reconcile_intake_discounts.py`)
 - **[intake]** A required document could become unavailable before the final answer, leaving the Customer with a completed draft and no Price Offer. Intake now checks required answers and evidence before completion. It returns the Customer to the first invalid or missing step and can reopen an affected completed draft without a Price Offer. (`orders/intake.py`, `orders/services.py`)
 - **[intake]** A main researcher name longer than 255 characters could cause a database error and block later Telegram updates. Research proposal intake now validates the name against the Order field limit, so the Customer can submit a correction and continue. (`orders/intake.py`)
+- **[intake]** Telegram document uploads required a pre-existing private file reference. Intake now downloads and checks each document, stores it privately, and registers it for the Order and current step. If an upload fails, the Customer stays on that step and can send a replacement. (`bot/handlers.py`, `orders/intake.py`, `orders/documents.py`)
 
 ### Verified
 
 - Targeted PostgreSQL Vitest scenarios passed, all 73 pytest tests passed, and Django found no migration drift. See the [Bug 01 progress record](dev/progress-tracker/spec-04-bug-01.md).
 - Spec 03 and Spec 04 passed 57 Vitest tests and 35 pytest tests. Both focused recovery cases passed. See the [Bug 02 progress record](dev/progress-tracker/spec-04-bug-02.md).
 - The PostgreSQL Vitest scenario verified that intake rejects a 256-character name and saves a 255-character correction. All 73 pytest tests passed. See the [Bug 03 progress record](dev/progress-tracker/spec-04-bug-03.md).
+- All 74 pytest tests passed, including the bot-to-Django regression for a proposal and its comments attachment. Django found no migration drift. See the [Bug 04 progress record](dev/progress-tracker/spec-04-bug-04.md).
