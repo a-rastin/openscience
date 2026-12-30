@@ -29,6 +29,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 - **[intake]** A required document could become unavailable before the final answer, leaving the Customer with a completed draft and no Price Offer. Intake now checks required answers and evidence before completion. It returns the Customer to the first invalid or missing step and can reopen an affected completed draft without a Price Offer. (`orders/intake.py`, `orders/services.py`)
 - **[intake]** A main researcher name longer than 255 characters could cause a database error and block later Telegram updates. Research proposal intake now validates the name against the Order field limit, so the Customer can submit a correction and continue. (`orders/intake.py`)
 - **[intake]** Telegram document uploads required a pre-existing private file reference. Intake now downloads and checks each document, stores it privately, and registers it for the Order and current step. If an upload fails, the Customer stays on that step and can send a replacement. (`bot/handlers.py`, `orders/intake.py`, `orders/documents.py`)
+- **[wallet]** An active research proposal intake could save a Wallet Discount Code as the proposal title. The Wallet prompt now receives the code and its retries, so the Customer can redeem the code and resume intake at the same step with their answers intact. (`access/views.py`)
 
 ### Verified
 
@@ -43,3 +44,4 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 - Targeted installment reservation Vitest scenarios passed (2 files / 2 tests) and targeted pytest scenarios passed (5 tests). See the [Ticket 05 progress record](dev/progress-tracker/spec-05-ticket-05.md).
 - Targeted installment release Vitest scenarios passed (3 files / 3 tests) and targeted pytest scenarios passed (3 tests). See the [Ticket 06 progress record](dev/progress-tracker/spec-05-ticket-06.md).
 - Targeted Wallet spend and reversal Vitest scenarios passed (4 files / 4 tests) and targeted pytest scenarios passed (13 tests). See the [Ticket 07 progress record](dev/progress-tracker/spec-05-ticket-07.md).
+- The focused Vitest regression passed for Wallet redemption and retry during active intake. See the [Spec 05 Bug 01 progress record](dev/progress-tracker/spec-05-bug-01.md).
