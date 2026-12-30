@@ -241,7 +241,7 @@ async def test_persian_editing_conversation_accepts_document_upload_and_comments
         completed_reply = sent_messages(session)[-1]
         assert completed_reply.text == "فرم سفارش تکمیل شد."
 
-        draft.refresh_from_db()
+        await sync_to_async(draft.refresh_from_db)()
         answers = await sync_to_async(
             lambda: dict(draft.answers.values_list("field", "value"))
         )()

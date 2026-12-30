@@ -326,8 +326,18 @@ async def handle_message(
             update_id=update_id,
         )
     else:
+        evidence = None
+        text = message.text or ""
+        if message.document is not None:
+            evidence = {"file_reference": message.document.file_id}
+            text = message.caption or ""
         acknowledgement = await _acknowledge(
-            backend, sender.id, "message", message.text or "", update_id=update_id
+            backend,
+            sender.id,
+            "message",
+            text,
+            evidence=evidence,
+            update_id=update_id,
         )
     if _is_incomplete(acknowledgement):
         return acknowledgement
