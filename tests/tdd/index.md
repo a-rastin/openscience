@@ -221,3 +221,4 @@
 | `spec05-ticket07-test03` | Settlement replay with a new retry key posts one spend per allocation and invalid allocation states are rejected |
 | `spec05-ticket07-test04` | Reversal after Discount Code deadline restores original grants and replays without extra credit |
 | `spec05-ticket07-test05` | Restored credit keeps scope and leaves Quote and installment amounts fixed |
+| `spec06-ticket01-test01` | Starting a Rush Deposit shows the Persian funding breakdown and issues a 325 XTR invoice with a unique payload |
