@@ -128,7 +128,7 @@ test("Paper intake completes for a thesis or research project source using only 
       [
         thesisOrderId,
         "private-source-thesis-940501",
-        "paper_source",
+        "source",
         true,
         "/private/openscience/thesis-940501",
       ],
@@ -136,7 +136,7 @@ test("Paper intake completes for a thesis or research project source using only 
     const thesisCompleted = await sendUpdate(
       {
         text: `intake:answer:${thesisReference}:source:2`,
-        answer: "private-source-thesis-940501",
+        file_reference: "private-source-thesis-940501",
       },
       "paper-thesis-file-940501",
     );
@@ -190,7 +190,7 @@ test("Paper intake completes for a thesis or research project source using only 
       [
         researchOrderId,
         "private-source-research-940501",
-        "paper_source",
+        "source",
         true,
         "/private/openscience/research-940501",
       ],
@@ -198,7 +198,7 @@ test("Paper intake completes for a thesis or research project source using only 
     const researchCompleted = await sendUpdate(
       {
         text: `intake:answer:${researchReference}:source:2`,
-        answer: "private-source-research-940501",
+        file_reference: "private-source-research-940501",
       },
       "paper-research-file-940501",
     );

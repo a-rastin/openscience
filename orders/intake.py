@@ -26,6 +26,16 @@ STUDY_TYPES = [
     ("unknown", "نوع مطالعه را نمی‌دانم"),
 ]
 
+SOURCE_TYPES = [
+    ("thesis", "پایان‌نامه"),
+    ("research_project", "طرح تحقیقاتی"),
+]
+
+SOURCE_UPLOAD_PROMPTS = {
+    "thesis": "فایل پایان‌نامه خود را بارگذاری کنید",
+    "research_project": "فایل طرح تحقیقاتی خود را بارگذاری کنید",
+}
+
 OFFERING_STEPS = {
     "thesis_proposal": [
         "university",
@@ -47,7 +57,7 @@ OFFERING_STEPS = {
     "proposal_editing": ["proposal", "comments"],
     "thesis": ["university", "degree", "major", "proposal"],
     "thesis_editing": ["thesis", "comments"],
-    "paper": ["source"],
+    "paper": ["source_type", "source"],
 }
 
 STEP_DEFS = {
@@ -81,6 +91,11 @@ STEP_DEFS = {
     "comments": {
         "kind": "comments",
         "prompt": "اصلاحات مدنظر خود را بنویسید یا در قالب فایل بارگذاری نمایید.",
+    },
+    "source_type": {
+        "kind": "choice",
+        "prompt": "منبع مقاله خود را انتخاب کنید",
+        "options": "source_types",
     },
     "source": {
         "kind": "file",
@@ -133,6 +148,10 @@ def _question(draft):
     ) or definition.get("prompt") or UNIVERSITY_PROMPTS.get(
         draft.offering, "نام دانشگاه محل تحصیل خود را وارد کنید"
     )
+    if draft.current_step == "source":
+        source_type = draft.answers.filter(field="source_type").first()
+        if source_type is not None:
+            prompt = SOURCE_UPLOAD_PROMPTS.get(source_type.value, prompt)
     question = {
         "step": draft.current_step,
         "kind": definition["kind"],
@@ -148,6 +167,10 @@ def _question(draft):
     elif definition.get("options") == "study_types":
         options = [
             {"value": key, "label": label} for key, label in STUDY_TYPES
+        ]
+    elif definition.get("options") == "source_types":
+        options = [
+            {"value": key, "label": label} for key, label in SOURCE_TYPES
         ]
     if options is not None:
         question["options"] = options
@@ -322,6 +345,11 @@ def _validate_answer(draft, step, answer, file_reference=None):
                 if value in {key, label}:
                     return key
             raise ValueError("unknown study type")
+        if step == "source_type":
+            for key, label in SOURCE_TYPES:
+                if value in {key, label}:
+                    return key
+            raise ValueError("unknown source type")
         raise ValueError("unknown choice step")
     raise ValueError("unsupported answer kind")
 
@@ -380,6 +408,9 @@ def answer_intake(
             elif step == "title":
                 draft.order.title = value
                 draft.order.save(update_fields=["title"])
+            elif step == "main_researcher":
+                draft.order.researcher_name = value
+                draft.order.save(update_fields=["researcher_name"])
             next_step = _next_step(draft, step)
             if next_step is None:
                 draft.status = "completed"
@@ -388,6 +419,8 @@ def answer_intake(
                 draft.save(
                     update_fields=["status", "current_step", "version"]
                 )
+                draft.order.intake_completed = True
+                draft.order.save(update_fields=["intake_completed"])
                 result = {
                     "view": "intake_completed",
                     "message": "فرم سفارش تکمیل شد.",
