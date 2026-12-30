@@ -182,6 +182,18 @@ class PriceOfferUnavailable(APIException):
         )
 
 
+class InvalidSelection(APIException):
+    status_code = 400
+
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "invalid_selection",
+                "action": "return_to_main_menu",
+            }
+        )
+
+
 def _order_version_body(order):
     return {
         "reference": order.reference,
@@ -326,6 +338,30 @@ def _dispatch_update(data, sender_id, customer):
                     )
                 except quotes.IntakeIncomplete:
                     raise IncompleteIntake()
+                except quotes.RateUnavailable:
+                    raise PriceOfferUnavailable()
+                except quotes.PriceOfferNotFound:
+                    raise OrderNotFound()
+            if action == "select":
+                reference, choice_separator, choice = referenced.partition(":")
+                if not choice_separator:
+                    raise InvalidSelection()
+                try:
+                    return Response(
+                        quotes.select_price_offer(
+                            customer,
+                            reference,
+                            choice,
+                            order_reference=data.get("order_reference"),
+                            price_offer_reference=data.get(
+                                "price_offer_reference"
+                            ),
+                        )
+                    )
+                except quotes.InvalidSelection:
+                    raise InvalidSelection()
+                except quotes.SelectionUnavailable:
+                    raise PriceOfferUnavailable()
                 except quotes.RateUnavailable:
                     raise PriceOfferUnavailable()
                 except quotes.PriceOfferNotFound:

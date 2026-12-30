@@ -20,6 +20,31 @@ class PriceOfferNotFound(Exception):
     pass
 
 
+class InvalidSelection(Exception):
+    pass
+
+
+class SelectionUnavailable(Exception):
+    pass
+
+
+CURRENT_TERMS_FIELDS = (
+    "standard_total",
+    "standard_days",
+    "rush_total",
+    "rush_days",
+)
+
+
+def _current_terms(rate):
+    return {
+        "standard_total": rate.base_price,
+        "standard_days": rate.standard_days,
+        "rush_total": rate.base_price + rate.rush_surcharge,
+        "rush_days": rate.rush_days,
+    }
+
+
 def present_price_offer(customer, order_reference):
     with transaction.atomic():
         order = (
@@ -53,6 +78,68 @@ def present_price_offer(customer, order_reference):
             order.state = "awaiting_selection"
             order.save(update_fields=["state"])
     return price_offer_view(customer, offer.reference)
+
+
+def select_price_offer(
+    customer,
+    reference,
+    choice,
+    *,
+    order_reference=None,
+    price_offer_reference=None,
+):
+    with transaction.atomic():
+        offer = (
+            PriceOffer.objects.select_related("order")
+            .filter(reference=reference, order__customer=customer)
+            .first()
+        )
+        if offer is None:
+            raise PriceOfferNotFound()
+        if (
+            order_reference is not None
+            and order_reference != offer.order.reference
+        ):
+            raise PriceOfferNotFound()
+        if (
+            price_offer_reference is not None
+            and price_offer_reference != offer.reference
+        ):
+            raise PriceOfferNotFound()
+        order = Order.objects.select_for_update().get(pk=offer.order_id)
+        if choice not in {"standard", "rush"}:
+            raise InvalidSelection()
+        if order.state != "awaiting_selection":
+            raise SelectionUnavailable()
+        if order.degree_id is not None:
+            rate = (
+                Rate.objects.select_for_update()
+                .filter(
+                    offering__key=order.offering,
+                    degree_id=order.degree_id,
+                )
+                .first()
+            )
+        else:
+            rate = (
+                Rate.objects.select_for_update()
+                .filter(offering__key=order.offering, degree__isnull=True)
+                .first()
+            )
+        if rate is None:
+            raise RateUnavailable()
+        current = _current_terms(rate)
+        if any(
+            getattr(offer, field) != current[field]
+            for field in CURRENT_TERMS_FIELDS
+        ):
+            replacement = PriceOffer.objects.create(
+                order=order,
+                reference=secrets.token_urlsafe(16),
+                **current,
+            )
+            return price_offer_view(customer, replacement.reference)
+        return {"message": "درخواست شما دریافت شد."}
 
 
 def price_offer_view(customer, reference):

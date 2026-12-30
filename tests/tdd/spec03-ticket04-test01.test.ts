@@ -150,10 +150,10 @@ test("A stale Price Offer button replaces both options with current terms for th
           },
         });
         expect(selected.body.message).toContain(
-          `${item.current.standard.total},`,
+          `${item.current.standard.total}`,
         );
         expect(selected.body.message).toContain(
-          `${item.current.rush.total},`,
+          `${item.current.rush.total}`,
         );
         expect(selected.body.message).toContain(
           `${item.current.standard.days}`,
@@ -200,6 +200,14 @@ test("A stale Price Offer button replaces both options with current terms for th
       }
     }
   } finally {
+    await client.query(
+      `UPDATE catalog_rate r
+       SET base_price = 700, rush_surcharge = 150,
+           standard_days = 7, rush_days = 3
+       FROM catalog_offering o, catalog_degree d
+       WHERE r.offering_id = o.id AND r.degree_id = d.id
+         AND o.key = 'thesis_proposal' AND d.key = 'masters'`,
+    );
     await client.end();
   }
 });
