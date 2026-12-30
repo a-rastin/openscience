@@ -176,3 +176,4 @@
 | `spec04-ticket09-test01` | Completing a master's thesis proposal through the bot shows current standard and Rush totals with durations |
 | `spec04-ticket09-test02` | Forged completion flags missing required files and absent consent never create a Price Offer or Quote |
 | `spec04-ticket09-test03` | All six offerings complete through the bot with every branch showing current totals and durations |
+| `spec04-ticket09-test04` | Resuming a completed form after cache loss allows Rush selection while a new form starts without altering that Order |
