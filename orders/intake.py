@@ -263,6 +263,8 @@ def _validate_answer(draft, step, answer):
         value = answer.strip()
         if len(value) > 500:
             raise ValueError("text answer is too long")
+        if step == "title" and len(value) > 255:
+            raise ValueError("title is too long")
         return value
     if kind == "choice":
         if not isinstance(answer, str) or not answer.strip():
@@ -326,6 +328,9 @@ def answer_intake(
             if isinstance(value, Degree):
                 draft.order.degree = value
                 draft.order.save(update_fields=["degree"])
+            elif step == "title":
+                draft.order.title = value
+                draft.order.save(update_fields=["title"])
             next_step = _next_step(draft, step)
             if next_step is None:
                 draft.status = "completed"
