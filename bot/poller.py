@@ -66,7 +66,14 @@ class UpdatePoller:
             if state != "completed"
         ]
         if unfinished:
-            return min(unfinished)
+            offset = min(unfinished)
+            self._states = {
+                update_id: state
+                for update_id, state in self._states.items()
+                if state != "completed" or update_id >= offset
+            }
+            return offset
+        self._states.clear()
         if self._highest_received is not None:
             return self._highest_received + 1
         return None
