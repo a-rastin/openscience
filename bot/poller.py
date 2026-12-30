@@ -1,13 +1,34 @@
 import asyncio
+import logging
 
 from aiogram import Bot
+from aiogram.exceptions import (
+    TelegramBadRequest,
+    TelegramEntityTooLarge,
+    TelegramForbiddenError,
+    TelegramMigrateToChat,
+    TelegramNotFound,
+    TelegramUnauthorizedError,
+)
 from aiogram.types import Update
 
 from bot.backend import Backend
 from bot.handlers import (
+    DeliveryError,
     handle_callback,
     handle_message,
     handle_pre_checkout_query,
+)
+
+logger = logging.getLogger(__name__)
+
+_PERMANENT_TELEGRAM_ERRORS = (
+    TelegramBadRequest,
+    TelegramForbiddenError,
+    TelegramNotFound,
+    TelegramUnauthorizedError,
+    TelegramMigrateToChat,
+    TelegramEntityTooLarge,
 )
 
 
@@ -121,6 +142,13 @@ class UpdatePoller:
                 )
             else:
                 result = None
+        except DeliveryError as exc:
+            if isinstance(exc.cause, _PERMANENT_TELEGRAM_ERRORS):
+                self._record_permanent_delivery_failure(update_id, exc.cause)
+                self._complete(update_id)
+            else:
+                self._schedule_retry(update_id)
+            return
         except Exception:
             self._schedule_retry(update_id)
             return
@@ -133,6 +161,18 @@ class UpdatePoller:
     def _complete(self, update_id: int) -> None:
         self._states[update_id] = "completed"
         self._retry_after.pop(update_id, None)
+
+    def _record_permanent_delivery_failure(
+        self, update_id: int, cause: Exception
+    ) -> None:
+        method = getattr(cause, "method", None)
+        method_name = type(method).__name__ if method is not None else None
+        logger.error(
+            "permanent_telegram_delivery_failure update_id=%s error_type=%s method=%s",
+            update_id,
+            type(cause).__name__,
+            method_name,
+        )
 
     def _schedule_retry(self, update_id: int) -> None:
         self._states[update_id] = "retry"

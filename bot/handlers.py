@@ -11,6 +11,21 @@ from aiogram.types import (
 
 from bot.backend import Backend
 
+
+class DeliveryError(Exception):
+    def __init__(self, cause: Exception, retry) -> None:
+        super().__init__(str(cause))
+        self.cause = cause
+        self.retry = retry
+
+
+async def _deliver(action) -> None:
+    try:
+        await action()
+    except Exception as exc:
+        raise DeliveryError(exc, action) from exc
+
+
 PRIVATE_CHAT_PROMPT = (
     "برای مشاهده سفارش و پرداخت، لطفاً در چت خصوصی ربات پیام دهید."
 )
@@ -251,10 +266,10 @@ async def handle_message(
         raise ValueError("message has no sender")
     command = (message.text or "").split(maxsplit=1)
     if command and command[0] == "/paysupport":
-        await message.answer(_support_message())
+        await _deliver(lambda: message.answer(_support_message()))
         return None
     if message.chat.type != "private":
-        await message.answer(PRIVATE_CHAT_PROMPT)
+        await _deliver(lambda: message.answer(PRIVATE_CHAT_PROMPT))
         return None
     if message.successful_payment is not None:
         acknowledgement = await _acknowledge(
@@ -285,7 +300,9 @@ async def handle_message(
     if _is_incomplete(acknowledgement):
         return acknowledgement
     text, markup = _render(acknowledgement)
-    await message.answer(text, reply_markup=markup)
+    await _deliver(
+        lambda: message.answer(text, reply_markup=markup)
+    )
     return acknowledgement
 
 
@@ -296,7 +313,7 @@ async def handle_callback(
     if sender is None:
         raise ValueError("callback has no sender")
     if callback.message is not None and callback.message.chat.type != "private":
-        await callback.answer(PRIVATE_CHAT_PROMPT)
+        await _deliver(lambda: callback.answer(PRIVATE_CHAT_PROMPT))
         return None
     data = callback.data or ""
     acknowledgement = await _acknowledge(
@@ -309,14 +326,22 @@ async def handle_callback(
     if _is_incomplete(acknowledgement):
         return acknowledgement
     if isinstance(acknowledgement, str):
-        await callback.answer(acknowledgement)
+        await _deliver(lambda: callback.answer(acknowledgement))
         return acknowledgement
     text, markup = _render(acknowledgement)
     if callback.message is not None:
-        await callback.answer()
-        await callback.message.answer(text, reply_markup=markup)
+        answered = False
+
+        async def deliver() -> None:
+            nonlocal answered
+            if not answered:
+                await callback.answer()
+                answered = True
+            await callback.message.answer(text, reply_markup=markup)
+
+        await _deliver(deliver)
     else:
-        await callback.answer(text)
+        await _deliver(lambda: callback.answer(text))
     return acknowledgement
 
 
@@ -335,8 +360,10 @@ async def handle_pre_checkout_query(
             update_id=update_id,
         )
     except Exception:
-        await query.bot.answer_pre_checkout_query(
-            query.id, ok=False, error_message="خطای موقت در بررسی پرداخت."
+        await _deliver(
+            lambda: query.bot.answer_pre_checkout_query(
+                query.id, ok=False, error_message="خطای موقت در بررسی پرداخت."
+            )
         )
         return None
     ok = True
@@ -346,7 +373,9 @@ async def handle_pre_checkout_query(
         elif _is_incomplete(acknowledgement) or "reason" in acknowledgement:
             ok = False
     error_message = None if ok else "پرداخت قابل تایید نیست."
-    await query.bot.answer_pre_checkout_query(
-        query.id, ok=ok, error_message=error_message
+    await _deliver(
+        lambda: query.bot.answer_pre_checkout_query(
+            query.id, ok=ok, error_message=error_message
+        )
     )
     return acknowledgement
