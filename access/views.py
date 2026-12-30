@@ -465,6 +465,8 @@ class UpdateView(APIView):
             return receive_and_process(
                 update_id, sender_id, customer, payload, _dispatch_update
             )
+        except APIException:
+            raise
         except Exception:
             return Response(
                 {

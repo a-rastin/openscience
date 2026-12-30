@@ -86,6 +86,30 @@ def _completed_response(row):
     return _stored_response(row)
 
 
+class UpdateConflict(APIException):
+    status_code = 409
+
+    def __init__(self):
+        super().__init__(
+            {
+                "reason": "update_id_conflict",
+                "action": "use_new_update_id",
+            }
+        )
+
+
+def _canonical_payload(payload):
+    return json.dumps(payload, sort_keys=True, separators=(",", ":"))
+
+
+def _receipt_matches(row, sender_id, customer, payload):
+    return (
+        row.sender_id == sender_id
+        and row.customer_id == customer.pk
+        and _canonical_payload(row.payload) == _canonical_payload(payload)
+    )
+
+
 def _receive(update_id, sender_id, customer, payload):
     try:
         with transaction.atomic():
@@ -96,7 +120,10 @@ def _receive(update_id, sender_id, customer, payload):
                 payload=_response_data(payload),
             )
     except IntegrityError:
-        return UpdateInbox.objects.get(update_id=update_id)
+        row = UpdateInbox.objects.get(update_id=update_id)
+        if not _receipt_matches(row, sender_id, customer, payload):
+            raise UpdateConflict() from None
+        return row
 
 
 def receive_and_process(update_id, sender_id, customer, payload, process):

@@ -47,6 +47,7 @@ _ERROR_MESSAGES = {
     "missing_bot_credentials": "احراز هویت ربات انجام نشده است.",
     "invalid_bot_credentials": "احراز هویت ربات معتبر نیست.",
     "retry_key_conflict": "این درخواست قبلاً با محتوای متفاوت ثبت شده است. لطفاً از منوی اصلی درخواست جدیدی ارسال کنید.",
+    "update_id_conflict": "این به‌روزرسانی قبلاً با درخواست متفاوتی ثبت شده است. لطفاً از منوی اصلی درخواست جدیدی ارسال کنید.",
     "channel_membership_required": "برای استفاده از ربات ابتدا عضو کانال عمومی شوید.",
     "membership_check_unavailable": "امکان بررسی عضویت کانال وجود ندارد. لطفاً دوباره تلاش کنید.",
     "private_chat_required": PRIVATE_CHAT_PROMPT,
@@ -63,7 +64,7 @@ _ACTION_BUTTON_LABELS = {
 
 def _error_button(result: dict) -> dict | None:
     action = result.get("action")
-    if action == "use_new_retry_key":
+    if action in {"use_new_retry_key", "use_new_update_id"}:
         action = "return_to_main_menu"
     label = _ACTION_BUTTON_LABELS.get(action)
     if label is None:
