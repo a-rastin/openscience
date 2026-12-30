@@ -220,3 +220,4 @@
 | `spec05-ticket07-test02` | Partial and full credit settlements commit while an enclosing rollback leaves reservations intact |
 | `spec05-ticket07-test03` | Settlement replay with a new retry key posts one spend per allocation and invalid allocation states are rejected |
 | `spec05-ticket07-test04` | Reversal after Discount Code deadline restores original grants and replays without extra credit |
+| `spec05-ticket07-test05` | Restored credit keeps scope and leaves Quote and installment amounts fixed |
