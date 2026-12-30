@@ -1,7 +1,7 @@
 from datetime import datetime as datetime_type
 
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from unfold.admin import ModelAdmin
 
 from catalog.models import Offering
@@ -12,7 +12,11 @@ from wallet.models import (
     WalletGrant,
     WalletLedgerEntry,
 )
-from wallet.promotions import issue_discount_code, update_discount_code
+from wallet.promotions import (
+    DiscountCodeStale,
+    issue_discount_code,
+    update_discount_code,
+)
 
 
 class TehranSolarHijriDateTimeField(forms.CharField):
@@ -156,6 +160,43 @@ class DiscountCodeAdmin(ModelAdmin):
             format_tehran_datetime(obj.deadline)
             if obj.deadline is not None
             else "—"
+        )
+
+    def _stale_message(self, latest):
+        keys = sorted(latest.offering_scope.values_list("key", flat=True))
+        scope = ", ".join(keys) if keys else "shop-wide"
+        deadline = (
+            format_tehran_datetime(latest.deadline)
+            if latest.deadline is not None
+            else "no deadline"
+        )
+        return (
+            f"تعارض نسخه: آخرین نسخه {latest.version} با مبلغ "
+            f"{latest.amount} استار، دامنه {scope} و مهلت {deadline} است."
+        )
+
+    def changeform_view(
+        self, request, object_id=None, form_url="", extra_context=None
+    ):
+        if request.method == "POST" and object_id:
+            try:
+                return super().changeform_view(
+                    request, object_id, form_url, extra_context
+                )
+            except DiscountCodeStale as exc:
+                messages.error(request, self._stale_message(exc.latest))
+                method = request.method
+                request.method = "GET"
+                try:
+                    response = super().changeform_view(
+                        request, object_id, form_url, extra_context
+                    )
+                finally:
+                    request.method = method
+                response.status_code = 409
+                return response
+        return super().changeform_view(
+            request, object_id, form_url, extra_context
         )
 
     def save_form(self, request, form, change):
