@@ -237,3 +237,4 @@
 | `spec06-ticket03-test02` | Unmatched successful payment evidence records pending reconciliation cases independently of membership without financial effects |
 | `spec06-ticket03-test03` | Conflicting payment evidence preserves the accepted receipt and settled obligation while separate conflicts add no second effect |
 | `spec06-ticket03-test04` | Later verified success settles a pending attempt once resolves its matching case and leaves unresolved conflicts with no Manager manual control |
+| `spec06-ticket04-test01` | Wallet top-up rejects invalid amounts and shows 100 Stars with zero applied credit and a 100 XTR invoice |
