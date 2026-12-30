@@ -57,7 +57,7 @@ One line per topic file; load only the topics needed.
 - [outbox.md](outbox.md): transactional obligation commit with unique effect keys, skip-locked due-work leasing, queue-failure lease release, ID-only dispatch, worker-side Telegram delivery, claim-token fencing with outcome-before-completion, eligibility rechecks, uncertain-outcome handling, persisted retry backoff and exhaustion, read-only Manager work visibility and per-portion refund reconciliation.
 
 ## P
-- [payments.md](payments.md): charge-ID payment evidence deduplication per kind, conflict preservation and empty-identifier handling.
+- [payments.md](payments.md): charge-ID payment evidence deduplication per kind, conflict preservation and empty-identifier handling, atomic single-effect Deposit settlement with preserved funding evidence, and the permanent first-Deposit invitation cutoff.
 
 ## Q
 - [quotes.md](quotes.md): locked selection fixing one immutable Quote with separate Deposit and Final Payment obligations across repricing, restart and Wallet changes.
