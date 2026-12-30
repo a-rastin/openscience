@@ -19,13 +19,57 @@ from payments.models import (
 )
 from quotes.models import Quote
 from referrals.services import close_invitation_eligibility
+from wallet.models import WalletTopUpPrompt
 from wallet.services import (
+    grant_credit,
     release_installment_credit,
     reserve_installment_credit,
     spend_installment_credit,
+    wallet_view,
 )
 
 PAYMENT_ATTEMPT_TTL = timedelta(minutes=30)
+_ASCII_DIGITS = str.maketrans(
+    "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
+)
+
+
+class InvalidTopUpAmount(ValueError):
+    pass
+
+
+def parse_top_up_amount(value):
+    if isinstance(value, bool):
+        raise InvalidTopUpAmount()
+    if isinstance(value, int):
+        amount = value
+    elif isinstance(value, str):
+        normalized = value.strip().translate(_ASCII_DIGITS)
+        if not normalized or not normalized.isascii() or not normalized.isdigit():
+            raise InvalidTopUpAmount()
+        amount = int(normalized)
+    else:
+        raise InvalidTopUpAmount()
+    if amount <= 0:
+        raise InvalidTopUpAmount()
+    return amount
+
+
+def begin_wallet_top_up(customer):
+    WalletTopUpPrompt.objects.update_or_create(customer=customer)
+    return {
+        "view": "wallet_top_up",
+        "message": "مبلغ شارژ کیف پول را به استار کامل وارد کنید",
+        "buttons": [{"text": "بازگشت به کیف پول", "action": "view:wallet"}],
+    }
+
+
+def clear_wallet_top_up_prompt(customer):
+    WalletTopUpPrompt.objects.filter(customer=customer).delete()
+
+
+def has_wallet_top_up_prompt(customer):
+    return WalletTopUpPrompt.objects.filter(customer=customer).exists()
 
 
 class CheckoutUnavailable(Exception):
@@ -242,6 +286,41 @@ def _checkout_view(attempt, quote, order):
     return result
 
 
+def _top_up_checkout_view(attempt):
+    lines = [
+        "شارژ کیف پول",
+        f"مبلغ کل: {attempt.amount_due} استار",
+        f"اعتبار اعمال‌شده: {attempt.credit_applied} استار",
+        f"مبلغ قابل پرداخت با استار تلگرام: {attempt.external_amount} استار",
+    ]
+    return {
+        "view": "checkout",
+        "purpose": "top_up",
+        "message": "\n".join(lines),
+        "total": attempt.amount_due,
+        "funding": {
+            "amount_due": attempt.amount_due,
+            "credit_applied": attempt.credit_applied,
+            "external_amount": attempt.external_amount,
+        },
+        "attempt": attempt_summary(attempt),
+        "invoice": {
+            "title": "شارژ کیف پول",
+            "description": "شارژ کیف پول با استار تلگرام",
+            "payload": attempt.invoice_payload,
+            "currency": attempt.currency,
+            "amount": attempt.external_amount,
+            "label": "شارژ کیف پول",
+        },
+        "buttons": [
+            {
+                "text": "لغو پرداخت",
+                "action": f"pay:cancel:{attempt.reference}",
+            }
+        ],
+    }
+
+
 def _expire_locked(customer, attempt):
     if (
         attempt.status != "active"
@@ -356,6 +435,43 @@ def start_deposit(customer, order_reference):
         if attempt.external_amount == 0:
             return _settle_deposit_locked(locked, attempt, obligation)
         return _checkout_view(attempt, quote, order)
+
+
+def start_top_up(customer, amount):
+    amount = parse_top_up_amount(amount)
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        expire_due_attempts(locked)
+        existing = (
+            PaymentAttempt.objects.select_for_update()
+            .filter(customer=locked, status__in=["active", "pending"])
+            .first()
+        )
+        if existing is not None:
+            if (
+                existing.status == "active"
+                and existing.purpose == "top_up"
+                and existing.amount_due == amount
+            ):
+                return _top_up_checkout_view(existing)
+            raise ActiveAttemptExists(existing)
+        reference = secrets.token_urlsafe(18)
+        payload = secrets.token_urlsafe(24)
+        while PaymentAttempt.objects.filter(invoice_payload=payload).exists():
+            payload = secrets.token_urlsafe(24)
+        attempt = PaymentAttempt.objects.create(
+            customer=locked,
+            purpose="top_up",
+            obligation=None,
+            reference=reference,
+            invoice_payload=payload,
+            amount_due=amount,
+            credit_applied=0,
+            external_amount=amount,
+            currency="XTR",
+            expires_at=clock_now() + PAYMENT_ATTEMPT_TTL,
+        )
+        return _top_up_checkout_view(attempt)
 
 
 def _precheckout_reject(reason):

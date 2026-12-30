@@ -158,6 +158,7 @@ def view_response(destination, customer, cursor=None):
         return Response(prices_view())
     if destination == "wallet":
         clear_wallet_redemption_prompt(customer)
+        payments.clear_wallet_top_up_prompt(customer)
         return Response(wallet_view(customer))
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
@@ -454,6 +455,29 @@ def _intake_action(customer, referenced, data):
     return response
 
 
+def _top_up_response(operation):
+    try:
+        return Response(operation())
+    except payments.InvalidTopUpAmount:
+        return Response(
+            {
+                "reason": "invalid_top_up_amount",
+                "action": "view:wallet",
+                "message": "مبلغ شارژ کیف پول باید یک عدد صحیح مثبت باشد.",
+            },
+            status=400,
+        )
+    except payments.ActiveAttemptExists as exc:
+        return Response(
+            {
+                "reason": "active_attempt_exists",
+                "action": "resume_active_attempt",
+                "active_attempt": payments.attempt_summary(exc.attempt),
+            },
+            status=409,
+        )
+
+
 def _dispatch_update(data, sender_id, customer):
     require_private_chat(data.get("chat_type"))
     kind = data.get("kind")
@@ -478,7 +502,15 @@ def _dispatch_update(data, sender_id, customer):
                 return _intake_action(customer, referenced, data)
             if action == "wallet":
                 if referenced == "redeem":
+                    payments.clear_wallet_top_up_prompt(customer)
                     return Response(begin_wallet_redemption(customer))
+                if referenced == "top_up":
+                    return Response(payments.begin_wallet_top_up(customer))
+                if referenced.startswith("top_up:"):
+                    amount_text = referenced.partition(":")[2]
+                    return _top_up_response(
+                        lambda: payments.start_top_up(customer, amount_text)
+                    )
                 raise OrderNotFound()
             if action == "view":
                 if referenced == "invitations":
@@ -563,6 +595,12 @@ def _dispatch_update(data, sender_id, customer):
                             "message": "پرداخت لغو شد.",
                             "attempt": payments.attempt_summary(attempt),
                         }
+                    )
+                if purpose == "top_up":
+                    return _top_up_response(
+                        lambda: payments.start_top_up(
+                            customer, order_reference
+                        )
                     )
                 if purpose == "deposit":
                     try:
@@ -791,6 +829,19 @@ def _dispatch_update(data, sender_id, customer):
         )
         has_intake_replay = retries.filter(action="intake_answer").exists()
         file_reference = data.get("file_reference") or data.get("document_reference")
+        if (
+            telegram_document is None
+            and not file_reference
+            and not has_intake_replay
+            and not text.startswith("/")
+            and payments.has_wallet_top_up_prompt(customer)
+        ):
+            def top_up_operation():
+                result = payments.start_top_up(customer, text)
+                payments.clear_wallet_top_up_prompt(customer)
+                return result
+
+            return _top_up_response(top_up_operation)
         if (
             telegram_document is None
             and not file_reference

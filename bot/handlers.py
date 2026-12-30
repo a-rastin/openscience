@@ -94,6 +94,7 @@ _ERROR_MESSAGES = {
     "attempt_expired": "مهلت این پرداخت به پایان رسیده است.",
     "attempt_already_approved": "این پرداخت قبلاً تأیید شده است.",
     "payment_not_found": "پرداخت مورد نظر پیدا نشد.",
+    "invalid_top_up_amount": "مبلغ شارژ کیف پول باید یک عدد صحیح مثبت باشد.",
 }
 _DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
 

@@ -687,5 +687,6 @@ def wallet_view(customer):
         },
         "buttons": [
             {"text": "اعمال کد تخفیف", "action": "wallet:redeem"},
+            {"text": "شارژ کیف پول", "action": "wallet:top_up"},
         ],
     }
