@@ -204,6 +204,16 @@ def intake_view(draft):
                 ),
             }
         )
+    if not question["required"]:
+        buttons.append(
+            {
+                "text": "رد کردن",
+                "action": (
+                    f"intake:answer:{draft.reference}:{draft.current_step}:"
+                    f"{draft.version}"
+                ),
+            }
+        )
     buttons.append(
         {
             "text": "انصراف از فرم",
@@ -326,16 +336,28 @@ def _validate_answer(draft, step, answer, file_reference=None):
             raise ValueError("invalid file reference")
         return reference
     if kind == "comments":
-        if isinstance(file_reference, str) and file_reference.strip():
+        parts = {}
+        if answer is not None:
+            if not isinstance(answer, str):
+                raise ValueError("comments text must be a string")
+            text = answer.strip()
+            if text:
+                parts["comments"] = text
+        if file_reference not in (None, ""):
+            if not isinstance(file_reference, str):
+                raise ValueError("comments file reference must be a string")
             reference = file_reference.strip()
-            if FileReference.objects.filter(
+            if not FileReference.objects.filter(
                 reference=reference,
                 order=draft.order,
                 purpose="comments",
                 available=True,
             ).exists():
-                return {"comments_file": reference}
-        raise ValueError("missing comments")
+                raise ValueError("invalid comments file reference")
+            parts["comments_file"] = reference
+        if not parts:
+            raise ValueError("missing comments")
+        return parts
     if kind == "text":
         if answer is None or (isinstance(answer, str) and not answer.strip()):
             if definition.get("optional"):
