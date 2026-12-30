@@ -1,5 +1,7 @@
 import uuid
 
+from django.db import transaction
+
 from audit.models import ManagerAction
 from catalog.models import Offering, Rate
 
@@ -23,32 +25,33 @@ def update_rate(
     actor,
     correlation_key=None,
 ):
-    rate = Rate.objects.get(pk=rate_id)
-    before = _rate_terms(rate)
-    rate.base_price = base_price
-    rate.rush_surcharge = rush_surcharge
-    rate.standard_days = standard_days
-    rate.rush_days = rush_days
-    rate.version += 1
-    rate.save(
-        update_fields=[
-            "base_price",
-            "rush_surcharge",
-            "standard_days",
-            "rush_days",
-            "version",
-        ]
-    )
-    ManagerAction.objects.create(
-        manager=actor,
-        target_type="rate",
-        target_id=str(rate.pk),
-        operation="update_rate",
-        correlation_key=correlation_key or uuid.uuid4().hex,
-        before=before,
-        after=_rate_terms(rate),
-    )
-    return rate
+    with transaction.atomic():
+        rate = Rate.objects.get(pk=rate_id)
+        before = _rate_terms(rate)
+        rate.base_price = base_price
+        rate.rush_surcharge = rush_surcharge
+        rate.standard_days = standard_days
+        rate.rush_days = rush_days
+        rate.version += 1
+        rate.save(
+            update_fields=[
+                "base_price",
+                "rush_surcharge",
+                "standard_days",
+                "rush_days",
+                "version",
+            ]
+        )
+        ManagerAction.objects.create(
+            manager=actor,
+            target_type="rate",
+            target_id=str(rate.pk),
+            operation="update_rate",
+            correlation_key=correlation_key or uuid.uuid4().hex,
+            before=before,
+            after=_rate_terms(rate),
+        )
+        return rate
 
 
 def prices_view():
