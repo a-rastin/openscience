@@ -85,6 +85,9 @@ test("Group payment attempt returns 403 without changing Order records", async (
     );
     expect(stored.rows).toEqual([{ title, researcher_name: researcherName }]);
   } finally {
+    await client.query("DELETE FROM orders_order WHERE reference = $1", [
+      reference,
+    ]);
     await client.end();
   }
 });
