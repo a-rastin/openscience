@@ -201,3 +201,4 @@
 | `spec05-ticket03-test06` | Discount Code issuance and edits commit redacted Manager audit entries |
 | `spec05-ticket03-test07` | A failed audit write rolls back Discount Code issuance and edits without partial terms |
 | `spec05-ticket04-test01` | Racing intake and Wallet redemption for one 80-Star code grants exactly one Customer 80 credits |
+| `spec05-ticket04-test02` | Unknown, expired and already redeemed Discount Codes reject without credit while intake keeps answers for correction or skip |
