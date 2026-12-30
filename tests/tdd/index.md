@@ -239,3 +239,4 @@
 | `spec06-ticket03-test04` | Later verified success settles a pending attempt once resolves its matching case and leaves unresolved conflicts with no Manager manual control |
 | `spec06-ticket04-test01` | Wallet top-up rejects invalid amounts and shows 100 Stars with zero applied credit and a 100 XTR invoice |
 | `spec06-ticket04-test02` | Racing top-up and Deposit keeps one active attempt while reopening the same top-up resumes its amount and payload |
+| `spec06-ticket04-test03` | Top-up approval leaves the balance unchanged and verified success records one receipt and unrestricted grant atomically |
