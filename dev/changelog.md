@@ -75,6 +75,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[quotes]** `Quote` model and migration `0002_quote` with a one-to-one Order relation and check constraints storing the immutable selected option, duration and total for one Order. (`quotes/models.py`, `quotes/migrations/0002_quote.py`)
 - **[payments]** `PaymentObligation` model and migrations `0003_paymentobligation` and `0004_paymentobligation_quote_and_more` with `deposit`/`final_payment` kinds, `unpaid` status, positive-amount checks, immutable terms and one obligation of each kind per Quote. (`payments/models.py`, `payments/migrations/`)
 - **[test]** Nine spec-03 ticket-05 scenarios covering Rush and standard splits, replacement-offer terms, reprice/restart immutability, obligation-write rollback, retry replay and conflicts, uniqueness constraints, immutability guards, and racing buttons or Manager edits. (`tests/tdd/`)
+- **[orders]** `IntakeDraft` and `IntakeAnswer` models plus migration `0009_intakedraft_intakeanswer_and_more`: one active draft per Customer partial unique constraint, valid status constraint, one answer per draft field, draft status/version/step and timestamps. (`orders/models.py`, `orders/migrations/0009_intakedraft_intakeanswer_and_more.py`)
+- **[orders]** PostgreSQL-backed intake services to start, resume, answer and discard drafts with Customer/draft row locks, validated Persian step answers, version and step checks, retry-key replay/conflict through `MutationRetry`, and discard preserving linked Orders and obligations. (`orders/intake.py`)
+- **[access]** Private `intake:start`, `intake:resume`, `intake:answer` and `intake:discard` actions, Persian `shop` view listing all six offerings, plain-message answers to the active draft, and failure reasons/actions for invalid offering, invalid answer, stale version, step mismatch and active-draft conflict. (`access/views.py`)
+- **[bot]** Persian shop, intake question prompt, state buttons and safe error prompts for intake and draft failures. (`bot/handlers.py`)
+- **[test]** Eight spec-04 ticket-01 scenarios covering concurrent starts and resume, restart/cache-loss persistence at Degree, step/version rejection and retry replay/conflicts, access control and explicit discard, Persian shop conversation, and aiogram intake rendering and stale recovery. (`tests/tdd/`)
 
 ### Changed
 - **[bot]** Replaced `aiogram.Dispatcher` polling with the explicit `UpdatePoller` so unfinished updates can hold the Telegram offset while other activity continues. (`bot/main.py`, `bot/poller.py`)
@@ -122,6 +127,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[outbox]** Dispatched queue messages carry only the outbox row ID so private document bytes and payment payloads never enter Valkey or Celery messages; only a worker loading the committed obligation sends Telegram content. (`outbox/dispatch.py`, `outbox/worker.py`)
 - **[quotes]** Price Offer presentation authorizes against the owning Customer and completed backend intake state, returning 404 without terms for foreign or unknown Orders and never trusting Customer-supplied completion claims, prices or durations. (`quotes/services.py`, `access/views.py`)
 - **[quotes]** Selection enforces membership, private chat and ownership before validating choice or references; foreign, unknown or mismatched references return indistinguishable 404 responses without exposing terms or changing Orders or Price Offers. (`quotes/services.py`, `access/views.py`)
+- **[orders]** Intake draft actions require private chat and fresh membership, authorize drafts by owning Customer, return indistinguishable `draft_not_found` for foreign or discarded references, reject late old-form answers after discard, and keep quoted Orders and their obligations intact. (`orders/intake.py`, `access/views.py`)
 
 ### Verified
 - `tests/tdd/spec01-ticket01-test01.test.ts`, `tests/tdd/spec01-ticket01-test03.test.ts`, `tests/tdd/spec01-ticket01-test04.test.ts` (Vitest); `tests/tdd/spec01-ticket01-test02.py`, `tests/tdd/spec01-ticket01-test05.py` (pytest)
@@ -160,3 +166,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec03-bug04-test01.py` (pytest, `3 passed`); full pytest 60 passed
 - `tests/tdd/spec03-bug05-test01.py` (pytest, `2 passed`); full pytest 62 passed
 - `tests/tdd/spec03-bug06-test01.py` (pytest, `1 passed`); full pytest 63 passed
+- `tests/tdd/spec04-ticket01-test01.test.ts`, `tests/tdd/spec04-ticket01-test02.test.ts`, `tests/tdd/spec04-ticket01-test03.test.ts`, `tests/tdd/spec04-ticket01-test04.test.ts`, `tests/tdd/spec04-ticket01-test05.test.ts`, `tests/tdd/spec04-ticket01-test06.test.ts` (Vitest); `tests/tdd/spec04-ticket01-test07.py`, `tests/tdd/spec04-ticket01-test08.py` (pytest); full suite 89 Vitest / 65 pytest passed
