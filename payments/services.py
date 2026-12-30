@@ -7,9 +7,10 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from access.models import Customer
-from orders.models import Order
+from orders.models import FileReference, Order
 from orders.services import order_detail
 from outbox.clock import now as clock_now
+from outbox.services import commit_obligation
 from payments.models import (
     PaymentAttempt,
     PaymentEvent,
@@ -739,6 +740,69 @@ def _settle_deposit_locked(
     order.state = "awaiting_review"
     order.save(update_fields=["state"])
     close_invitation_eligibility(customer, at=current)
+    return order_detail(customer, order.reference)
+
+
+def _release_document_for(order):
+    files = FileReference.objects.filter(order=order, available=True).order_by(
+        "-id"
+    )
+    preferred = files.filter(
+        purpose__in=["archive", "delivery", "delivery_archive"]
+    ).first()
+    document = preferred or files.first()
+    return document.reference if document is not None else ""
+
+
+def _settle_final_payment_locked(
+    customer, attempt, obligation, *, receipt_payload=None
+):
+    spend_installment_credit(
+        customer,
+        attempt.reference,
+        retry_key=f"final-payment-settlement:{attempt.pk}",
+    )
+    if receipt_payload is not None:
+        PaymentReceipt.objects.create(
+            customer=customer,
+            obligation=obligation,
+            attempt=attempt,
+            purpose=attempt.purpose,
+            currency=attempt.currency,
+            amount=attempt.external_amount,
+            credit_applied=attempt.credit_applied,
+            invoice_payload=attempt.invoice_payload,
+            telegram_payment_charge_id=_text(
+                receipt_payload, "telegram_payment_charge_id"
+            ),
+            provider_payment_charge_id=_text(
+                receipt_payload, "provider_payment_charge_id"
+            ),
+            evidence=receipt_payload,
+        )
+    obligation.status = "paid"
+    obligation.save(update_fields=["status"])
+    attempt.status = "settled"
+    attempt.save(update_fields=["status", "updated_at"])
+    _resolve_attempt_cases(attempt)
+    order = Order.objects.select_for_update().get(
+        pk=obligation.quote.order_id
+    )
+    order.state = "paid_awaiting_delivery"
+    order.save(update_fields=["state"])
+    payload = {
+        "order_reference": order.reference,
+        "telegram_id": customer.telegram_id,
+    }
+    document_reference = _release_document_for(order)
+    if document_reference:
+        payload["document_reference"] = document_reference
+    commit_obligation(
+        work_type="file_release",
+        effect_key=f"release:{order.reference}:v{order.version}",
+        target_version=order.version,
+        payload=payload,
+    )
     return order_detail(customer, order.reference)
 
 
