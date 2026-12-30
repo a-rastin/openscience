@@ -89,3 +89,4 @@
 | `spec02-ticket07-test03` | Attempt-limit exhaustion stops automatic dispatch and shows the safe failure in Unfold |
 | `spec02-ticket07-test04` | A refund timeout leaves its unresolved portion for reconciliation and lease expiry or restart cannot refund twice |
 | `spec02-ticket07-test05` | Refund evidence closes completed portions without another call and only confirmed failure reopens an unresolved portion |
+| `spec02-bug01-test01` | Refund portion is durably in flight before the Telegram refund call |
