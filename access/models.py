@@ -1,5 +1,12 @@
 from django.db import models
 
+DEFAULT_SYNTHETIC_DATA_TERMS = (
+    "با پذیرش این شرایط، شما موافقت می‌کنید که در صورت نبود یافته‌ها و "
+    "داده‌های واقعی، برای مطالعهٔ شما از داده‌های سنتتیک (شبیه‌سازی‌شده) "
+    "استفاده شود. مدیر پیش از تحویل، اسناد را به‌صورت دستی برچسب‌گذاری "
+    "می‌کند و فایل‌ها بدون تغییر به شما تحویل داده می‌شوند."
+)
+
 
 class Customer(models.Model):
     telegram_id = models.BigIntegerField(unique=True)
@@ -11,6 +18,10 @@ class Configuration(models.Model):
     terms = models.TextField(blank=True)
     support_telegram = models.CharField(max_length=255, blank=True)
     support_email = models.EmailField(blank=True)
+    synthetic_data_terms = models.TextField(
+        default=DEFAULT_SYNTHETIC_DATA_TERMS
+    )
+    synthetic_data_terms_version = models.PositiveIntegerField(default=1)
 
 
 class OrderHistoryCursor(models.Model):

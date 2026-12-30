@@ -38,3 +38,82 @@ class Order(models.Model):
 class FileReference(models.Model):
     order = models.ForeignKey(Order, on_delete=models.CASCADE)
     reference = models.CharField(max_length=255, unique=True)
+    purpose = models.CharField(max_length=64, default="", db_default="")
+    available = models.BooleanField(default=True, db_default=True)
+    storage_path = models.CharField(
+        max_length=1024, blank=True, default="", db_default=""
+    )
+    checksum = models.CharField(max_length=64, blank=True, default="", db_default="")
+    size = models.PositiveIntegerField(null=True, blank=True)
+
+
+class IntakeDraft(models.Model):
+    customer = models.ForeignKey("access.Customer", on_delete=models.CASCADE)
+    order = models.OneToOneField(
+        Order, on_delete=models.PROTECT, related_name="intake_draft"
+    )
+    reference = models.CharField(max_length=255, unique=True)
+    offering = models.CharField(max_length=32)
+    current_step = models.CharField(max_length=64)
+    version = models.PositiveIntegerField(default=1, db_default=1)
+    status = models.CharField(
+        max_length=16, default="active", db_default="active"
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+    discarded_at = models.DateTimeField(null=True, blank=True)
+    discount_redemption = models.JSONField(null=True, blank=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["customer"],
+                condition=models.Q(status="active"),
+                name="one_active_intake_draft_per_customer",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(
+                    status__in=["active", "discarded", "completed"]
+                ),
+                name="intake_draft_status_valid",
+            ),
+        ]
+
+
+class IntakeDiscountAttempt(models.Model):
+    draft = models.ForeignKey(IntakeDraft, on_delete=models.CASCADE)
+    code = models.CharField(max_length=255)
+    idempotency_key = models.CharField(max_length=255, unique=True)
+    outcome = models.JSONField()
+
+
+class IntakeAnswer(models.Model):
+    draft = models.ForeignKey(
+        IntakeDraft, on_delete=models.CASCADE, related_name="answers"
+    )
+    field = models.CharField(max_length=64)
+    value = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["draft", "field"],
+                name="unique_intake_answer_per_draft_field",
+            ),
+        ]
+
+
+class SyntheticDataConsent(models.Model):
+    order = models.OneToOneField(
+        Order,
+        on_delete=models.PROTECT,
+        related_name="synthetic_data_consent",
+    )
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="synthetic_data_consents",
+    )
+    wording = models.TextField()
+    wording_version = models.PositiveIntegerField()
+    accepted_at = models.DateTimeField(default=timezone.now)

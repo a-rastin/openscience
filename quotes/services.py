@@ -136,6 +136,8 @@ def select_price_offer(
                 raise InvalidSelection()
             if order.state != "awaiting_selection":
                 raise SelectionUnavailable()
+            if not intake_is_complete(order):
+                raise SelectionUnavailable()
             if order.degree_id is not None:
                 rate = (
                     Rate.objects.select_for_update()

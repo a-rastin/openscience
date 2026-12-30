@@ -131,3 +131,51 @@
 | `spec03-bug04-test01` | Quote and obligation financial fields reject bulk writes and deletion while obligation status remains updateable |
 | `spec03-bug05-test01` | Rate validation and the database reject combined Rush totals above 10,000 Stars |
 | `spec03-bug06-test01` | Manager dashboard labels Degree and Offering by their titles rather than default object reprs |
+| `spec04-ticket01-test01` | Concurrent starts keep one active draft, block another offering and resume the same form |
+| `spec04-ticket01-test02` | Submitted university survives restart and cache loss at Degree while invalid input keeps the step and answers |
+| `spec04-ticket01-test03` | Wrong step and stale version return the current step while retry replay advances once and conflicts on changed input |
+| `spec04-ticket01-test04` | Intake actions require private chat and fresh membership while another Customer cannot read, answer or discard |
+| `spec04-ticket01-test05` | Explicit discard allows a fresh form, rejects late old answers and preserves a quoted Order and its obligations |
+| `spec04-ticket01-test06` | Persian shop starts intake and a plain Persian message saves the university answer |
+| `spec04-ticket01-test07` | Persian aiogram conversation renders shop, intake questions and degree buttons |
+| `spec04-ticket01-test08` | Stale intake answer renders a Persian error with the current Degree buttons |
+| `spec04-ticket06-test01` | Thesis writing requires university, five Degrees and an unfamiliar Major before the proposal upload prompt |
+| `spec04-ticket05-test01` | Paper intake completes for a thesis or research project source using only its chosen file |
+| `spec04-ticket05-test02` | Unsupported paper source choice, plain text and missing upload leave the source step incomplete |
+| `spec04-ticket05-test03` | Unavailable, wrong-purpose, foreign Customer and foreign Order source references are rejected before an eligible retry succeeds |
+| `spec04-ticket05-test04` | Restart keeps the chosen paper source type and private reference while replies omit the private storage path |
+| `spec04-ticket05-test05` | Persian paper conversation renders both source choices and upload prompts while rejecting plain text |
+| `spec04-ticket04-test01` | Proposal editing requires an available proposal reference for its own Order before asking for comments |
+| `spec04-ticket04-test02` | Thesis editing requires an available thesis reference before accepting a comments file alone |
+| `spec04-ticket04-test03` | Both editing offerings accept text alone, file alone or both and reject empty comments while keeping the original |
+| `spec04-ticket04-test04` | Persian editing conversation accepts document upload and comments |
+| `spec04-ticket04-test05` | Resume after proposal upload rejects invalid comments references while keeping the original and completes with distinct references |
+| `spec04-ticket03-test01` | Research proposal asks university, project title and study type with ten choices while rejecting an unknown choice |
+| `spec04-ticket03-test02` | Research proposal requires a main researcher even when other names are supplied and a blank answer preserves the title and study type |
+| `spec04-ticket03-test03` | Other researchers can be supplied or skipped after resume and the researcher names stay with the owning Customer |
+| `spec04-ticket03-test04` | Persian research project conversation shows ten choices and a skip control for other researchers |
+| `spec04-ticket02-test01` | Thesis proposal intake asks required questions in order, keeps missing values on the same question and saves the title |
+| `spec04-ticket02-test02` | All five Degrees keep an unfamiliar Major and preserve the chosen Degree when base prices match |
+| `spec04-ticket02-test03` | Thesis proposal offers all ten study types, accepts the unknown choice and rejects unlisted choices without losing the title |
+| `spec04-ticket02-test04` | Thesis proposal accepts one or more supervisors and resumes student and supervisors before advisors are supplied or skipped |
+| `spec04-ticket02-test05` | Persian thesis proposal conversation renders ordered questions, ten study types and the advisors skip control |
+| `spec04-ticket06-test02` | Thesis proposal upload rejects missing, unavailable, wrong-purpose and foreign references then resumes at proposal |
+| `spec04-ticket06-test03` | Thesis findings yes requires a findings file, skips data and completes without consent or optional questions |
+| `spec04-ticket06-test04` | Thesis findings no asks about data, requires a data file and rejects ineligible references before completing |
+| `spec04-ticket06-test05` | Missing promised files never become negative answers and only two explicit negatives reach consent with pricing blocked |
+| `spec04-ticket06-test06` | Persian thesis conversation asks findings and data questions with upload prompts |
+| `spec04-ticket07-test01` | Synthetic Data terms appear only after two negative answers while refusal, silence and restart keep pricing blocked |
+| `spec04-ticket07-test02` | Consent records displayed wording and version with Customer Order and UTC time while stale foreign and non-affirmative responses fail |
+| `spec04-ticket07-test03` | A Manager changes current Synthetic Data terms while the accepted Order consent stays read-only and unchanged |
+| `spec04-ticket07-test04` | Persian consent conversation renders terms rejects stale agreement and records affirmative consent |
+| `spec04-ticket08-test01` | Each eligible form skips instructions and Discount Code independently while thesis writing shows neither |
+| `spec04-ticket08-test02` | Extra instructions accept 500 words and reject 501 words and attachments while keeping earlier answers and allowing correction or skip |
+| `spec04-ticket08-test03` | Supplied Discount Code is redeemed for the verified Customer through the shared action and shown without reducing Price Offer totals |
+| `spec04-ticket08-test04` | Rejected codes allow retry or skip without losing instructions and uncertain or confirmed redemptions never redeem twice |
+| `spec04-ticket08-test05` | Persian optional conversation prompts skip rejects attachments and shows redemption |
+| `spec04-ticket09-test01` | Completing a master's thesis proposal through the bot shows current standard and Rush totals with durations |
+| `spec04-ticket09-test02` | Forged completion flags missing required files and absent consent never create a Price Offer or Quote |
+| `spec04-ticket09-test03` | All six offerings complete through the bot with every branch showing current totals and durations |
+| `spec04-ticket09-test04` | Resuming a completed form after cache loss allows Rush selection while a new form starts without altering that Order |
+| `spec04-ticket09-test05` | Discarded drafts cannot acquire a Quote and selection survives a slower discard race |
+| `spec04-ticket09-test06` | Persian completed conversation shows Price Offer and selects Rush |

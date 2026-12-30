@@ -14,8 +14,23 @@ from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
 from access.membership import require_channel_membership
 from access.models import Configuration, MutationRetry, OrderHistoryCursor
+from catalog.models import Offering
 from catalog.services import prices_view
-from orders.models import FileReference, Order
+from orders.intake import (
+    IntakeInProgress,
+    IntakeNotFound,
+    IntakeRetryConflict,
+    IntakeStale,
+    IntakeStepMismatch,
+    InvalidAnswer,
+    InvalidOffering,
+    answer_active_intake,
+    answer_intake,
+    discard_intake,
+    resume_intake,
+    start_intake,
+)
+from orders.models import FileReference, IntakeDraft, Order
 from orders.services import order_detail, title_is_editable
 from outbox.services import commit_obligation
 from payments import services as payments
@@ -149,6 +164,21 @@ def view_response(destination, customer, cursor=None):
                 "message": f"پشتیبانی تلگرام: {telegram}\nایمیل پشتیبانی: {email}",
             }
         )
+    if destination == "shop":
+        offerings = Offering.objects.order_by("position", "id")
+        return Response(
+            {
+                "view": "shop",
+                "message": "فروشگاه\nخدمت مورد نظر خود را انتخاب کنید",
+                "buttons": [
+                    {
+                        "text": offering.title,
+                        "action": f"intake:start:{offering.key}",
+                    }
+                    for offering in offerings
+                ],
+            }
+        )
     return Response({"view": destination, "message": VIEW_MESSAGES[destination]})
 
 
@@ -192,6 +222,10 @@ class InvalidSelection(APIException):
                 "action": "return_to_main_menu",
             }
         )
+
+
+class InvalidIntakeAction(Exception):
+    pass
 
 
 def _order_version_body(order):
@@ -277,6 +311,138 @@ def _parse_update_id(request):
     raise InvalidUpdateId()
 
 
+class DraftNotFound(APIException):
+    status_code = 404
+
+    def __init__(self):
+        super().__init__(
+            {"reason": "draft_not_found", "action": "return_to_main_menu"}
+        )
+
+
+def _require_retry_key(data):
+    retry_key = data.get("retry_key")
+    if not isinstance(retry_key, str) or not retry_key or len(retry_key) > 255:
+        raise InvalidRetryKey()
+    return retry_key
+
+
+def _intake_state_error(state, reason):
+    conflict = reason in {"intake_version_conflict", "intake_step_mismatch"}
+    return Response(
+        {**state, "reason": reason, "action": "resume_intake"},
+        status=409 if conflict else 400,
+    )
+
+
+def _intake_response(operation):
+    try:
+        result = operation()
+        if result is None:
+            return None
+        reason = result.get("reason")
+        if reason == "discount_code_rejected":
+            return Response(result, status=400)
+        if reason in {"discount_redemption_uncertain", "discount_redemption_unavailable"}:
+            return Response(result, status=409)
+        return Response(result)
+    except InvalidOffering:
+        return Response(
+            {"reason": "invalid_offering", "action": "view_shop"},
+            status=400,
+        )
+    except InvalidIntakeAction:
+        return Response(
+            {"reason": "invalid_intake_action", "action": "view_shop"},
+            status=400,
+        )
+    except IntakeNotFound:
+        raise DraftNotFound()
+    except IntakeInProgress as exc:
+        return Response(
+            {
+                **exc.state,
+                "reason": "intake_in_progress",
+                "action": "resume_active_intake",
+            },
+            status=409,
+        )
+    except InvalidAnswer as exc:
+        return _intake_state_error(exc.state, exc.reason)
+    except IntakeStale as exc:
+        return _intake_state_error(exc.state, "intake_version_conflict")
+    except IntakeStepMismatch as exc:
+        return _intake_state_error(exc.state, "intake_step_mismatch")
+    except IntakeRetryConflict:
+        raise RetryKeyConflict()
+
+
+def _intake_action(customer, referenced, data):
+    matched = False
+
+    def operation():
+        nonlocal matched
+        if referenced.startswith("start:"):
+            matched = True
+            offering_key = referenced.partition(":")[2]
+            retry_key = _require_retry_key(data)
+            return start_intake(customer, offering_key, retry_key=retry_key)
+        if referenced.startswith("resume:"):
+            matched = True
+            reference = referenced.partition(":")[2]
+            return resume_intake(customer, reference)
+        if referenced.startswith("answer:"):
+            matched = True
+            parts = referenced.split(":")
+            if len(parts) < 4:
+                raise InvalidIntakeAction()
+            reference, step, version_text = parts[1], parts[2], parts[3]
+            if not version_text.isascii() or not version_text.isdigit():
+                raise InvalidIntakeAction()
+            version = int(version_text)
+            if version < 1:
+                raise InvalidIntakeAction()
+            inline_value = ":".join(parts[4:]) if len(parts) > 4 else None
+            if "answer" in data:
+                answer = data.get("answer")
+            else:
+                answer = inline_value
+            file_reference = data.get("file_reference") or data.get(
+                "document_reference"
+            )
+            retry_key = _require_retry_key(data)
+            return answer_intake(
+                customer,
+                reference,
+                step,
+                version,
+                answer,
+                retry_key=retry_key,
+                file_reference=file_reference,
+            )
+        if referenced.startswith("discard:"):
+            matched = True
+            parts = referenced.split(":")
+            if len(parts) != 3:
+                raise InvalidIntakeAction()
+            reference, version_text = parts[1], parts[2]
+            if not version_text.isascii() or not version_text.isdigit():
+                raise InvalidIntakeAction()
+            version = int(version_text)
+            if version < 1:
+                raise InvalidIntakeAction()
+            retry_key = _require_retry_key(data)
+            return discard_intake(
+                customer, reference, version, retry_key=retry_key
+            )
+        return None
+
+    response = _intake_response(operation)
+    if response is None and not matched:
+        raise OrderNotFound()
+    return response
+
+
 def _dispatch_update(data, sender_id, customer):
     require_private_chat(data.get("chat_type"))
     kind = data.get("kind")
@@ -292,6 +458,8 @@ def _dispatch_update(data, sender_id, customer):
             return _menu_response()
         action, separator, referenced = text.partition(":")
         if separator:
+            if action == "intake":
+                return _intake_action(customer, referenced, data)
             if action == "view":
                 if referenced == "invitations":
                     return Response(referrals.personal_invitations(customer))
@@ -514,13 +682,48 @@ def _dispatch_update(data, sender_id, customer):
             raise OrderNotFound()
     if kind == "message":
         text = data.get("text", "")
-        if text == "/start" or text.startswith("/start "):
+        telegram_document = data.get("telegram_document")
+        if telegram_document is None and (
+            text == "/start" or text.startswith("/start ")
+        ):
             token = text[len("/start "):].strip() if text.startswith("/start ") else ""
             if token:
                 referrals.attribute_invitation(token, customer)
             return _menu_response()
-        if text in COMMAND_VIEWS:
+        if telegram_document is None and text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
+        candidate_retry_key = data.get("retry_key")
+        has_active_intake = IntakeDraft.objects.filter(
+            customer=customer, status="active"
+        ).exists()
+        has_intake_replay = (
+            isinstance(candidate_retry_key, str)
+            and MutationRetry.objects.filter(
+                customer=customer,
+                action="intake_answer",
+                retry_key=candidate_retry_key,
+            ).exists()
+        )
+        file_reference = data.get("file_reference") or data.get("document_reference")
+        if (
+            (
+                telegram_document is not None
+                or (not text.startswith("/") and (text or file_reference))
+            )
+            and (has_active_intake or has_intake_replay)
+        ):
+            retry_key = _require_retry_key(data)
+            response = _intake_response(
+                lambda: answer_active_intake(
+                    customer,
+                    text,
+                    retry_key=retry_key,
+                    file_reference=file_reference,
+                    telegram_document=telegram_document,
+                )
+            )
+            if response is not None:
+                return response
     return Response({"message": "درخواست شما دریافت شد."})
 
 

@@ -69,6 +69,19 @@ _ERROR_MESSAGES = {
     "channel_membership_required": "برای استفاده از ربات ابتدا عضو کانال عمومی شوید.",
     "membership_check_unavailable": "امکان بررسی عضویت کانال وجود ندارد. لطفاً دوباره تلاش کنید.",
     "private_chat_required": PRIVATE_CHAT_PROMPT,
+    "draft_not_found": "فرم سفارش مورد نظر پیدا نشد.",
+    "intake_in_progress": "شما یک فرم ناتمام دارید. ابتدا آن را تکمیل یا لغو کنید.",
+    "invalid_offering": "خدمت انتخاب‌شده معتبر نیست.",
+    "invalid_intake_action": "درخواست فرم سفارش معتبر نیست.",
+    "invalid_answer": "پاسخ وارد شده معتبر نیست.",
+    "document_too_large": "حجم فایل بیشتر از ۲۰ مگابایت است. لطفاً فایل کوچک‌تری بفرستید.",
+    "invalid_document": "فایل معتبر نیست. لطفاً سند دیگری بفرستید.",
+    "document_unavailable": "دریافت فایل ممکن نشد. لطفاً فایل را دوباره بفرستید.",
+    "intake_version_conflict": "فرم سفارش تغییر کرده است. لطفاً نسخه به‌روز را ادامه دهید.",
+    "intake_step_mismatch": "این مرحله از فرم معتبر نیست. لطفاً از مرحله فعلی ادامه دهید.",
+    "discount_code_rejected": "کد تخفیف پذیرفته نشد. لطفاً دوباره تلاش کنید یا این مرحله را رد کنید.",
+    "discount_redemption_unavailable": "امکان بررسی کد تخفیف در حال حاضر وجود ندارد. می‌توانید دوباره تلاش کنید یا این مرحله را رد کنید.",
+    "discount_redemption_uncertain": "وضعیت کد تخفیف نامشخص است. می‌توانید همین کد را دوباره بفرستید یا این مرحله را رد کنید.",
 }
 _DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
 
@@ -142,6 +155,13 @@ def _render(
                 f"(نسخه {_persian_digits(order['version'])}). "
                 "لطفاً نسخه به‌روز را باز کنید."
             )
+        question = result.get("question")
+        if isinstance(question, dict):
+            terms = question.get("terms")
+            if isinstance(terms, str) and terms:
+                message = f"{message}\n{terms}"
+            if isinstance(question.get("prompt"), str):
+                message = f"{message}\n{question['prompt']}"
     else:
         message = result.get("message") or _DEFAULT_ERROR_MESSAGE
     rows: list[list[InlineKeyboardButton]] = []
@@ -161,6 +181,22 @@ def _render(
                     )
                 ]
             )
+        state_buttons = result.get("buttons")
+        if isinstance(state_buttons, list):
+            for state_button in state_buttons:
+                if (
+                    isinstance(state_button, dict)
+                    and isinstance(state_button.get("text"), str)
+                    and isinstance(state_button.get("action"), str)
+                ):
+                    rows.append(
+                        [
+                            InlineKeyboardButton(
+                                text=state_button["text"],
+                                callback_data=state_button["action"],
+                            )
+                        ]
+                    )
         if result.get("join_url"):
             rows.append(
                 [
@@ -297,8 +333,27 @@ async def handle_message(
             update_id=update_id,
         )
     else:
+        evidence = None
+        text = message.text or ""
+        if message.document is not None:
+            evidence = {"telegram_document": {
+                "file_id": message.document.file_id,
+                "file_size": message.document.file_size,
+            }}
+        elif message.photo or any(
+            getattr(message, attribute) is not None
+            for attribute in ("audio", "video", "voice", "video_note", "animation", "sticker")
+        ):
+            evidence = {"telegram_document": {}}
+        if evidence is not None:
+            text = message.caption or ""
         acknowledgement = await _acknowledge(
-            backend, sender.id, "message", message.text or "", update_id=update_id
+            backend,
+            sender.id,
+            "message",
+            text,
+            evidence=evidence,
+            update_id=update_id,
         )
     if _is_incomplete(acknowledgement):
         return acknowledgement

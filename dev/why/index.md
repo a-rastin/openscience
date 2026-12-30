@@ -41,6 +41,7 @@ One line per topic file; load only the topics needed.
 ## H
 
 ## I
+- [intake.md](intake.md): persisting discarded intake drafts with their linked Order so quoted obligations and late-answer rejection survive, fail-closed Discount Code redemption with stable draft-bound retry keys, and pricing completeness derived from validated draft answers, private references and consent.
 
 ## J
 

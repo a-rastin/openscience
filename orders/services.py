@@ -1,6 +1,7 @@
 from zoneinfo import ZoneInfo
 
-from orders.models import Order
+from orders.intake import intake_missing_step
+from orders.models import IntakeDraft, Order
 
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
@@ -58,7 +59,10 @@ def _persian_digits(value):
 
 
 def intake_is_complete(order):
-    return bool(order.intake_completed)
+    draft = IntakeDraft.objects.select_related("order").filter(order=order).first()
+    if draft is None:
+        return bool(order.intake_completed)
+    return draft.status == "completed" and intake_missing_step(draft) is None
 
 
 def title_is_editable(order):

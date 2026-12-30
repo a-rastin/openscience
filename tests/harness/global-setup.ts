@@ -1,6 +1,6 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { closeSync, existsSync, mkdtempSync, openSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -121,6 +121,11 @@ export default async function setup(): Promise<() => Promise<void>> {
   const tempDir = mkdtempSync(join(tmpdir(), "openscience-harness-"));
   const logFile = join(tempDir, "django.log");
   const clockFile = join(tempDir, "clock.json");
+  const walletStateFile = join(tempDir, "wallet.json");
+  writeFileSync(
+    walletStateFile,
+    JSON.stringify({ codes: {}, calls: [], idempotent: {}, grants: 0 }),
+  );
   const suffix = `${process.pid}-${randomBytes(4).toString("hex")}`;
   const containerName = `openscience-test-pg-${suffix}`;
   const database = {
@@ -139,6 +144,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   const telegramCalls: Array<{ chatId: string; userId: string }> = [];
   const telegramMessages: Array<{ chatId: string; text: string }> = [];
   const telegramDocuments: Array<{ chatId: string; document: string }> = [];
+  const telegramFiles = new Map<string, Buffer>();
   const telegramRefunds: Array<{
     userId: string;
     telegramPaymentChargeId: string;
@@ -158,7 +164,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   };
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
   let server: ChildProcess | undefined;
-  let restartDjango: (() => Promise<void>) | undefined;
+  let restartDjango: ((walletConfigured: boolean) => Promise<void>) | undefined;
 
   const teardown = async () => {
     await stopServer(server);
@@ -226,6 +232,10 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramCalls.length = 0;
             telegramMessages.length = 0;
             telegramDocuments.length = 0;
+            telegramFiles.clear();
+            for (const [id, content] of Object.entries(payload.files ?? {})) {
+              telegramFiles.set(id, Buffer.from(String(content), "base64"));
+            }
             telegramRefunds.length = 0;
             celeryQueue.length = 0;
             queueUnavailable = false;
@@ -299,6 +309,20 @@ export default async function setup(): Promise<() => Promise<void>> {
           }
           celeryQueue.push(payload);
           send(200, { ok: true });
+          return;
+        }
+        if (url.pathname === `/bot${telegramBotToken}/getFile`) {
+          const { file_id } = await readRequestBody(request);
+          const id = String(file_id);
+          const file = telegramFiles.get(id);
+          if (!file) send(400, { ok: false });
+          else send(200, { ok: true, result: { file_path: id, file_size: file.length } });
+          return;
+        }
+        if (url.pathname.startsWith(`/file/bot${telegramBotToken}/`)) {
+          const file = telegramFiles.get(url.pathname.split("/").at(-1) ?? "");
+          if (!file) send(404, { ok: false });
+          else response.writeHead(200, { "Content-Length": file.length }).end(file);
           return;
         }
         if (url.pathname.endsWith("/sendMessage")) {
@@ -451,12 +475,32 @@ export default async function setup(): Promise<() => Promise<void>> {
           }
           return;
         }
+        if (url.pathname === "/__control/wallet") {
+          if (request.method === "PUT") {
+            const payload = await readRequestBody(request);
+            writeFileSync(
+              walletStateFile,
+              JSON.stringify({
+                codes: payload.codes ?? {},
+                calls: [],
+                idempotent: {},
+                grants: 0,
+              }),
+            );
+            send(200, { ok: true });
+            return;
+          }
+          if (request.method === "GET") {
+            send(200, JSON.parse(readFileSync(walletStateFile, "utf8")));
+            return;
+          }
+        }
         if (url.pathname === "/__control/restart-server" && request.method === "POST") {
           if (!restartDjango) {
             send(503, { ok: false });
             return;
           }
-          await restartDjango();
+          await restartDjango(url.searchParams.get("wallet") !== "unconfigured");
           send(200, { ok: true });
           return;
         }
@@ -501,6 +545,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       TELEGRAM_BOT_TOKEN: telegramBotToken,
       TELEGRAM_BOT_USERNAME: telegramBotUsername,
       TELEGRAM_API_BASE_URL: telegramApiBaseUrl,
+      PRIVATE_DOCUMENT_ROOT: join(tempDir, "private-documents"),
       PUBLIC_CHANNEL_ID: publicChannelId,
       PUBLIC_CHANNEL_JOIN_URL: publicChannelJoinUrl,
       DB_NAME: database.name,
@@ -509,6 +554,9 @@ export default async function setup(): Promise<() => Promise<void>> {
       DB_HOST: database.host,
       DB_PORT: String(database.port),
       OPENSCIENCE_CLOCK_FILE: clockFile,
+      WALLET_REDEMPTION_ACTION:
+        "tests.harness.wallet_adapter.TestRedemptionAdapter",
+      WALLET_ADAPTER_STATE_FILE: walletStateFile,
       PYTHONUNBUFFERED: "1",
     };
 
@@ -540,9 +588,12 @@ export default async function setup(): Promise<() => Promise<void>> {
       closeSync(logFd);
       await waitForServer(serverBaseUrl, server, logFile);
     };
-    restartDjango = async () => {
+    restartDjango = async (walletConfigured) => {
       await stopServer(server);
       server = undefined;
+      env.WALLET_REDEMPTION_ACTION = walletConfigured
+        ? "tests.harness.wallet_adapter.TestRedemptionAdapter"
+        : "";
       await startDjango();
     };
     await startDjango();

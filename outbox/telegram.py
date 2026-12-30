@@ -1,6 +1,7 @@
 import http.client
 import json
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from django.conf import settings
@@ -44,6 +45,22 @@ class TelegramAdapter:
                 "telegram_payment_charge_id": telegram_payment_charge_id,
             },
         )
+
+    def download_file(self, file_id, limit):
+        try:
+            info = self._post("getFile", {"file_id": file_id})["result"]
+            segments = info["file_path"].split("/")
+            if any(segment in {"", ".", ".."} for segment in segments):
+                raise ValueError("invalid file path")
+            path = "/".join(urllib.parse.quote(segment, safe="") for segment in segments)
+            url = f"{self.base_url}/file/bot{self.token}/{path}"
+            with urllib.request.urlopen(url, timeout=10) as response:
+                content = response.read(limit + 1)
+            return content, info.get("file_size")
+        except (
+            KeyError, TypeError, AttributeError, ValueError, OSError, http.client.HTTPException
+        ):
+            raise TelegramError("telegram file download failed") from None
 
     def _post(self, method, payload):
         request = urllib.request.Request(

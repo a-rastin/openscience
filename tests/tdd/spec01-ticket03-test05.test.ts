@@ -121,7 +121,10 @@ test("Swapping file references between Orders of the same Customer returns indis
     }
 
     const stored = await client.query(
-      "SELECT order_id, reference FROM orders_filereference ORDER BY reference",
+      `SELECT order_id, reference FROM orders_filereference
+       WHERE order_id = ANY($1::int[])
+       ORDER BY reference`,
+      [[orderIds[firstOrderReference], orderIds[secondOrderReference]]],
     );
     expect(stored.rows).toEqual([
       { order_id: orderIds[firstOrderReference], reference: firstFileReference },
