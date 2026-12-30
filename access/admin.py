@@ -119,12 +119,8 @@ class CustomerAdmin(ModelAdmin):
                 "operation": request.POST.get("operation", ""),
                 "amount": request.POST.get("amount", ""),
                 "reason": request.POST.get("reason", ""),
-                "expected_version": request.POST.get(
-                    "expected_version", str(customer.wallet_version)
-                ),
-                "correlation_key": request.POST.get(
-                    "correlation_key", context["correlation_key"]
-                ),
+                "expected_version": request.POST.get("expected_version", ""),
+                "correlation_key": request.POST.get("correlation_key", ""),
             }
             context["values"] = values
             try:
