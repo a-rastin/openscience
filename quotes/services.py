@@ -31,10 +31,13 @@ def present_price_offer(customer, order_reference):
             raise PriceOfferNotFound()
         if not intake_is_complete(order):
             raise IntakeIncomplete()
-        rate = None
         if order.degree_id is not None:
             rate = Rate.objects.filter(
                 offering__key=order.offering, degree_id=order.degree_id
+            ).first()
+        else:
+            rate = Rate.objects.filter(
+                offering__key=order.offering, degree__isnull=True
             ).first()
         if rate is None:
             raise RateUnavailable()
@@ -54,7 +57,7 @@ def present_price_offer(customer, order_reference):
 
 def price_offer_view(customer, reference):
     offer = (
-        PriceOffer.objects.select_related("order")
+        PriceOffer.objects.select_related("order", "order__degree")
         .filter(reference=reference, order__customer=customer)
         .first()
     )
@@ -67,11 +70,28 @@ def price_offer_view(customer, reference):
         .first()
         or order.offering
     )
+    lines = ["پیشنهاد قیمت", offering_title]
+    if order.degree is not None:
+        lines.append(f"مقطع: {order.degree.title}")
+    lines.append(
+        f"عادی: {offer.standard_total:,} استار در {offer.standard_days} روز"
+    )
+    lines.append(
+        f"فوری: {offer.rush_total:,} استار در {offer.rush_days} روز"
+    )
     return {
         "view": "price_offer",
-        "message": "\n".join(["پیشنهاد قیمت", offering_title]),
+        "message": "\n".join(lines),
         "price_offer": {
             "reference": offer.reference,
             "order_reference": order.reference,
+            "standard": {
+                "total": offer.standard_total,
+                "days": offer.standard_days,
+            },
+            "rush": {
+                "total": offer.rush_total,
+                "days": offer.rush_days,
+            },
         },
     }
