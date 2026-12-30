@@ -78,3 +78,19 @@ When an approved attempt's charge outcome is uncertain, `mark_attempt_uncertaint
 **Reason:** Managers need to identify uncertain approved attempts and unmatched or conflicting payments without editing financial state by hand. Read-only projections keep the settlement and case-recording seams authoritative while making unresolved cases and their references visible, and disabling mutation prevents a manual status change from marking an obligation settled or triggering an automatic retry of an uncertain charge.
 
 **Rejected alternative:** allow Managers to edit attempt or obligation status, or expose raw payloads in admin or logs. Direct edits could falsely mark a paid obligation or retry a charge that already succeeded, while raw evidence and provider data can leak credentials or private payment details.
+
+## Top-up funds externally and settles into a receipt-linked unrestricted grant
+
+**Id:** 5271daa9-44ae-47aa-b14d-ab1704ca7d97
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-06 implementation decisions and proof; ticket-04 acceptance criteria; commits 863f9b9, 065dc01, f7dd0d6, 77654b7
+**Revisit when:** Wallet top-ups may be funded with existing credit, top-ups gain Order or Referral consequences, or refunds need more than the receipt-linked grant source
+
+Top-up attempts have no payment obligation and always expose zero applied Wallet credit with the full whole-Star amount due in XTR, even when Wallet credit is available. Cancellation and expiry use the shared attempt lifecycle without installment credit release, and verified success records an obligation-less `top_up` receipt then creates one unrestricted Wallet grant with `source_reference=top-up-receipt:<receipt_id>` in the same transaction. Settlement leaves Orders, invitation eligibility and Referral Rewards untouched; repeated evidence under a new update ID or retry key and after membership lapses returns the Wallet view without adding another receipt or grant, while conflicting evidence becomes a reconciliation case.
+
+**Reason:** spec-06 limits eligible Wallet credit to installments and requires a top-up to create one shop-wide grant linked to its Stars receipt, so the top-up funds externally at full amount and settles atomically with its receipt. Linking the grant to the created receipt gives the resulting credit a stable source identity for replay and later refunds, and keeping top-up outside Order obligations avoids attaching installment settlement, review, invitation-eligibility or Referral Reward consequences to a balance purchase that has no Order.
+
+**Rejected alternative:** let top-ups reserve eligible credit like installments, or settle them through a Quote/obligation and an unrelated grant source. Applying available credit would conflict with installment-only credit eligibility and reduce the external Stars purchased, while reusing Order settlement would attach review, invitation and Referral consequences to a balance top-up; an unlinked grant source would not tie granted credit back to its Stars receipt.
