@@ -1,9 +1,9 @@
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from unfold.admin import ModelAdmin
 
 from catalog.models import Rate
-from catalog.services import update_rate
+from catalog.services import RateVersionConflict, update_rate
 
 
 class RateAdminForm(forms.ModelForm):
@@ -56,9 +56,41 @@ class RateAdmin(ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
+    def changeform_view(
+        self, request, object_id=None, form_url="", extra_context=None
+    ):
+        if request.method == "POST" and object_id:
+            try:
+                return super().changeform_view(
+                    request, object_id, form_url, extra_context
+                )
+            except RateVersionConflict as exc:
+                latest = exc.latest
+                messages.error(
+                    request,
+                    "تعارض نسخه: آخرین نسخه "
+                    f"{latest.version} با قیمت پایه {latest.base_price}، "
+                    f"هزینهٔ فوری {latest.rush_surcharge} و "
+                    f"{latest.standard_days} / {latest.rush_days} روز است.",
+                )
+                method = request.method
+                request.method = "GET"
+                try:
+                    response = super().changeform_view(
+                        request, object_id, form_url, extra_context
+                    )
+                finally:
+                    request.method = method
+                response.status_code = 409
+                return response
+        return super().changeform_view(
+            request, object_id, form_url, extra_context
+        )
+
     def save_model(self, request, obj, form, change):
         update_rate(
             obj.pk,
+            expected_version=form.cleaned_data["version"],
             base_price=form.cleaned_data["base_price"],
             rush_surcharge=form.cleaned_data["rush_surcharge"],
             standard_days=form.cleaned_data["standard_days"],

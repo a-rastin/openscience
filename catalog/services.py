@@ -6,6 +6,12 @@ from audit.models import ManagerAction
 from catalog.models import Offering, Rate
 
 
+class RateVersionConflict(Exception):
+    def __init__(self, latest):
+        self.latest = latest
+        super().__init__(f"rate version conflict: latest is {latest.version}")
+
+
 def _rate_terms(rate):
     return {
         "base_price": rate.base_price,
@@ -18,6 +24,7 @@ def _rate_terms(rate):
 def update_rate(
     rate_id,
     *,
+    expected_version,
     base_price,
     rush_surcharge,
     standard_days,
@@ -26,7 +33,9 @@ def update_rate(
     correlation_key=None,
 ):
     with transaction.atomic():
-        rate = Rate.objects.get(pk=rate_id)
+        rate = Rate.objects.select_for_update().get(pk=rate_id)
+        if rate.version != expected_version:
+            raise RateVersionConflict(rate)
         before = _rate_terms(rate)
         rate.base_price = base_price
         rate.rush_surcharge = rush_surcharge

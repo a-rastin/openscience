@@ -40,6 +40,7 @@ def test_a_failed_history_write_rolls_back_the_rate_edit(monkeypatch):
     with pytest.raises(RuntimeError, match="history write failed"):
         update_rate(
             rate.pk,
+            expected_version=rate.version,
             base_price=3100,
             rush_surcharge=900,
             standard_days=20,
