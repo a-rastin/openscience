@@ -161,3 +161,4 @@
 | `spec04-ticket02-test05` | Persian thesis proposal conversation renders ordered questions, ten study types and the advisors skip control |
 | `spec04-ticket06-test02` | Thesis proposal upload rejects missing, unavailable, wrong-purpose and foreign references then resumes at proposal |
 | `spec04-ticket06-test03` | Thesis findings yes requires a findings file, skips data and completes without consent or optional questions |
+| `spec04-ticket06-test04` | Thesis findings no asks about data, requires a data file and rejects ineligible references before completing |
