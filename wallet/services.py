@@ -47,6 +47,23 @@ def _validate_reason(reason):
     return reason.strip()
 
 
+def _adjustment_matches(
+    existing, customer, amount, reason, actor, expected_version
+):
+    return (
+        existing.manager_id == actor.pk
+        and existing.target_type == "customer"
+        and existing.target_id == str(customer.pk)
+        and existing.operation == "adjust_wallet"
+        and existing.reason == reason
+        and existing.before.get("wallet_version") == expected_version
+        and existing.before.get("allocated") == existing.after.get("allocated")
+        and existing.after.get("available", 0)
+        - existing.before.get("available", 0)
+        == amount
+    )
+
+
 def adjust_wallet(
     customer,
     amount,
@@ -75,86 +92,122 @@ def adjust_wallet(
         or len(correlation_key) > 64
     ):
         raise InvalidAdjustment("correlation_key must be a non-empty string")
-    with transaction.atomic():
-        locked = Customer.objects.select_for_update().get(pk=customer.pk)
-        if locked.wallet_version != expected_version:
-            raise AdjustmentStale(locked)
-        before_balance = wallet_balance(locked)
-        before = {
-            "available": before_balance.available,
-            "allocated": before_balance.allocated,
-            "wallet_version": locked.wallet_version,
-        }
-        if amount > 0:
-            grant = WalletGrant.objects.create(
-                customer=locked,
-                source_reference=f"manager-adjustment:{correlation_key}",
-                amount=amount,
-                offering_scope=[],
-            )
-            WalletLedgerEntry.objects.create(
-                customer=locked,
-                grant=grant,
-                amount=amount,
-            )
-        else:
-            debit = -amount
-            if before_balance.available < debit:
-                raise InsufficientCredit(
-                    "deduction exceeds available unallocated credit"
+    try:
+        with transaction.atomic():
+            locked = Customer.objects.select_for_update().get(pk=customer.pk)
+            existing = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            if existing is not None:
+                if not _adjustment_matches(
+                    existing,
+                    locked,
+                    amount,
+                    reason,
+                    actor,
+                    expected_version,
+                ):
+                    raise AdjustmentConflict(
+                        "correlation_key already belongs to a different adjustment"
+                    )
+                return WalletBalance(
+                    available=existing.after["available"],
+                    allocated=existing.after["allocated"],
                 )
-            remaining_debit = debit
-            grants = WalletGrant.objects.select_for_update().filter(
-                customer=locked
-            ).order_by("created_at", "id")
-            for grant in grants:
-                credited = (
-                    WalletLedgerEntry.objects.filter(grant=grant).aggregate(
-                        total=Sum("amount")
-                    )["total"]
-                    or 0
+            if locked.wallet_version != expected_version:
+                raise AdjustmentStale(locked)
+            before_balance = wallet_balance(locked)
+            before = {
+                "available": before_balance.available,
+                "allocated": before_balance.allocated,
+                "wallet_version": locked.wallet_version,
+            }
+            if amount > 0:
+                grant = WalletGrant.objects.create(
+                    customer=locked,
+                    source_reference=f"manager-adjustment:{correlation_key}",
+                    amount=amount,
+                    offering_scope=[],
                 )
-                allocated = (
-                    WalletAllocation.objects.filter(
-                        grant=grant, status="allocated"
-                    ).aggregate(total=Sum("amount"))["total"]
-                    or 0
-                )
-                unallocated = credited - allocated
-                if unallocated <= 0:
-                    continue
-                take = min(remaining_debit, unallocated)
                 WalletLedgerEntry.objects.create(
                     customer=locked,
                     grant=grant,
-                    amount=-take,
+                    amount=amount,
                 )
-                remaining_debit -= take
-                if remaining_debit == 0:
-                    break
-            if remaining_debit:
-                raise InsufficientCredit(
-                    "deduction exceeds available unallocated credit"
-                )
-        locked.wallet_version += 1
-        locked.save(update_fields=["wallet_version"])
-        after_balance = wallet_balance(locked)
-        after = {
-            "available": after_balance.available,
-            "allocated": after_balance.allocated,
-            "wallet_version": locked.wallet_version,
-        }
-        ManagerAction.objects.create(
-            manager=actor,
-            target_type="customer",
-            target_id=str(locked.pk),
-            operation="adjust_wallet",
-            correlation_key=correlation_key,
-            reason=reason,
-            before=before,
-            after=after,
+            else:
+                debit = -amount
+                if before_balance.available < debit:
+                    raise InsufficientCredit(
+                        "deduction exceeds available unallocated credit"
+                    )
+                remaining_debit = debit
+                grants = WalletGrant.objects.select_for_update().filter(
+                    customer=locked
+                ).order_by("created_at", "id")
+                for grant in grants:
+                    credited = (
+                        WalletLedgerEntry.objects.filter(grant=grant).aggregate(
+                            total=Sum("amount")
+                        )["total"]
+                        or 0
+                    )
+                    allocated = (
+                        WalletAllocation.objects.filter(
+                            grant=grant, status="allocated"
+                        ).aggregate(total=Sum("amount"))["total"]
+                        or 0
+                    )
+                    unallocated = credited - allocated
+                    if unallocated <= 0:
+                        continue
+                    take = min(remaining_debit, unallocated)
+                    WalletLedgerEntry.objects.create(
+                        customer=locked,
+                        grant=grant,
+                        amount=-take,
+                    )
+                    remaining_debit -= take
+                    if remaining_debit == 0:
+                        break
+                if remaining_debit:
+                    raise InsufficientCredit(
+                        "deduction exceeds available unallocated credit"
+                    )
+            locked.wallet_version += 1
+            locked.save(update_fields=["wallet_version"])
+            after_balance = wallet_balance(locked)
+            after = {
+                "available": after_balance.available,
+                "allocated": after_balance.allocated,
+                "wallet_version": locked.wallet_version,
+            }
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="customer",
+                target_id=str(locked.pk),
+                operation="adjust_wallet",
+                correlation_key=correlation_key,
+                reason=reason,
+                before=before,
+                after=after,
+            )
+            return after_balance
+    except IntegrityError:
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is None:
+            raise
+        if not _adjustment_matches(
+            existing, customer, amount, reason, actor, expected_version
+        ):
+            raise AdjustmentConflict(
+                "correlation_key already belongs to a different adjustment"
+            )
+        return WalletBalance(
+            available=existing.after["available"],
+            allocated=existing.after["allocated"],
         )
-        return after_balance
 
 
 def _validate_amount(amount):
