@@ -125,3 +125,4 @@
 | `spec03-ticket02-test03` | A failed history write rolls back the Catalog rate edit and version |
 | `spec03-ticket02-test04` | Competing dashboard saves against one version let one advance once and show the other the latest conflict |
 | `spec03-ticket02-test05` | Invalid rate edits leave terms version and history unchanged |
+| `spec03-bug01-test01` | Order awaiting selection or deposit shows Deposit unpaid |

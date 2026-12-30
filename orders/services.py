@@ -69,7 +69,11 @@ def order_detail(customer, reference):
     order = Order.objects.filter(customer=customer, reference=reference).first()
     if order is None:
         return None
-    deposit_settled = order.state not in {"intake", "awaiting_deposit"}
+    deposit_settled = order.state not in {
+        "intake",
+        "awaiting_selection",
+        "awaiting_deposit",
+    }
     final_payment_settled = order.state in {"paid_awaiting_delivery", "delivered"}
     lines = [
         "جزئیات سفارش",
