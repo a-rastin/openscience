@@ -254,9 +254,11 @@ test("Owning Customer consent records displayed wording version identities and U
     expect(accepted.body.message).not.toContain("کد تخفیف");
 
     const stored = await client.query(
-      `SELECT c.wording, c.wording_version, c.customer_id, c.order_id,
+      `SELECT c.wording, c.wording_version,
+              c.customer_id::int AS customer_id,
+              c.order_id::int AS order_id,
               c.accepted_at, cu.telegram_id, o.reference,
-              o.customer_id AS order_customer_id,
+              o.customer_id::int AS order_customer_id,
               d.status, d.current_step, d.version AS draft_version,
               o.intake_completed
        FROM orders_syntheticdataconsent c
@@ -304,7 +306,7 @@ test("Owning Customer consent records displayed wording version identities and U
     });
     const evidence = await client.query(
       `SELECT count(*)::int AS count,
-              max(accepted_at) AS accepted_at
+              max(c.accepted_at) AS accepted_at
        FROM orders_syntheticdataconsent c
        JOIN orders_order o ON o.id = c.order_id
        WHERE o.reference = $1`,

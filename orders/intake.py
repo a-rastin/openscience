@@ -373,6 +373,8 @@ def _next_step(draft, step, value=None):
             return "data_file" if value == "yes" else "consent"
         if step == "data_file":
             return None
+        if step == "consent":
+            return None
     steps = OFFERING_STEPS[draft.offering]
     position = steps.index(step)
     if position + 1 < len(steps):
@@ -460,6 +462,19 @@ def _validate_answer(draft, step, answer, file_reference=None):
                     return key
             raise ValueError("unknown yes/no choice")
         raise ValueError("unknown choice step")
+    if kind == "consent":
+        if not isinstance(answer, str):
+            raise ValueError("missing consent answer")
+        parts = answer.strip().split(":")
+        if len(parts) != 2 or parts[0] not in {"yes", "بله"}:
+            raise ValueError("consent requires an affirmative response")
+        if not parts[1].isascii() or not parts[1].isdigit():
+            raise ValueError("invalid consent terms version")
+        displayed_version = int(parts[1])
+        wording, current_version = synthetic_data_terms()
+        if displayed_version != current_version:
+            raise ValueError("stale consent terms")
+        return wording, current_version
     raise ValueError("unsupported answer kind")
 
 
@@ -512,6 +527,20 @@ def answer_intake(
                         field=field,
                         defaults={"value": part},
                     )
+            elif step == "consent":
+                wording, terms_version = value
+                SyntheticDataConsent.objects.create(
+                    order=draft.order,
+                    customer=draft.customer,
+                    wording=wording,
+                    wording_version=terms_version,
+                    accepted_at=timezone.now(),
+                )
+                IntakeAnswer.objects.update_or_create(
+                    draft=draft,
+                    field="consent",
+                    defaults={"value": "yes"},
+                )
             else:
                 stored_value = (
                     value.key if isinstance(value, Degree) else value
