@@ -4,8 +4,8 @@ import { readHarnessState } from "../harness/state";
 
 test("Thesis proposal offers all ten study types, accepts the unknown choice and rejects unlisted choices without losing the title", async () => {
   const state = readHarnessState();
-  const senderId = "940510";
-  const displayName = "مشتری 940510";
+  const senderId = "940710";
+  const displayName = "مشتری 940710";
   const studyTypeLabels = [
     "مشاهده‌ای",
     "گزارش مورد (Case Report)",
@@ -66,10 +66,10 @@ test("Thesis proposal offers all ten study types, accepts the unknown choice and
     await control("PUT", {
       memberships: { [senderId]: { status: "member" } },
     });
-    await sendUpdate({ kind: "message", text: "/start" }, "start-940510");
+    await sendUpdate({ kind: "message", text: "/start" }, "start-940710");
     const started = await sendUpdate(
       { text: "intake:start:thesis_proposal" },
-      "start-thesis-940510",
+      "start-thesis-940710",
     );
     expect(started.status).toBe(200);
     const reference = started.body.draft.reference as string;
@@ -79,18 +79,18 @@ test("Thesis proposal offers all ten study types, accepts the unknown choice and
         text: `intake:answer:${reference}:university:1`,
         answer: "دانشگاه صنعتی اصفهان",
       },
-      "university-940510",
+      "university-940710",
     );
     await sendUpdate(
       { text: `intake:answer:${reference}:degree:2:phd` },
-      "degree-940510",
+      "degree-940710",
     );
     await sendUpdate(
       {
         text: `intake:answer:${reference}:major:3`,
         answer: "مهندسی مواد پیشرفته",
       },
-      "major-940510",
+      "major-940710",
     );
     const titleText = "سنتز نانومواد هوشمند برای ذخیره انرژی";
     const title = await sendUpdate(
@@ -98,7 +98,7 @@ test("Thesis proposal offers all ten study types, accepts the unknown choice and
         text: `intake:answer:${reference}:title:4`,
         answer: titleText,
       },
-      "title-940510",
+      "title-940710",
     );
     expect(title.status).toBe(200);
     expect(title.body).toMatchObject({
@@ -145,7 +145,7 @@ test("Thesis proposal offers all ten study types, accepts the unknown choice and
 
     const rejectedCallback = await sendUpdate(
       { text: `intake:answer:${reference}:study_type:5:not-a-study-type` },
-      "unknown-callback-940510",
+      "unknown-callback-940710",
     );
     expect(rejectedCallback.status).toBe(400);
     expect(rejectedCallback.body).toMatchObject({
@@ -170,7 +170,7 @@ test("Thesis proposal offers all ten study types, accepts the unknown choice and
 
     const rejectedText = await sendUpdate(
       { kind: "message", text: "نوع مطالعه نامعتبر" },
-      "unknown-message-940510",
+      "unknown-message-940710",
     );
     expect(rejectedText.status).toBe(400);
     expect(rejectedText.body).toMatchObject({
@@ -196,7 +196,7 @@ test("Thesis proposal offers all ten study types, accepts the unknown choice and
     )!;
     const acceptedUnknown = await sendUpdate(
       { text: unknownButton.action },
-      "unknown-accepted-940510",
+      "unknown-accepted-940710",
     );
     expect(acceptedUnknown.status).toBe(200);
     expect(acceptedUnknown.body).toMatchObject({

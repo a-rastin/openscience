@@ -12,8 +12,8 @@ test("All five Degrees keep an unfamiliar Major and preserve the chosen Degree w
     { key: "masters", title: "کارشناسی ارشد" },
   ];
   const senders = degrees.map((_, index) => ({
-    senderId: String(940502 + index),
-    displayName: `مشتری ${940502 + index}`,
+    senderId: String(940702 + index),
+    displayName: `مشتری ${940702 + index}`,
     degree: degrees[index],
   }));
 

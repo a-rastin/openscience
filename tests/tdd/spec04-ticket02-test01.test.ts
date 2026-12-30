@@ -4,8 +4,8 @@ import { readHarnessState } from "../harness/state";
 
 test("Thesis proposal intake asks required questions in order, keeps missing answers on the question and saves the title", async () => {
   const state = readHarnessState();
-  const senderId = "940501";
-  const displayName = "مشتری 940501";
+  const senderId = "940701";
+  const displayName = "مشتری 940701";
   const persian = /[\u0600-\u06FF]/;
 
   const control = async (method: string, body?: unknown) => {
@@ -110,11 +110,11 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
     await control("PUT", {
       memberships: { [senderId]: { status: "member" } },
     });
-    await sendUpdate({ kind: "message", text: "/start" }, "start-940501");
+    await sendUpdate({ kind: "message", text: "/start" }, "start-940701");
 
     const started = await sendUpdate(
       { text: "intake:start:thesis_proposal" },
-      "start-thesis-940501",
+      "start-thesis-940701",
     );
     expect(started.status).toBe(200);
     expect(started.body.question).toEqual({
@@ -130,7 +130,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "university",
       1,
       "",
-      "answer-university-empty-940501",
+      "answer-university-empty-940701",
     );
     expectMissingKeepsStep(missingUniversity, {
       step: "university",
@@ -143,7 +143,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "university",
       1,
       "دانشگاه علوم پزشکی تهران",
-      "answer-university-940501",
+      "answer-university-940701",
     );
     expect(university.status).toBe(200);
     expect(university.body).toMatchObject({
@@ -161,7 +161,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "degree",
       2,
       "",
-      "answer-degree-empty-940501",
+      "answer-degree-empty-940701",
     );
     expectMissingKeepsStep(missingDegree, {
       step: "degree",
@@ -174,7 +174,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "degree",
       2,
       "masters",
-      "answer-degree-940501",
+      "answer-degree-940701",
     );
     expect(degree.status).toBe(200);
     expect(degree.body).toMatchObject({
@@ -192,7 +192,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "major",
       3,
       "   ",
-      "answer-major-empty-940501",
+      "answer-major-empty-940701",
     );
     expectMissingKeepsStep(missingMajor, {
       step: "major",
@@ -208,7 +208,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "major",
       3,
       "زیست‌فناوری میان‌رشته‌ای نوین",
-      "answer-major-940501",
+      "answer-major-940701",
     );
     expect(major.status).toBe(200);
     expect(major.body).toMatchObject({
@@ -226,7 +226,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "title",
       4,
       "",
-      "answer-title-empty-940501",
+      "answer-title-empty-940701",
     );
     expectMissingKeepsStep(missingTitle, {
       step: "title",
@@ -243,7 +243,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "title",
       4,
       "عنوان پروپوزال پایان‌نامه من",
-      "answer-title-940501",
+      "answer-title-940701",
     );
     expect(title.status).toBe(200);
     expect(title.body).toMatchObject({
@@ -277,7 +277,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "study_type",
       5,
       "cohort",
-      "answer-study-type-940501",
+      "answer-study-type-940701",
     );
     expect(studyType.status).toBe(200);
     expect(studyType.body).toMatchObject({
@@ -295,7 +295,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "student",
       6,
       "",
-      "answer-student-empty-940501",
+      "answer-student-empty-940701",
     );
     expectMissingKeepsStep(missingStudent, {
       step: "student",
@@ -314,7 +314,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "student",
       6,
       "سارا محمدی",
-      "answer-student-940501",
+      "answer-student-940701",
     );
     expect(student.status).toBe(200);
     expect(student.body).toMatchObject({
@@ -332,7 +332,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "supervisors",
       7,
       "",
-      "answer-supervisors-empty-940501",
+      "answer-supervisors-empty-940701",
     );
     expectMissingKeepsStep(missingSupervisors, {
       step: "supervisors",
@@ -352,7 +352,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "supervisors",
       7,
       "دکتر رضایی و دکتر احمدی",
-      "answer-supervisors-940501",
+      "answer-supervisors-940701",
     );
     expect(supervisors.status).toBe(200);
     expect(supervisors.body).toMatchObject({
@@ -370,7 +370,7 @@ test("Thesis proposal intake asks required questions in order, keeps missing ans
       "advisors",
       8,
       "دکتر مشاور",
-      "answer-advisors-940501",
+      "answer-advisors-940701",
     );
     expect(advisors.status).toBe(200);
     expect(advisors.body).toMatchObject({
