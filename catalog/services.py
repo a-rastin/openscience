@@ -1,4 +1,16 @@
+import uuid
+
+from audit.models import ManagerAction
 from catalog.models import Offering, Rate
+
+
+def _rate_terms(rate):
+    return {
+        "base_price": rate.base_price,
+        "rush_surcharge": rate.rush_surcharge,
+        "standard_days": rate.standard_days,
+        "rush_days": rate.rush_days,
+    }
 
 
 def update_rate(
@@ -8,8 +20,11 @@ def update_rate(
     rush_surcharge,
     standard_days,
     rush_days,
+    actor,
+    correlation_key=None,
 ):
     rate = Rate.objects.get(pk=rate_id)
+    before = _rate_terms(rate)
     rate.base_price = base_price
     rate.rush_surcharge = rush_surcharge
     rate.standard_days = standard_days
@@ -23,6 +38,15 @@ def update_rate(
             "rush_days",
             "version",
         ]
+    )
+    ManagerAction.objects.create(
+        manager=actor,
+        target_type="rate",
+        target_id=str(rate.pk),
+        operation="update_rate",
+        correlation_key=correlation_key or uuid.uuid4().hex,
+        before=before,
+        after=_rate_terms(rate),
     )
     return rate
 

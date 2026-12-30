@@ -63,4 +63,5 @@ class RateAdmin(ModelAdmin):
             rush_surcharge=form.cleaned_data["rush_surcharge"],
             standard_days=form.cleaned_data["standard_days"],
             rush_days=form.cleaned_data["rush_days"],
+            actor=request.user,
         )
