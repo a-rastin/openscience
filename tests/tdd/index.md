@@ -119,6 +119,7 @@
 | `spec03-ticket05-test06` | Database enforces one Quote per Order and one obligation kind per Quote |
 | `spec03-ticket05-test07` | Quote terms and obligation amounts cannot be rewritten |
 | `spec03-ticket05-test08` | Racing both selection buttons commits exactly one displayed option and its matching obligations |
+| `spec03-ticket05-test09` | Racing selection against a Manager edit either requires a fresh choice or fixes the displayed terms |
 | `spec03-ticket02-test01` | A Manager edits PhD thesis terms in the dashboard and the Persian prices view shows them after redeployment |
 | `spec03-ticket02-test02` | Only an authenticated Manager can save rates and the committed Manager action history is read-only |
 | `spec03-ticket02-test03` | A failed history write rolls back the Catalog rate edit and version |
