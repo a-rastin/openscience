@@ -247,6 +247,10 @@ test("An ambiguous Telegram outcome records uncertainty leaving release pending 
     expect(releaseAfter.rows[0]).toEqual(releaseOrder.rows[0]);
   } finally {
     await client.query(
+      "DELETE FROM orders_filereference WHERE reference = $1",
+      ["PRIVATE-DOC-UNCERTAIN-830606"],
+    );
+    await client.query(
       "DELETE FROM outbox_refundportion WHERE work_id IN (SELECT id FROM outbox_outboxwork WHERE effect_key LIKE '%830606%')",
     );
     await client.query(

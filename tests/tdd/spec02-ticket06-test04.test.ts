@@ -234,6 +234,16 @@ test("The worker skips obsolete versions, revoked release eligibility and comple
     expect(afterReplay.rows[0]).toEqual(completedRow.rows[0]);
   } finally {
     await client.query(
+      "DELETE FROM orders_filereference WHERE reference = ANY($1)",
+      [
+        [
+          "PRIVATE-DOC-OBSOLETE-830604",
+          "PRIVATE-DOC-UNAUTHORIZED-830604",
+          "PRIVATE-DOC-COMPLETED-830604",
+        ],
+      ],
+    );
+    await client.query(
       "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%830604%'",
     );
     await client.end();

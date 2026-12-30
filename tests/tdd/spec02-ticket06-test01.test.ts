@@ -171,6 +171,10 @@ test("A lost Valkey job waits for lease expiry then a new job resumes the same f
     expect(workCount.rows[0].count).toBe(1);
   } finally {
     await client.query(
+      "DELETE FROM orders_filereference WHERE reference = $1",
+      ["PRIVATE-DOC-830601"],
+    );
+    await client.query(
       "DELETE FROM outbox_outboxwork WHERE effect_key LIKE '%830601%'",
     );
     await client.end();
