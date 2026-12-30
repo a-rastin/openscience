@@ -1,7 +1,28 @@
 from django.contrib import admin
 from unfold.admin import ModelAdmin
 
-from orders.models import SyntheticDataConsent
+from orders.models import Order, SyntheticDataConsent
+
+
+@admin.register(Order)
+class OrderReviewAdmin(ModelAdmin):
+    list_display = ("reference", "title", "customer", "offering", "version")
+    fields = (*list_display, "researcher_name", "degree")
+    readonly_fields = fields
+    search_fields = ("reference", "title")
+    list_select_related = ("customer",)
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).filter(state="awaiting_review")
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(SyntheticDataConsent)

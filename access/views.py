@@ -31,7 +31,7 @@ from orders.intake import (
     start_intake,
 )
 from orders.models import FileReference, IntakeDraft, Order
-from orders.services import order_detail, title_is_editable
+from orders.services import STATE_LABELS, order_detail, title_is_editable
 from outbox.services import commit_obligation
 from payments import services as payments
 from quotes import services as quotes
@@ -115,7 +115,10 @@ def _order_history_response(customer, cursor):
     lines = ["سفارش‌های من"]
     buttons = []
     for order in page:
-        lines.append(f"عنوان: {order.title}\nکد سفارش: {order.reference}")
+        lines.append(
+            f"عنوان: {order.title}\nکد سفارش: {order.reference}\n"
+            f"وضعیت: {STATE_LABELS.get(order.state, order.state)}"
+        )
         buttons.append(
             {
                 "text": "مشاهده سفارش",
