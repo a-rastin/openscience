@@ -275,7 +275,11 @@ test("A verified XTR Final Payment settles after membership lapses and leaves on
     ).json();
     expect(telegram.documents).toEqual([]);
 
-    await control("/__control/restart-server", "POST");
+    const restart = await fetch(
+      `${state.telegramApiBaseUrl}/__control/restart-server`,
+      { method: "POST" },
+    );
+    expect(restart.status).toBe(200);
     const replay = await sendUpdate(
       successEvidence,
       9653013,

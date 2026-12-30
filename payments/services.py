@@ -974,7 +974,7 @@ def handle_successful_payment(customer, evidence):
                 attempt=attempt,
             )
             return None
-        if attempt.purpose not in {"deposit", "top_up"}:
+        if attempt.purpose not in {"deposit", "final_payment", "top_up"}:
             _record_evidence_case(
                 locked,
                 payload,
@@ -1058,6 +1058,10 @@ def handle_successful_payment(customer, evidence):
             return None
         if attempt.status not in {"active", "pending"}:
             return None
+        if attempt.purpose == "final_payment":
+            return _settle_final_payment_locked(
+                locked, attempt, obligation, receipt_payload=payload
+            )
         return _settle_deposit_locked(
             locked, attempt, obligation, receipt_payload=payload
         )
