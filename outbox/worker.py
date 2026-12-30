@@ -313,6 +313,11 @@ def _process_refund(work, *, token, telegram, now):
     if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
         raise ValueError("invalid telegram recipient")
     portions = ensure_refund_portions(work)
+    in_flight = [portion for portion in portions if portion.status == "in_flight"]
+    if in_flight:
+        return _record_uncertain(
+            work.id, token=token, portion_key=in_flight[0].portion_key
+        )
     pending = [portion for portion in portions if portion.status != "completed"]
     if not pending:
         outcome = _refund_outcome(portions)
