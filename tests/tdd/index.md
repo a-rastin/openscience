@@ -141,10 +141,12 @@
 | `spec04-ticket01-test08` | Stale intake answer renders a Persian error with the current Degree buttons |
 | `spec04-ticket06-test01` | Thesis writing requires university, five Degrees and an unfamiliar Major before the proposal upload prompt |
 | `spec04-ticket05-test01` | Paper intake completes for a thesis or research project source using only its chosen file |
+| `spec04-ticket05-test02` | Unsupported paper source choice, plain text and missing upload leave the source step incomplete |
 | `spec04-ticket04-test01` | Proposal editing requires an available proposal reference for its own Order before asking for comments |
 | `spec04-ticket04-test02` | Thesis editing requires an available thesis reference before accepting a comments file alone |
 | `spec04-ticket03-test01` | Research proposal asks university, project title and study type with ten choices while rejecting an unknown choice |
 | `spec04-ticket03-test02` | Research proposal requires a main researcher even when other names are supplied and a blank answer preserves the title and study type |
 | `spec04-ticket02-test01` | Thesis proposal intake asks required questions in order, keeps missing values on the same question and saves the title |
 | `spec04-ticket02-test02` | All five Degrees keep an unfamiliar Major and preserve the chosen Degree when base prices match |
+| `spec04-ticket02-test03` | Thesis proposal offers all ten study types, accepts the unknown choice and rejects unlisted choices without losing the title |
 | `spec04-ticket06-test02` | Thesis proposal upload rejects missing, unavailable, wrong-purpose and foreign references then resumes at proposal |
