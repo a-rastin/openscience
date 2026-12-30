@@ -55,7 +55,7 @@ OFFERING_STEPS = {
         "other_researchers",
     ],
     "proposal_editing": ["proposal", "comments"],
-    "thesis": ["university", "degree", "major", "proposal"],
+    "thesis": ["university", "degree", "major", "proposal", "findings"],
     "thesis_editing": ["thesis", "comments"],
     "paper": ["source_type", "source"],
 }
@@ -87,6 +87,11 @@ STEP_DEFS = {
         "optional": True,
     },
     "proposal": {"kind": "file", "prompt": "فایل پروپوزال خود را بارگذاری کنید"},
+    "findings": {
+        "kind": "choice",
+        "prompt": "آیا فصل یافته‌های پایان‌نامه شما نوشته شده است؟",
+        "options": "yes_no",
+    },
     "thesis": {"kind": "file", "prompt": "فایل پایان‌نامه خود را بارگذاری کنید"},
     "comments": {
         "kind": "comments",
@@ -171,6 +176,11 @@ def _question(draft):
     elif definition.get("options") == "source_types":
         options = [
             {"value": key, "label": label} for key, label in SOURCE_TYPES
+        ]
+    elif definition.get("options") == "yes_no":
+        options = [
+            {"value": "yes", "label": "بله"},
+            {"value": "no", "label": "خیر"},
         ]
     if options is not None:
         question["options"] = options
@@ -315,6 +325,17 @@ def _validate_answer(draft, step, answer, file_reference=None):
         ).exists():
             raise ValueError("invalid file reference")
         return reference
+    if kind == "comments":
+        if isinstance(file_reference, str) and file_reference.strip():
+            reference = file_reference.strip()
+            if FileReference.objects.filter(
+                reference=reference,
+                order=draft.order,
+                purpose="comments",
+                available=True,
+            ).exists():
+                return {"comments_file": reference}
+        raise ValueError("missing comments")
     if kind == "text":
         if answer is None or (isinstance(answer, str) and not answer.strip()):
             if definition.get("optional"):
@@ -396,12 +417,22 @@ def answer_intake(
                 )
             except ValueError:
                 raise InvalidAnswer(intake_view(draft)) from None
-            stored_value = value.key if isinstance(value, Degree) else value
-            IntakeAnswer.objects.update_or_create(
-                draft=draft,
-                field=step,
-                defaults={"value": stored_value},
-            )
+            if step == "comments":
+                for field, part in value.items():
+                    IntakeAnswer.objects.update_or_create(
+                        draft=draft,
+                        field=field,
+                        defaults={"value": part},
+                    )
+            else:
+                stored_value = (
+                    value.key if isinstance(value, Degree) else value
+                )
+                IntakeAnswer.objects.update_or_create(
+                    draft=draft,
+                    field=step,
+                    defaults={"value": stored_value},
+                )
             if isinstance(value, Degree):
                 draft.order.degree = value
                 draft.order.save(update_fields=["degree"])
