@@ -133,6 +133,7 @@ class PaymentReceipt(models.Model):
     purpose = models.CharField(max_length=32)
     currency = models.CharField(max_length=8, default="XTR")
     amount = models.PositiveIntegerField()
+    credit_applied = models.PositiveIntegerField(default=0)
     invoice_payload = models.CharField(max_length=255)
     telegram_payment_charge_id = models.CharField(max_length=255, unique=True)
     provider_payment_charge_id = models.CharField(

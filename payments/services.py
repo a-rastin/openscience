@@ -422,6 +422,7 @@ def _settle_deposit_locked(
             purpose=attempt.purpose,
             currency=attempt.currency,
             amount=attempt.external_amount,
+            credit_applied=attempt.credit_applied,
             invoice_payload=attempt.invoice_payload,
             telegram_payment_charge_id=_text(
                 receipt_payload, "telegram_payment_charge_id"
