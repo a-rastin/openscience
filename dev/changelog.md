@@ -58,6 +58,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[admin]** Read-only Unfold work list for Managers showing effect key, target reference, target version, attempt count, safe failure reason and unresolved refund portions, with Unfold admin and session middleware configured. (`outbox/admin.py`, `openscience/settings.py`, `openscience/urls.py`, `pyproject.toml`)
 - **[outbox]** `RefundPortion` state and reconciliation evidence: ambiguous refund timeouts leave only the unresolved portion uncertain, completed portions close without another Telegram call, and only confirmed unsuccessful evidence reopens a portion for retry. (`outbox/models.py`, `outbox/migrations/0006_refundportion.py`, `outbox/refunds.py`, `outbox/worker.py`)
 - **[test]** Five spec-02 ticket-07 scenarios and harness additions for Telegram rate-limit, server-error and response-sequence modes plus refund-evidence and Manager-session runner commands. (`tests/harness/global-setup.ts`, `tests/harness/outbox_runner.py`, `tests/tdd/`)
+- **[catalog]** Catalog app with `Degree`, `Offering` and versioned `Rate` models, constraints for positive amounts and durations, Rush shorter than standard, unique current rates per offering/Degree and partial uniqueness for Degree-less offerings, plus migrations seeding 5 Degrees, 6 offerings and 14 rates. (`catalog/models.py`, `catalog/seed.py`, `catalog/migrations/0001_initial.py`, `catalog/migrations/0002_seed_catalog.py`)
+- **[catalog]** Idempotent `seed_catalog` management command and test deployment seed step that inserts missing catalog entries without overwriting existing rates or versions. (`catalog/management/commands/seed_catalog.py`, `tests/harness/global-setup.ts`)
+- **[catalog]** Persian prices view returning all six offerings with applicable Degrees, standard and Rush totals in Stars and durations in days from current Catalog terms, connected to `/price` and `قیمت‌ها` while retaining the membership gate and creating no Order, Price Offer or Quote. (`catalog/services.py`, `access/views.py`)
+- **[test]** Four spec-03 ticket-01 scenarios covering Persian prices browsing, Catalog rate constraints, bot price rendering and idempotent reseeding. (`tests/tdd/`)
 
 ### Changed
 - **[bot]** Replaced `aiogram.Dispatcher` polling with the explicit `UpdatePoller` so unfinished updates can hold the Telegram offset while other activity continues. (`bot/main.py`, `bot/poller.py`)
@@ -68,6 +72,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - **[access]** Title edit responses now include one pending notification work ID instead of `[]`, and the ticket-02 transaction rollback scenario now expects the committed pending work ID to survive on retry. (`access/views.py`, `tests/tdd/spec02-ticket02-test09.py`)
 - **[outbox]** Dispatch leases only `pending` rows and clears stale claim tokens on re-lease, while workers claim work with expiring tokens and process `file_release` and `refund` obligations in addition to notifications. (`outbox/dispatch.py`, `outbox/worker.py`, `outbox/telegram.py`)
 - **[outbox]** Refunds now execute and reconcile per portion, keeping completed portions untouched so lease expiry, restart or a new job ID cannot issue a second refund for the same charge. (`outbox/worker.py`, `outbox/refunds.py`)
+- **[access]** The `prices` view now renders current Catalog terms with standard and Rush totals and durations instead of a placeholder message. (`access/views.py`, `catalog/services.py`)
 
 ### Fixed
 - **[payments]** Incoming payment evidence was discarded by generic private-message handling and ignored payment/refund updates → bot now forwards complete payment evidence explicitly and the backend durably records it before acknowledging. (`bot/handlers.py`, `bot/backend.py`, `access/views.py`, `payments/services.py`)
@@ -120,3 +125,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) · Versioning: 
 - `tests/tdd/spec02-bug05-test01.py`, `tests/tdd/spec02-bug05-test02.py`, `tests/tdd/spec02-bug05-test03.py`, `tests/tdd/spec02-bug05-test04.py` (pytest, `4 passed`); full pytest 33 passed
 - `tests/tdd/spec02-bug06-test01.py` (pytest, `3 passed`); full pytest 36 passed; `tests/tdd/spec02-ticket06-test01.test.ts`, `tests/tdd/spec02-ticket06-test02.test.ts`, `tests/tdd/spec02-ticket06-test04.test.ts`, `tests/tdd/spec02-ticket06-test06.test.ts` (Vitest, `4 passed`)
 - `tests/tdd/spec02-bug07-test01.py` (pytest, `2 passed`); full pytest 38 passed
+- `tests/tdd/spec03-ticket01-test01.test.ts`, `tests/tdd/spec03-ticket01-test04.test.ts` (Vitest, full suite 68 files / 69 tests passed); `tests/tdd/spec03-ticket01-test02.py`, `tests/tdd/spec03-ticket01-test03.py` (pytest, full suite 42 passed)

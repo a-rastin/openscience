@@ -28,6 +28,7 @@ One line per topic file; load only the topics needed.
 ## B
 
 ## C
+- [catalog.md](catalog.md): insert-only catalog seeding that preserves edits, and partial uniqueness for Degree-less rate rows.
 
 ## D
 
