@@ -3,7 +3,7 @@ import uuid
 from django.db import transaction
 
 from audit.models import ManagerAction
-from catalog.models import Offering, Rate
+from catalog.models import MAX_RATE_TOTAL_STARS, Offering, Rate
 
 
 class InvalidRate(ValueError):
@@ -31,6 +31,11 @@ def validate_rate_terms(base_price, rush_surcharge, standard_days, rush_days):
         raise InvalidRate("Base price must be at least 2 Stars")
     if rush_surcharge <= 0:
         raise InvalidRate("rush_surcharge must increase the total")
+    if base_price + rush_surcharge > MAX_RATE_TOTAL_STARS:
+        raise InvalidRate(
+            f"Base price plus rush surcharge must not exceed "
+            f"{MAX_RATE_TOTAL_STARS} Stars"
+        )
     if standard_days <= 0:
         raise InvalidRate("standard_days must be positive")
     if rush_days <= 0:

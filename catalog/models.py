@@ -1,6 +1,8 @@
 from django.db import models
 from django.db.models import F, Q
 
+MAX_RATE_TOTAL_STARS = 10_000
+
 
 class Degree(models.Model):
     key = models.CharField(max_length=64, unique=True)
@@ -58,6 +60,12 @@ class Rate(models.Model):
             models.CheckConstraint(
                 condition=Q(rush_days__lt=F("standard_days")),
                 name="catalog_rate_rush_shorter_than_standard",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    base_price__lte=MAX_RATE_TOTAL_STARS - F("rush_surcharge")
+                ),
+                name="catalog_rate_rush_total_within_telegram_stars_limit",
             ),
             models.UniqueConstraint(
                 fields=["offering", "degree"],
