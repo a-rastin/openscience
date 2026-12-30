@@ -224,3 +224,5 @@
 | `spec06-ticket01-test01` | Starting a Rush Deposit shows the Persian funding breakdown and issues a 325 XTR invoice with a unique payload |
 | `spec06-ticket01-test02` | Pre-checkout matches the active invoice and approves once while keeping the obligation unpaid without spending |
 | `spec06-ticket01-test03` | Cancellation and expiry before approval invalidate the invoice and release scoped credit once |
+| `spec06-ticket01-test04` | Racing cancellation or expiry against pre-checkout approval yields one valid outcome |
+| `spec06-ticket01-test05` | Racing identical or different Deposit starts keeps one active attempt and resumes its frozen funding after restart |
