@@ -531,6 +531,34 @@ def _dispatch_update(data, sender_id, customer):
                 )
                 if not purpose_separator:
                     raise OrderNotFound()
+                if purpose == "cancel":
+                    try:
+                        attempt = payments.cancel_attempt(
+                            customer, order_reference
+                        )
+                    except payments.AttemptNotFound:
+                        return Response(
+                            {
+                                "reason": "payment_not_found",
+                                "action": "return_to_main_menu",
+                            },
+                            status=404,
+                        )
+                    except payments.AttemptAlreadyApproved:
+                        return Response(
+                            {
+                                "reason": "attempt_already_approved",
+                                "action": "return_to_main_menu",
+                            },
+                            status=409,
+                        )
+                    return Response(
+                        {
+                            "view": "checkout_cancelled",
+                            "message": "پرداخت لغو شد.",
+                            "attempt": payments.attempt_summary(attempt),
+                        }
+                    )
                 if purpose == "deposit":
                     try:
                         return Response(

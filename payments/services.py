@@ -109,6 +109,13 @@ def _checkout_view(attempt, quote, order):
         }
     else:
         result["direct_settlement"] = True
+    if attempt.status == "active":
+        result["buttons"] = [
+            {
+                "text": "لغو پرداخت",
+                "action": f"pay:cancel:{attempt.reference}",
+            }
+        ]
     return result
 
 
@@ -222,6 +229,45 @@ def _approval_identity(query_id, customer, currency, amount, payload):
     return (
         f"fields:{customer.telegram_id}:{currency}:{amount}:{payload}"
     )
+
+
+def cancel_attempt(customer, attempt_reference):
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        attempt = (
+            PaymentAttempt.objects.select_for_update()
+            .filter(customer=locked, reference=attempt_reference)
+            .first()
+        )
+        if attempt is None:
+            raise AttemptNotFound()
+        if attempt.status in {"cancelled", "expired"}:
+            return attempt
+        if attempt.status != "active" or attempt.approved_at is not None:
+            raise AttemptAlreadyApproved()
+        release_installment_credit(locked, attempt.reference)
+        attempt.status = "cancelled"
+        attempt.save(update_fields=["status", "updated_at"])
+        return attempt
+
+
+def expire_attempt(customer, attempt_reference):
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        attempt = (
+            PaymentAttempt.objects.select_for_update()
+            .filter(customer=locked, reference=attempt_reference)
+            .first()
+        )
+        if attempt is None:
+            raise AttemptNotFound()
+        if attempt.status in {"cancelled", "expired"}:
+            return attempt
+        if attempt.status != "active":
+            return attempt
+        if attempt.approved_at is not None:
+            return attempt
+        return _expire_locked(locked, attempt)
 
 
 def handle_precheckout(customer, data):

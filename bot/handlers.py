@@ -89,6 +89,7 @@ _ERROR_MESSAGES = {
     "attempt_cancelled": "این پرداخت لغو شده است.",
     "attempt_expired": "مهلت این پرداخت به پایان رسیده است.",
     "attempt_already_approved": "این پرداخت قبلاً تأیید شده است.",
+    "payment_not_found": "پرداخت مورد نظر پیدا نشد.",
 }
 _DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
 
