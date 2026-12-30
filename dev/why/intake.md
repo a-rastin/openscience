@@ -31,3 +31,20 @@ Discount Code answers go through the shared `wallet.redemption` seam resolved fr
 **Reason:** unconfirmed credit must never be reported to a Customer, and resuming or retrying an uncertain redemption must not create a second grant. Persisting the confirmed result also stops a completed intake replay from redeeming the same code again.
 
 **Rejected alternative:** treat adapter failures as rejections or generate a fresh idempotency key on every retry. Rejected because a rejected-looking failure could hide a grant that actually succeeded, and a fresh key would let uncertain retries redeem the same code more than once.
+
+## Pricing requires completeness derived from validated draft records
+
+**Id:** 156ba75e-e456-44e7-bc1b-b6e26ad4f896
+**Type:** decision
+**Type:** constraint
+**Type:** workaround
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-04 implementation decisions and proof; ticket-09 acceptance criteria; commits 3faa3bc, 3c64b3d
+**Revisit when:** all draft-less legacy Orders or fixtures are retired, or draft answer and file-reference validation moves
+
+Price Offer presentation and selection derive intake completeness from the completed `IntakeDraft`: declared answers must be valid for the offering, required file references must exist for the owning Order, purpose and availability, Degree must match the Order, comments and thesis evidence branches must be satisfied, and an absent-evidence thesis requires matching recorded `SyntheticDataConsent`. Orders without a draft retain the stored `intake_completed` flag as a compatibility fallback for prepared legacy scenarios.
+
+**Reason:** a stored completion flag or caller-supplied claim can be forged or retained when a required file or consent is missing, so pricing must check the durable intake records themselves. Selection rechecks the same completeness under the Order lock and discard locks the Order so a discarded draft cannot acquire a Quote and discard cannot cancel or strip a quoted Order.
+
+**Rejected alternative:** trust `Order.intake_completed` or a Customer-supplied completion claim for pricing. Rejected because a forged flag or an incomplete draft missing required files or consent would produce a Price Offer or Quote without valid intake.
