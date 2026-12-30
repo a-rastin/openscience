@@ -165,3 +165,4 @@
 | `spec04-ticket06-test05` | Missing promised files never become negative answers and only two explicit negatives reach consent with pricing blocked |
 | `spec04-ticket06-test06` | Persian thesis conversation asks findings and data questions with upload prompts |
 | `spec04-ticket07-test01` | Synthetic Data terms appear only after two negative answers while refusal, silence and restart keep pricing blocked |
+| `spec04-ticket07-test02` | Consent records displayed wording and version with Customer Order and UTC time while stale foreign and non-affirmative responses fail |
