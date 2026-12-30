@@ -1,0 +1,218 @@
+import secrets
+
+from django.db import IntegrityError, transaction
+from django.utils import timezone
+
+from access.models import Customer, MutationRetry
+from catalog.models import Degree, Offering
+from orders.models import IntakeAnswer, IntakeDraft, Order
+
+UNIVERSITY_PROMPTS = {
+    "thesis_proposal": "نام دانشگاه محل تحصیل خود را وارد کنید",
+    "research_proposal": "نام دانشگاه محل انجام مطالعه را وارد کنید",
+    "thesis": "نام دانشگاه محل تحصیل خود را وارد کنید",
+}
+
+STUDY_TYPES = [
+    ("observational", "مشاهده‌ای"),
+    ("case_report", "گزارش مورد (Case Report)"),
+    ("case_series", "مجموعه موارد (Case Series)"),
+    ("cross_sectional", "مقطعی (Cross-sectional)"),
+    ("case_control", "مورد-شاهدی (Case-control)"),
+    ("cohort", "هم‌گروهی (Cohort)"),
+    ("lab_preclinical", "آزمایشگاهی و پیش‌بالینی"),
+    ("interventional", "مداخله‌ای"),
+    ("review", "مروری"),
+    ("unknown", "نوع مطالعه را نمی‌دانم"),
+]
+
+OFFERING_STEPS = {
+    "thesis_proposal": [
+        "university",
+        "degree",
+        "major",
+        "title",
+        "study_type",
+        "student",
+        "supervisors",
+        "advisors",
+    ],
+    "research_proposal": ["university"],
+    "proposal_editing": ["proposal"],
+    "thesis": ["university"],
+    "thesis_editing": ["thesis"],
+    "paper": ["source"],
+}
+
+STEP_DEFS = {
+    "university": {"kind": "text"},
+    "degree": {"kind": "choice", "options": "degrees", "prompt": "مقطع تحصیلی خود را انتخاب کنید"},
+    "major": {"kind": "text", "prompt": "نام رشته تحصیلی خود را وارد کنید"},
+    "title": {"kind": "text", "prompt": "عنوان پروپوزال خود را وارد کنید"},
+    "study_type": {
+        "kind": "choice",
+        "prompt": "نوع مطالعه خود را انتخاب کنید",
+        "options": "study_types",
+    },
+    "student": {"kind": "text", "prompt": "نام و نام خانوادگی دانشجو را وارد کنید"},
+    "supervisors": {"kind": "text", "prompt": "نام استاد(ان) راهنما خود را وارد کنید"},
+    "advisors": {
+        "kind": "text",
+        "prompt": "نام استاد(ان) مشاور خود را وارد کنید",
+        "optional": True,
+    },
+    "proposal": {"kind": "file", "prompt": "فایل پروپوزال خود را بارگذاری کنید"},
+    "thesis": {"kind": "file", "prompt": "فایل پایان‌نامه خود را بارگذاری کنید"},
+    "source": {
+        "kind": "file",
+        "prompt": "فایل پایان‌نامه یا طرح تحقیقاتی خود را بارگذاری کنید",
+    },
+}
+
+
+class IntakeNotFound(Exception):
+    pass
+
+
+class InvalidOffering(Exception):
+    pass
+
+
+class IntakeRetryConflict(Exception):
+    pass
+
+
+class IntakeInProgress(Exception):
+    def __init__(self, state):
+        self.state = state
+
+
+def _question(draft):
+    definition = STEP_DEFS[draft.current_step]
+    prompt = definition.get("prompt") or UNIVERSITY_PROMPTS.get(
+        draft.offering, "نام دانشگاه محل تحصیل خود را وارد کنید"
+    )
+    question = {
+        "step": draft.current_step,
+        "kind": definition["kind"],
+        "prompt": prompt,
+        "required": not definition.get("optional", False),
+    }
+    options = None
+    if definition.get("options") == "degrees":
+        options = [
+            {"value": degree.key, "label": degree.title}
+            for degree in Degree.objects.order_by("position", "id")
+        ]
+    elif definition.get("options") == "study_types":
+        options = [
+            {"value": key, "label": label} for key, label in STUDY_TYPES
+        ]
+    if options is not None:
+        question["options"] = options
+    return question
+
+
+def intake_view(draft):
+    question = _question(draft)
+    answers = {
+        answer.field: answer.value
+        for answer in draft.answers.order_by("field")
+    }
+    buttons = []
+    for option in question.get("options", []):
+        buttons.append(
+            {
+                "text": option["label"],
+                "action": (
+                    f"intake:answer:{draft.reference}:{draft.current_step}:"
+                    f"{draft.version}:{option['value']}"
+                ),
+            }
+        )
+    buttons.append(
+        {
+            "text": "انصراف از فرم",
+            "action": f"intake:discard:{draft.reference}:{draft.version}",
+        }
+    )
+    return {
+        "view": "intake",
+        "message": question["prompt"],
+        "draft": {
+            "reference": draft.reference,
+            "offering": draft.offering,
+            "step": draft.current_step,
+            "version": draft.version,
+            "answers": answers,
+        },
+        "question": question,
+        "buttons": buttons,
+    }
+
+
+def _lock_customer(customer):
+    return Customer.objects.select_for_update().get(pk=customer.pk)
+
+
+def _existing_retry(customer, action, retry_key, mutation_input):
+    existing = MutationRetry.objects.filter(
+        customer=customer, action=action, retry_key=retry_key
+    ).first()
+    if existing is None:
+        return None
+    if existing.input != mutation_input:
+        raise IntakeRetryConflict()
+    return existing.result
+
+
+def start_intake(customer, offering_key, *, retry_key):
+    mutation_input = {"offering": offering_key}
+    with transaction.atomic():
+        _lock_customer(customer)
+        replayed = _existing_retry(
+            customer, "intake_start", retry_key, mutation_input
+        )
+        if replayed is not None:
+            return replayed
+        offering = Offering.objects.filter(key=offering_key).first()
+        if offering is None or offering_key not in OFFERING_STEPS:
+            raise InvalidOffering()
+        active = (
+            IntakeDraft.objects.select_for_update()
+            .filter(customer=customer, status="active")
+            .first()
+        )
+        if active is not None:
+            if active.offering != offering_key:
+                raise IntakeInProgress(intake_view(active))
+            result = intake_view(active)
+        else:
+            reference = secrets.token_urlsafe(12)
+            order = Order.objects.create(
+                customer=customer,
+                reference=reference,
+                title="",
+                offering=offering_key,
+                state="intake",
+            )
+            draft = IntakeDraft.objects.create(
+                customer=customer,
+                order=order,
+                reference=reference,
+                offering=offering_key,
+                current_step=OFFERING_STEPS[offering_key][0],
+                version=1,
+                status="active",
+            )
+            result = intake_view(draft)
+        MutationRetry.objects.create(
+            customer=customer,
+            action="intake_start",
+            retry_key=retry_key,
+            input=mutation_input,
+            result=result,
+            result_status=200,
+            pending_work_ids=[],
+        )
+        return result

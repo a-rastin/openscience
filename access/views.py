@@ -15,6 +15,12 @@ from access.inbox import receive_and_process
 from access.membership import require_channel_membership
 from access.models import Configuration, MutationRetry, OrderHistoryCursor
 from catalog.services import prices_view
+from orders.intake import (
+    IntakeInProgress,
+    IntakeRetryConflict,
+    InvalidOffering,
+    start_intake,
+)
 from orders.models import FileReference, Order
 from orders.services import order_detail, title_is_editable
 from outbox.services import commit_obligation
@@ -277,6 +283,40 @@ def _parse_update_id(request):
     raise InvalidUpdateId()
 
 
+def _require_retry_key(data):
+    retry_key = data.get("retry_key")
+    if not isinstance(retry_key, str) or not retry_key or len(retry_key) > 255:
+        raise InvalidRetryKey()
+    return retry_key
+
+
+def _intake_action(customer, referenced, data):
+    if referenced.startswith("start:"):
+        offering_key = referenced.partition(":")[2]
+        retry_key = _require_retry_key(data)
+        try:
+            return Response(
+                start_intake(customer, offering_key, retry_key=retry_key)
+            )
+        except InvalidOffering:
+            return Response(
+                {"reason": "invalid_offering", "action": "view_shop"},
+                status=400,
+            )
+        except IntakeInProgress as exc:
+            return Response(
+                {
+                    **exc.state,
+                    "reason": "intake_in_progress",
+                    "action": "resume_active_intake",
+                },
+                status=409,
+            )
+        except IntakeRetryConflict:
+            raise RetryKeyConflict()
+    raise OrderNotFound()
+
+
 def _dispatch_update(data, sender_id, customer):
     require_private_chat(data.get("chat_type"))
     kind = data.get("kind")
@@ -292,6 +332,8 @@ def _dispatch_update(data, sender_id, customer):
             return _menu_response()
         action, separator, referenced = text.partition(":")
         if separator:
+            if action == "intake":
+                return _intake_action(customer, referenced, data)
             if action == "view":
                 if referenced == "invitations":
                     return Response(referrals.personal_invitations(customer))
