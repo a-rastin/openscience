@@ -651,8 +651,27 @@ def answer_intake(
                 draft.order.intake_completed = True
                 draft.order.save(update_fields=["intake_completed"])
                 completion_message = "فرم سفارش تکمیل شد."
+                if redemption_outcome is not None and redemption_outcome["message"]:
+                    completion_message = (
+                        f"{redemption_outcome['message']}\n"
+                        f"{completion_message}"
+                    )
+                price_result = None
+                from orders.services import intake_is_complete
+
+                if intake_is_complete(draft.order):
+                    from quotes import services as quotes_services
+
+                    price_result = quotes_services.present_price_offer(
+                        customer, draft.reference
+                    )
                 result = {
                     "view": "intake_completed",
+                    "message": (
+                        f"{completion_message}\n\n{price_result['message']}"
+                        if price_result is not None
+                        else completion_message
+                    ),
                     "draft": {
                         "reference": draft.reference,
                         "offering": draft.offering,
@@ -664,18 +683,15 @@ def answer_intake(
                         },
                     },
                 }
+                if price_result is not None:
+                    result["price_offer"] = price_result["price_offer"]
+                    result["buttons"] = price_result["buttons"]
                 if redemption_outcome is not None:
-                    if redemption_outcome["message"]:
-                        completion_message = (
-                            f"{redemption_outcome['message']}\n"
-                            f"{completion_message}"
-                        )
                     result["redemption"] = {
                         key: value
                         for key, value in redemption_outcome.items()
                         if key != "idempotency_key"
                     }
-                result["message"] = completion_message
             else:
                 draft.current_step = next_step
                 draft.version += 1
