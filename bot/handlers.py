@@ -150,11 +150,12 @@ def _render(
                 "لطفاً نسخه به‌روز را باز کنید."
             )
         question = result.get("question")
-        if (
-            isinstance(question, dict)
-            and isinstance(question.get("prompt"), str)
-        ):
-            message = f"{message}\n{question['prompt']}"
+        if isinstance(question, dict):
+            terms = question.get("terms")
+            if isinstance(terms, str) and terms:
+                message = f"{message}\n{terms}"
+            if isinstance(question.get("prompt"), str):
+                message = f"{message}\n{question['prompt']}"
     else:
         message = result.get("message") or _DEFAULT_ERROR_MESSAGE
     rows: list[list[InlineKeyboardButton]] = []
