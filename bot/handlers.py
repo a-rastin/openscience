@@ -142,12 +142,14 @@ def _render(
         if not isinstance(reason, str):
             reason = None
         message = _ERROR_MESSAGES.get(reason, _DEFAULT_ERROR_MESSAGE)
-        if (
-            reason == "discount_code_rejected"
-            and isinstance(result.get("message"), str)
-            and result["message"]
-        ):
-            message = result["message"]
+        if reason == "discount_code_rejected":
+            redemption = result.get("redemption")
+            if (
+                isinstance(redemption, dict)
+                and isinstance(redemption.get("message"), str)
+                and redemption["message"]
+            ):
+                message = f"{message}\n{redemption['message']}"
         order = result.get("order")
         if (
             reason == "order_version_conflict"
