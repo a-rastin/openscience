@@ -254,3 +254,4 @@
 | `spec07-ticket01-test02` | Persian invitation and statistics menu labels route to Referrals views through the bot adapter |
 | `spec07-ticket01-test03` | Invitation and statistics views check membership each time and derive the Customer from the sender |
 | `spec07-ticket01-test04` | Statistics show invited Customers and earned Stars from Referrals after spending while isolating other Customers and logs |
+| `spec07-ticket02-test01` | Invitation attribution rejects reciprocal and transitive invitation cycles while preserving accepted invitations |
