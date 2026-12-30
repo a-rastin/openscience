@@ -196,3 +196,4 @@
 | `spec05-ticket03-test01` | A signed-in Manager issues a shop-wide 100-Star Discount Code without a deadline and reopens its terms |
 | `spec05-ticket03-test02` | Issuing a thesis-writing-only Discount Code displays its deadline in Tehran Solar Hijri time, persists UTC and survives deadline removal |
 | `spec05-ticket03-test03` | Multiple selected offerings are allowed and unknown offerings empty selected scopes duplicate codes and non-positive whole-Star amounts are rejected |
+| `spec05-ticket03-test04` | Unauthorized users cannot create or edit Discount Codes |
