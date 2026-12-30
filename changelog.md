@@ -13,6 +13,7 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 ### Added
 
 - **[wallet]** Customers have a Wallet with credit that is usable only at Open Science and cannot be withdrawn. The Wallet shows available and allocated Star amounts separately, records grants with their source, Customer, offering scope and time, keeps an append-only signed ledger, and ignores a repeated grant source. (`wallet/models.py`, `wallet/services.py`, `wallet/migrations/0001_initial.py`, `access/views.py`)
+- **[wallet]** Managers can add or deduct whole-Star Wallet credit from a Customer record with a required reason, correlation key and last-seen version. Adjustments run under a Customer lock, record signed ledger entries tied to grants, write a redacted Manager audit entry in the same transaction, replay identical retries once, reject conflicting or stale edits and keep credit grants, ledger entries and audit history read-only in the dashboard. (`wallet/services.py`, `wallet/admin.py`, `access/admin.py`, `audit/models.py`)
 
 ### Fixed
 
@@ -29,3 +30,4 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and vers
 - The PostgreSQL Vitest scenario verified that intake rejects a 256-character name and saves a 255-character correction. All 73 pytest tests passed. See the [Bug 03 progress record](dev/progress-tracker/spec-04-bug-03.md).
 - All 74 pytest tests passed, including the bot-to-Django regression for a proposal and its comments attachment. Django found no migration drift. See the [Bug 04 progress record](dev/progress-tracker/spec-04-bug-04.md).
 - Targeted Wallet Vitest scenarios passed (3 files / 3 tests) and targeted pytest scenarios passed (9 tests). See the [Ticket 01 progress record](dev/progress-tracker/spec-05-ticket-01.md).
+- Targeted Wallet Vitest scenarios passed (3 files / 3 tests) and targeted pytest scenarios passed (6 tests). See the [Ticket 02 progress record](dev/progress-tracker/spec-05-ticket-02.md).
