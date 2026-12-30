@@ -136,3 +136,4 @@
 | `spec04-ticket01-test03` | Wrong step and stale version return the current step while retry replay advances once and conflicts on changed input |
 | `spec04-ticket01-test04` | Intake actions require private chat and fresh membership while another Customer cannot read, answer or discard |
 | `spec04-ticket01-test05` | Explicit discard allows a fresh form, rejects late old answers and preserves a quoted Order and its obligations |
+| `spec04-ticket01-test06` | Persian shop starts intake and a plain Persian message saves the university answer |
