@@ -457,7 +457,12 @@ def _intake_action(customer, referenced, data):
 def _dispatch_update(data, sender_id, customer):
     require_private_chat(data.get("chat_type"))
     kind = data.get("kind")
-    if kind in {"successful_payment", "refund_request"}:
+    if kind == "successful_payment":
+        result = payments.handle_successful_payment(customer, dict(data))
+        if result is not None:
+            return Response(result)
+        return Response({"message": "درخواست شما دریافت شد."})
+    if kind == "refund_request":
         payments.record_event(customer, kind, dict(data))
         return Response({"message": "درخواست شما دریافت شد."})
     if kind == "pre_checkout_query":

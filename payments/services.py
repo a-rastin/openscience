@@ -6,10 +6,20 @@ from django.db.models import Q
 
 from access.models import Customer
 from orders.models import Order
+from orders.services import order_detail
 from outbox.clock import now as clock_now
-from payments.models import PaymentAttempt, PaymentEvent, PaymentObligation
+from payments.models import (
+    PaymentAttempt,
+    PaymentEvent,
+    PaymentObligation,
+    PaymentReceipt,
+)
 from quotes.models import Quote
-from wallet.services import release_installment_credit, reserve_installment_credit
+from wallet.services import (
+    release_installment_credit,
+    reserve_installment_credit,
+    spend_installment_credit,
+)
 
 PAYMENT_ATTEMPT_TTL = timedelta(minutes=30)
 
@@ -364,6 +374,131 @@ def _amount(payload):
     if isinstance(value, int) and not isinstance(value, bool):
         return value
     return None
+
+
+def _payer_matches(customer, payload):
+    payer_id = payload.get("payer_id")
+    if isinstance(payer_id, bool) or (
+        payer_id is not None and payer_id != customer.telegram_id
+    ):
+        return False
+    payer = payload.get("from")
+    if isinstance(payer, dict):
+        source_id = payer.get("id")
+        if source_id is not None and source_id != customer.telegram_id:
+            return False
+    return True
+
+
+def _order_detail_for_attempt(customer, attempt):
+    obligation = (
+        PaymentObligation.objects.select_related("quote")
+        .filter(pk=attempt.obligation_id)
+        .first()
+    )
+    if obligation is None:
+        return None
+    order = Order.objects.filter(
+        pk=obligation.quote.order_id, customer=customer
+    ).first()
+    if order is None:
+        return None
+    return order_detail(customer, order.reference)
+
+
+def _settle_deposit_locked(
+    customer, attempt, obligation, *, receipt_payload=None
+):
+    spend_installment_credit(
+        customer,
+        attempt.reference,
+        retry_key=f"deposit-settlement:{attempt.pk}",
+    )
+    if receipt_payload is not None:
+        PaymentReceipt.objects.create(
+            customer=customer,
+            obligation=obligation,
+            attempt=attempt,
+            purpose=attempt.purpose,
+            currency=attempt.currency,
+            amount=attempt.external_amount,
+            invoice_payload=attempt.invoice_payload,
+            telegram_payment_charge_id=_text(
+                receipt_payload, "telegram_payment_charge_id"
+            ),
+            provider_payment_charge_id=_text(
+                receipt_payload, "provider_payment_charge_id"
+            ),
+            evidence=receipt_payload,
+        )
+    obligation.status = "paid"
+    obligation.save(update_fields=["status"])
+    attempt.status = "settled"
+    attempt.save(update_fields=["status", "updated_at"])
+    order = Order.objects.select_for_update().get(
+        pk=obligation.quote.order_id
+    )
+    order.state = "awaiting_review"
+    order.save(update_fields=["state"])
+    if customer.first_deposit_settled_at is None:
+        customer.first_deposit_settled_at = clock_now()
+        customer.save(update_fields=["first_deposit_settled_at"])
+    return order_detail(customer, order.reference)
+
+
+def handle_successful_payment(customer, evidence):
+    payload = dict(evidence)
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        record_event(locked, "successful_payment", payload)
+        charge_id = _text(payload, "telegram_payment_charge_id")
+        if not charge_id.strip():
+            return None
+        existing = (
+            PaymentReceipt.objects.select_for_update()
+            .filter(telegram_payment_charge_id=charge_id)
+            .first()
+        )
+        if existing is not None:
+            if existing.customer_id != locked.pk:
+                return None
+            return _order_detail_for_attempt(locked, existing.attempt)
+        invoice_payload = _text(payload, "invoice_payload")
+        if not invoice_payload:
+            return None
+        attempt = (
+            PaymentAttempt.objects.select_for_update()
+            .filter(invoice_payload=invoice_payload)
+            .first()
+        )
+        if (
+            attempt is None
+            or attempt.customer_id != locked.pk
+            or attempt.purpose != "deposit"
+        ):
+            return None
+        if not _payer_matches(locked, payload):
+            return None
+        if attempt.approved_at is None or attempt.external_amount <= 0:
+            return None
+        currency = _text(payload, "currency")
+        amount = _amount(payload)
+        if currency != "XTR" or currency != attempt.currency:
+            return None
+        if amount != attempt.external_amount:
+            return None
+        obligation = PaymentObligation.objects.select_for_update().get(
+            pk=attempt.obligation_id
+        )
+        if obligation.status != "unpaid":
+            if attempt.status == "settled":
+                return _order_detail_for_attempt(locked, attempt)
+            return None
+        if attempt.status != "active":
+            return None
+        return _settle_deposit_locked(
+            locked, attempt, obligation, receipt_payload=payload
+        )
 
 
 def record_event(customer, kind, evidence):

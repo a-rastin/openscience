@@ -112,6 +112,49 @@ class PaymentAttempt(models.Model):
         ]
 
 
+class PaymentReceipt(models.Model):
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.PROTECT,
+        related_name="payment_receipts",
+    )
+    obligation = models.ForeignKey(
+        PaymentObligation,
+        on_delete=models.PROTECT,
+        related_name="receipts",
+        null=True,
+        blank=True,
+    )
+    attempt = models.OneToOneField(
+        PaymentAttempt,
+        on_delete=models.PROTECT,
+        related_name="receipt",
+    )
+    purpose = models.CharField(max_length=32)
+    currency = models.CharField(max_length=8, default="XTR")
+    amount = models.PositiveIntegerField()
+    invoice_payload = models.CharField(max_length=255)
+    telegram_payment_charge_id = models.CharField(max_length=255, unique=True)
+    provider_payment_charge_id = models.CharField(
+        max_length=255, blank=True, default=""
+    )
+    evidence = models.JSONField()
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0),
+                name="payment_receipt_amount_positive",
+            ),
+            models.UniqueConstraint(
+                fields=["obligation"],
+                condition=models.Q(obligation__isnull=False),
+                name="one_payment_receipt_per_obligation",
+            ),
+        ]
+
+
 class PaymentEvent(models.Model):
     customer = models.ForeignKey("access.Customer", on_delete=models.CASCADE)
     kind = models.CharField(max_length=32)
