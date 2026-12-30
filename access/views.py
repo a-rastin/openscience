@@ -17,6 +17,8 @@ from access.models import Configuration, MutationRetry, OrderHistoryCursor
 from catalog.models import Offering
 from catalog.services import prices_view
 from orders.intake import (
+    DiscountCodeRejected,
+    DiscountRedemptionUncertain,
     IntakeInProgress,
     IntakeNotFound,
     IntakeRetryConflict,
@@ -363,6 +365,26 @@ def _intake_response(operation):
         )
     except InvalidAnswer as exc:
         return _intake_state_error(exc.state, "invalid_answer")
+    except DiscountCodeRejected as exc:
+        return Response(
+            {
+                **exc.state,
+                "reason": "discount_code_rejected",
+                "action": "resume_intake",
+                "redemption": exc.redemption,
+            },
+            status=400,
+        )
+    except DiscountRedemptionUncertain as exc:
+        return Response(
+            {
+                **exc.state,
+                "reason": "discount_redemption_uncertain",
+                "action": "retry_with_same_request",
+            },
+            status=503,
+            headers={"X-Telegram-Update-Status": "failed"},
+        )
     except IntakeStale as exc:
         return _intake_state_error(exc.state, "intake_version_conflict")
     except IntakeStepMismatch as exc:
@@ -683,12 +705,22 @@ def _dispatch_update(data, sender_id, customer):
             return _menu_response()
         if text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
+        candidate_retry_key = data.get("retry_key")
+        has_active_intake = IntakeDraft.objects.filter(
+            customer=customer, status="active"
+        ).exists()
+        has_intake_replay = (
+            isinstance(candidate_retry_key, str)
+            and MutationRetry.objects.filter(
+                customer=customer,
+                action="intake_answer",
+                retry_key=candidate_retry_key,
+            ).exists()
+        )
         if (
             not text.startswith("/")
             and (text or data.get("file_reference") or data.get("document_reference"))
-            and IntakeDraft.objects.filter(
-                customer=customer, status="active"
-            ).exists()
+            and (has_active_intake or has_intake_replay)
         ):
             retry_key = _require_retry_key(data)
             file_reference = data.get("file_reference") or data.get(

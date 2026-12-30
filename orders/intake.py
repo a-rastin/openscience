@@ -188,6 +188,17 @@ class InvalidAnswer(Exception):
         self.state = state
 
 
+class DiscountCodeRejected(Exception):
+    def __init__(self, state, redemption):
+        self.state = state
+        self.redemption = redemption
+
+
+class DiscountRedemptionUncertain(Exception):
+    def __init__(self, state):
+        self.state = state
+
+
 class IntakeStale(Exception):
     def __init__(self, state):
         self.state = state
@@ -555,25 +566,41 @@ def answer_intake(
             except ValueError:
                 raise InvalidAnswer(intake_view(draft)) from None
             redemption_outcome = None
-            if step == "discount_code" and value:
-                idempotency_key = (
-                    f"intake:{draft.reference}:"
-                    f"{hashlib.sha256(value.encode()).hexdigest()[:32]}"
-                )
-                outcome = redemption.redeem_discount_code(
-                    customer, value, idempotency_key=idempotency_key
-                )
-                if outcome.status != "confirmed":
-                    raise InvalidAnswer(intake_view(draft))
-                redemption_outcome = {
-                    "idempotency_key": idempotency_key,
-                    "status": "confirmed",
-                    "code": value,
-                    "credit": outcome.credit,
-                    "message": outcome.message,
-                }
-                draft.discount_redemption = redemption_outcome
-                draft.save(update_fields=["discount_redemption"])
+            if step == "discount_code":
+                stored = draft.discount_redemption
+                if stored and stored.get("status") == "confirmed":
+                    redemption_outcome = stored
+                elif value:
+                    idempotency_key = (
+                        f"intake:{draft.reference}:"
+                        f"{hashlib.sha256(value.encode()).hexdigest()[:32]}"
+                    )
+                    outcome = redemption.redeem_discount_code(
+                        customer, value, idempotency_key=idempotency_key
+                    )
+                    if outcome.status == "rejected":
+                        raise DiscountCodeRejected(
+                            intake_view(draft),
+                            {
+                                "status": "rejected",
+                                "code": value,
+                                "credit": outcome.credit,
+                                "message": outcome.message,
+                            },
+                        )
+                    if outcome.status != "confirmed":
+                        raise DiscountRedemptionUncertain(
+                            intake_view(draft)
+                        )
+                    redemption_outcome = {
+                        "idempotency_key": idempotency_key,
+                        "status": "confirmed",
+                        "code": value,
+                        "credit": outcome.credit,
+                        "message": outcome.message,
+                    }
+                    draft.discount_redemption = redemption_outcome
+                    draft.save(update_fields=["discount_redemption"])
             if step == "comments":
                 for field, part in value.items():
                     IntakeAnswer.objects.update_or_create(
@@ -751,7 +778,19 @@ def answer_active_intake(
         customer=customer, status="active"
     ).first()
     if draft is None:
-        return None
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="intake_answer",
+            retry_key=retry_key,
+        ).first()
+        if existing is None:
+            return None
+        if (
+            existing.input.get("answer") != text
+            or existing.input.get("file_reference") != file_reference
+        ):
+            raise IntakeRetryConflict()
+        return existing.result
     return answer_intake(
         customer,
         draft.reference,
