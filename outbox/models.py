@@ -46,6 +46,7 @@ class OutboxWork(models.Model):
 class RefundPortion(models.Model):
     STATUSES = (
         ("pending", "Pending"),
+        ("in_flight", "In flight"),
         ("completed", "Completed"),
         ("uncertain", "Uncertain"),
         ("failed", "Failed"),

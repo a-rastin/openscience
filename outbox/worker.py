@@ -254,6 +254,26 @@ def _prepare_action(work, telegram):
     )
 
 
+def _mark_portion_in_flight(work_id, *, token, portion_key):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return None
+        portion = RefundPortion.objects.select_for_update().get(
+            work=work, portion_key=portion_key
+        )
+        if portion.status == "completed":
+            return None
+        portion.status = "in_flight"
+        portion.evidence = {"state": "in_flight"}
+        portion.save(update_fields=["status", "evidence", "updated_at"])
+        return work
+
+
 def _mark_portion_completed(work_id, *, token, portion_key, response):
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
@@ -301,6 +321,13 @@ def _process_refund(work, *, token, telegram, now):
         return complete_work(work.id, token=token, now=now)
     last_response = None
     for portion in pending:
+        if (
+            _mark_portion_in_flight(
+                work.id, token=token, portion_key=portion.portion_key
+            )
+            is None
+        ):
+            return OutboxWork.objects.get(pk=work.id)
         try:
             last_response = telegram.refund_stars(
                 telegram_id, portion.telegram_payment_charge_id
