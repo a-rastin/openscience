@@ -473,7 +473,10 @@ test("All six offerings complete through the bot with every branch showing curre
 
     const stored = await client.query(
       `SELECT count(*)::int AS completed,
-              (SELECT count(*)::int FROM quotes_quote) AS quotes
+              (SELECT count(*)::int FROM quotes_quote q
+               JOIN orders_order o ON o.id = q.order_id
+               JOIN access_customer c ON c.id = o.customer_id
+               WHERE c.telegram_id = $1) AS quotes
        FROM orders_intakedraft
        WHERE customer_id = (
          SELECT id FROM access_customer WHERE telegram_id = $1
