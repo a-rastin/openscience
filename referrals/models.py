@@ -22,6 +22,20 @@ class Reward(models.Model):
         "access.Customer", on_delete=models.CASCADE, related_name="referral_rewards"
     )
     order = models.OneToOneField("orders.Order", on_delete=models.CASCADE)
+    obligation = models.ForeignKey(
+        "payments.PaymentObligation",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="referral_rewards",
+    )
+    grant = models.OneToOneField(
+        "wallet.WalletGrant",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="referral_reward",
+    )
     credits = models.IntegerField()
     created_at = models.DateTimeField(auto_now_add=True)
 

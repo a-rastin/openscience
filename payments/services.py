@@ -19,7 +19,10 @@ from payments.models import (
     PaymentReconciliationCase,
 )
 from quotes.models import Quote
-from referrals.services import close_invitation_eligibility
+from referrals.services import (
+    close_invitation_eligibility,
+    record_final_payment_reward,
+)
 from wallet.models import WalletTopUpPrompt
 from wallet.services import (
     grant_credit,
@@ -790,6 +793,7 @@ def _settle_final_payment_locked(
     )
     order.state = "paid_awaiting_delivery"
     order.save(update_fields=["state"])
+    record_final_payment_reward(order, obligation)
     payload = {
         "order_reference": order.reference,
         "telegram_id": customer.telegram_id,

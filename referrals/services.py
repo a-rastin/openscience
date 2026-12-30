@@ -7,6 +7,9 @@ from django.utils import timezone
 
 from access.models import Customer
 from referrals.models import Invitation, InvitationLink, Reward
+from wallet.services import grant_credit
+
+REFERRAL_REWARD_CREDITS = 100
 
 
 def invitation_link(customer):
@@ -51,6 +54,32 @@ def close_invitation_eligibility(customer, at=None):
             locked.first_deposit_settled_at = at or timezone.now()
             locked.save(update_fields=["first_deposit_settled_at"])
         return locked.first_deposit_settled_at
+
+
+def record_final_payment_reward(order, obligation):
+    invitation = (
+        Invitation.objects.select_related("inviter")
+        .filter(invited_id=order.customer_id)
+        .first()
+    )
+    if invitation is None:
+        return None
+    existing = Reward.objects.filter(order=order).first()
+    if existing is not None:
+        return existing
+    grant = grant_credit(
+        invitation.inviter,
+        REFERRAL_REWARD_CREDITS,
+        source_reference=f"referral-reward:{order.reference}",
+        offering_scope=[],
+    )
+    return Reward.objects.create(
+        inviter=invitation.inviter,
+        order=order,
+        obligation=obligation,
+        grant=grant,
+        credits=REFERRAL_REWARD_CREDITS,
+    )
 
 
 def attribute_invitation(token, invited_customer):
