@@ -231,3 +231,4 @@
 | `spec06-ticket02-test01` | A matching Telegram success after membership lapses settles the Deposit once and moves the Order to awaiting review |
 | `spec06-ticket02-test02` | Only a verified payer, approved payload, XTR amount and charge ID settle while original funding and evidence stay preserved |
 | `spec06-ticket02-test03` | Racing and replaying matching successes settles once while a failed settlement transaction leaves a retryable reservation |
+| `spec06-ticket02-test04` | A fully credit-funded Deposit settles directly with one spend and no invoice or charge receipt across retries |
