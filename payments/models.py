@@ -1,4 +1,34 @@
 from django.db import models
+from django.db.models.functions import Now
+from django.utils import timezone
+
+
+class PaymentObligation(models.Model):
+    quote = models.ForeignKey(
+        "quotes.Quote", on_delete=models.PROTECT, related_name="obligations"
+    )
+    kind = models.CharField(max_length=32)
+    amount = models.PositiveIntegerField()
+    status = models.CharField(
+        max_length=32, default="unpaid", db_default="unpaid"
+    )
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["quote", "kind"],
+                name="unique_obligation_per_quote_kind",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(kind__in=["deposit", "final_payment"]),
+                name="payment_obligation_kind_valid",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(amount__gt=0),
+                name="payment_obligation_amount_positive",
+            ),
+        ]
 
 
 class PaymentEvent(models.Model):

@@ -6,7 +6,8 @@ from access.models import MutationRetry
 from catalog.models import Offering, Rate
 from orders.models import Order
 from orders.services import intake_is_complete
-from quotes.models import PriceOffer
+from payments.models import PaymentObligation
+from quotes.models import PriceOffer, Quote
 
 
 class IntakeIncomplete(Exception):
@@ -175,7 +176,66 @@ def select_price_offer(
                         pending_work_ids=[],
                     )
                 return result
-            return {"message": "درخواست شما دریافت شد."}
+            if choice == "standard":
+                option_label = "عادی"
+                total = offer.standard_total
+                duration = offer.standard_days
+            else:
+                option_label = "فوری"
+                total = offer.rush_total
+                duration = offer.rush_days
+            deposit = (total + 1) // 2
+            final_payment = total - deposit
+            quote = Quote.objects.create(
+                order=order,
+                option=choice,
+                total=total,
+                duration=duration,
+            )
+            PaymentObligation.objects.create(
+                quote=quote,
+                kind="deposit",
+                amount=deposit,
+            )
+            PaymentObligation.objects.create(
+                quote=quote,
+                kind="final_payment",
+                amount=final_payment,
+            )
+            order.state = "awaiting_deposit"
+            order.save(update_fields=["state"])
+            result = {
+                "view": "quote",
+                "message": "\n".join(
+                    [
+                        "قیمت قطعی سفارش ثبت شد.",
+                        f"گزینه: {option_label}",
+                        f"مبلغ قطعی: {total} استار",
+                        f"مدت تحویل: {duration} روز",
+                        f"پیش‌پرداخت: {deposit} استار",
+                        f"تسویه‌حساب: {final_payment} استار",
+                    ]
+                ),
+                "quote": {
+                    "order_reference": order.reference,
+                    "option": choice,
+                    "total": total,
+                    "duration": duration,
+                    "deposit": deposit,
+                    "final_payment": final_payment,
+                },
+            }
+            if retry_key is not None:
+                MutationRetry.objects.create(
+                    customer=customer,
+                    action="select_price_offer",
+                    retry_key=retry_key,
+                    input=mutation_input,
+                    result=result,
+                    result_status=200,
+                    pending_work_ids=[],
+                )
+            return result
     except IntegrityError:
         if retry_key is None:
             raise
