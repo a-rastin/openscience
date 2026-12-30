@@ -199,3 +199,4 @@
 | `spec05-ticket03-test04` | Unauthorized users cannot create or edit Discount Codes |
 | `spec05-ticket03-test05` | An authorized edit retains the Discount Code identity and a stale edit is rejected with the current terms |
 | `spec05-ticket03-test06` | Discount Code issuance and edits commit redacted Manager audit entries |
+| `spec05-ticket03-test07` | A failed audit write rolls back Discount Code issuance and edits without partial terms |
