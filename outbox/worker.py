@@ -390,7 +390,9 @@ def _mark_portion_completed(work_id, *, token, portion_key, response):
         return work
 
 
-def _mark_wallet_portion_completed(work_id, *, token, portion_key, evidence):
+def _complete_wallet_portion(work_id, *, token, portion_key):
+    from wallet.services import reverse_allocation_credit
+
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         if (
@@ -399,11 +401,30 @@ def _mark_wallet_portion_completed(work_id, *, token, portion_key, evidence):
             or work.claim_token != token
         ):
             return None
-        portion = RefundPortion.objects.select_for_update().get(
-            work=work, portion_key=portion_key
+        portion = (
+            RefundPortion.objects.select_for_update()
+            .select_related("wallet_allocation__grant__customer")
+            .get(work=work, portion_key=portion_key)
+        )
+        if portion.status == "completed":
+            return work
+        allocation = portion.wallet_allocation
+        if allocation is None:
+            raise ValueError("invalid wallet refund portion")
+        reversal = reverse_allocation_credit(
+            allocation.grant.customer,
+            allocation.pk,
+            retry_key=f"refund:{work.id}:{portion.portion_key}",
         )
         portion.status = "completed"
-        portion.evidence = evidence
+        portion.evidence = {
+            "state": "succeeded",
+            "source": "wallet_allocation",
+            "wallet_allocation_id": allocation.pk,
+            "grant_id": allocation.grant_id,
+            "amount": allocation.amount,
+            "ledger_entry_id": reversal.ledger_entry_id,
+        }
         portion.save(update_fields=["status", "evidence", "updated_at"])
         return work
 
@@ -424,8 +445,6 @@ def _refund_outcome(portions, *, response=None):
 
 
 def _process_refund(work, *, token, telegram, now):
-    from wallet.services import reverse_allocation_credit
-
     payload = work.payload if isinstance(work.payload, dict) else {}
     telegram_id = payload.get("telegram_id") or payload.get("user_id")
     portions = ensure_refund_portions(work)
@@ -441,30 +460,22 @@ def _process_refund(work, *, token, telegram, now):
         and portion.wallet_allocation_id is not None
     ]
     for portion in wallet_pending:
-        allocation = portion.wallet_allocation
-        customer = allocation.grant.customer
-        reversal = reverse_allocation_credit(
-            customer,
-            allocation.pk,
-            retry_key=f"refund:{work.id}:{portion.portion_key}",
-        )
-        evidence = {
-            "state": "succeeded",
-            "source": "wallet_allocation",
-            "wallet_allocation_id": allocation.pk,
-            "grant_id": allocation.grant_id,
-            "amount": allocation.amount,
-            "ledger_entry_id": reversal.ledger_entry_id,
-        }
-        if (
-            _mark_wallet_portion_completed(
+        try:
+            completed = _complete_wallet_portion(
                 work.id,
                 token=token,
                 portion_key=portion.portion_key,
-                evidence=evidence,
             )
-            is None
-        ):
+        except Exception:
+            _record_retry(
+                work.id,
+                token=token,
+                now=now,
+                retry_after=0,
+                reason="wallet_reversal_failed",
+            )
+            raise
+        if completed is None:
             return OutboxWork.objects.get(pk=work.id)
     portions = list(
         RefundPortion.objects.filter(work_id=work.id).order_by("id")
