@@ -204,6 +204,11 @@ export default async function setup(): Promise<() => Promise<void>> {
   }> = [];
   const telegramStarTransactions: Array<Record<string, unknown>> = [];
   let telegramStarTransactionCalls = 0;
+  const telegramDeletedMessages: Array<{
+    chatId: string;
+    messageId: number;
+  }> = [];
+  let telegramDeleteMode = "success";
   const celeryQueue: Array<Record<string, unknown>> = [];
   let queueUnavailable = false;
   let telegramSendDelayMs = 0;
@@ -310,6 +315,8 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramRefunds.length = 0;
             telegramStarTransactions.length = 0;
             telegramStarTransactionCalls = 0;
+            telegramDeletedMessages.length = 0;
+            telegramDeleteMode = "success";
             celeryQueue.length = 0;
             queueUnavailable = false;
             telegramSendDelayMs = 0;
@@ -335,6 +342,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               refunds: telegramRefunds,
               starTransactionCalls: telegramStarTransactionCalls,
               starTransactionsInFlight: telegramStarTransactionsInFlight,
+              deletedMessages: telegramDeletedMessages,
               queue: celeryQueue,
               inFlight: telegramInFlight,
             });
@@ -364,6 +372,9 @@ export default async function setup(): Promise<() => Promise<void>> {
           const payload = await readRequestBody(request);
           if (typeof payload.sendDelayMs === "number") {
             telegramSendDelayMs = payload.sendDelayMs;
+          }
+          if (typeof payload.deleteMode === "string") {
+            telegramDeleteMode = payload.deleteMode;
           }
           if (Array.isArray(payload.sequence)) {
             telegramSequence = payload.sequence.map((value) => String(value));
@@ -583,6 +594,35 @@ export default async function setup(): Promise<() => Promise<void>> {
           } finally {
             telegramInFlight -= 1;
           }
+          return;
+        }
+        if (url.pathname.endsWith("/deleteMessage")) {
+          const body =
+            request.method === "POST" ? await readRequestBody(request) : {};
+          if (telegramDeleteMode === "timeout") {
+            request.socket.destroy();
+            return;
+          }
+          if (telegramDeleteMode === "denied") {
+            send(400, {
+              ok: false,
+              error_code: 400,
+              description: "Bad Request: message can't be deleted",
+            });
+            return;
+          }
+          if (telegramDeleteMode === "server_error") {
+            send(500, {
+              ok: false,
+              error_code: 500,
+              description: "Internal Server Error",
+            });
+            return;
+          }
+          const chatId = String(body.chat_id ?? "");
+          const messageId = Number(body.message_id ?? 0);
+          telegramDeletedMessages.push({ chatId, messageId });
+          send(200, { ok: true, result: true });
           return;
         }
         if (url.pathname.endsWith("/getStarTransactions")) {

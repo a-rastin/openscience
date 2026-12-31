@@ -343,3 +343,4 @@
 | `spec09-ticket06-test06` | Uncertain attempts, replay refusal, controlled resend authorization and audit, and repeated release checks work at the Django seam |
 | `spec09-ticket07-test01` | Repeated retention reviews keep retained versions accessible past the free Revision month and show channel copy status |
 | `spec09-ticket07-test02` | Authorized deletion atomically records deletion, blocks access, cancels queued work and audits redacted while unrelated documents stay accessible |
+| `spec09-ticket07-test03` | Deletion blocks leased release and queued mirror workers, denied retrieval and resend, and tracks an in-flight channel copy for removal |
