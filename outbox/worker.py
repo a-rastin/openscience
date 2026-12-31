@@ -286,8 +286,11 @@ def _record_retry(
                 work=work, portion_key=portion_key
             )
             if portion.status != "completed":
-                portion.status = "failed"
-                portion.evidence = {"state": "failed", "reason": reason}
+                portion.status = "pending"
+                portion.evidence = {
+                    "state": "pending_retry",
+                    "reason": reason,
+                }
                 portion.save(
                     update_fields=["status", "evidence", "updated_at"]
                 )

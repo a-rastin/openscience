@@ -156,8 +156,11 @@ def test_mixed_deposit_wallet_work_restores_only_wallet_and_leaves_external_pend
         "ledger_entry_id": reversal.pk,
     }
     receipt_portion = portions[None]
-    assert receipt_portion.status == "failed"
-    assert receipt_portion.evidence["reason"] == "telegram_server_error"
+    assert receipt_portion.status == "pending"
+    assert receipt_portion.evidence == {
+        "state": "pending_retry",
+        "reason": "telegram_server_error",
+    }
     assert wallet_balance(customer) == WalletBalance(
         available=100, allocated=0
     )
@@ -177,7 +180,7 @@ def test_mixed_deposit_wallet_work_restores_only_wallet_and_leaves_external_pend
     admin_display = OutboxWorkAdmin(OutboxWork, None).refund_progress_display(work)
     rendered = str(admin_display)
     assert "restored" in rendered
-    assert "failed" in rendered
+    assert "pending" in rendered
     assert "100" in rendered
     assert "325" in rendered
     assert f"ledger_entry_id={reversal.pk}" in rendered

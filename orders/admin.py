@@ -113,10 +113,18 @@ class OrderReviewAdmin(ModelAdmin):
         progress = get_refund_progress(obj.reference)
         if not progress["portions"]:
             return "No refund recorded"
-        lines = [
+        summary = (
             f"{progress['completed']} of {progress['total']} Stars "
             f"completed; {progress['remaining']} Stars remaining"
-        ]
+        )
+        work = progress["work"]
+        if work is not None and work.attempt_count:
+            summary += (
+                f" · status {work.status} · attempts {work.attempt_count}"
+            )
+            if work.failure_reason:
+                summary += f" · {work.failure_reason}"
+        lines = [summary]
         for portion in progress["portions"]:
             if portion.status == "completed" and portion.wallet_allocation_id:
                 status = "restored"
