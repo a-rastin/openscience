@@ -79,6 +79,57 @@ class DeliverySend(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
+class DeliveryAttempt(models.Model):
+    KINDS = (
+        ("initial", "Initial"),
+        ("resend", "Controlled resend"),
+        ("redelivery", "Redelivery"),
+    )
+    STATUSES = (
+        ("in_flight", "In flight"),
+        ("uncertain", "Uncertain"),
+        ("confirmed", "Confirmed"),
+        ("failed", "Failed"),
+    )
+
+    order = models.ForeignKey(
+        Order, on_delete=models.CASCADE, related_name="delivery_attempts"
+    )
+    file_reference = models.ForeignKey(
+        FileReference,
+        on_delete=models.CASCADE,
+        related_name="delivery_attempts",
+    )
+    work = models.ForeignKey(
+        "outbox.OutboxWork",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="delivery_attempts",
+    )
+    source_attempt = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resend_attempts",
+    )
+    kind = models.CharField(max_length=16, choices=KINDS, default="initial")
+    version = models.PositiveIntegerField()
+    recipient_telegram_id = models.BigIntegerField()
+    status = models.CharField(
+        max_length=16, choices=STATUSES, default="in_flight"
+    )
+    message_id = models.BigIntegerField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    failure_reason = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
+    outcome = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
 class DocumentMirror(models.Model):
     file_reference = models.OneToOneField(
         FileReference,

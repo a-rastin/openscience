@@ -13,6 +13,7 @@ from access.membership import (
 )
 from orders.models import (
     DELIVERY_ARCHIVE_PURPOSES,
+    DeliveryAttempt,
     DeliverySend,
     FileReference,
     Order,
@@ -21,6 +22,7 @@ from outbox.models import OutboxWork
 from outbox.telegram import TelegramAdapter, TelegramError
 
 DELIVERY_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
+UNRESOLVED_ATTEMPT_STATUSES = ("in_flight", "uncertain")
 
 
 class DeliveryRejected(Exception):
@@ -48,7 +50,7 @@ class DeliveryMembershipUnavailable(Exception):
 
 
 class DeliveryUncertain(Exception):
-    def __init__(self, reason="telegram_invalid_response"):
+    def __init__(self, reason="telegram_outcome_uncertain"):
         super().__init__(reason)
         self.reason = reason
 
@@ -166,6 +168,176 @@ def _final_payment_paid(order):
     ).exists()
 
 
+def _validate_release_locked(
+    order, document_reference, target_version, recipient_telegram_id=None
+):
+    if order.version != target_version:
+        raise DeliveryRejected("target_version_changed")
+    if order.state not in DELIVERY_ELIGIBLE_STATES:
+        raise DeliveryRejected("release_ineligible")
+    if not _final_payment_paid(order):
+        raise DeliveryRejected("release_ineligible")
+    if recipient_telegram_id is not None and (
+        isinstance(recipient_telegram_id, bool)
+        or not isinstance(recipient_telegram_id, int)
+        or recipient_telegram_id != order.customer.telegram_id
+    ):
+        raise DeliveryRejected("release_ineligible")
+    document = FileReference.objects.filter(
+        order=order, reference=document_reference
+    ).first()
+    if document is None:
+        if FileReference.objects.filter(
+            reference=document_reference
+        ).exists():
+            raise DeliveryRejected("release_ineligible")
+        raise DeliveryDeferred("release_archive_unavailable")
+    if not document.available:
+        raise DeliveryDeferred("release_archive_unavailable")
+    if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
+        raise DeliveryRejected("release_ineligible")
+    if document.version != target_version:
+        raise DeliveryRejected("target_version_changed")
+    try:
+        content = _load_verified_bytes(document)
+    except _Unavailable:
+        raise DeliveryRejected("release_archive_unavailable") from None
+    return document, content
+
+
+def unresolved_attempts(*, order, document=None, version=None):
+    from django.db.models import Exists, OuterRef
+
+    active_child = DeliveryAttempt.objects.filter(
+        source_attempt=OuterRef("pk"),
+        status__in=["in_flight", "uncertain", "confirmed"],
+    )
+    attempts = (
+        DeliveryAttempt.objects.filter(
+            order=order, status__in=UNRESOLVED_ATTEMPT_STATUSES
+        )
+        .exclude(Exists(active_child))
+        .order_by("id")
+    )
+    if document is not None:
+        attempts = attempts.filter(file_reference=document)
+    if version is not None:
+        attempts = attempts.filter(version=version)
+    return attempts
+
+
+def _mark_attempt(attempt, *, status, reason="", outcome):
+    attempt.status = status
+    attempt.failure_reason = reason
+    attempt.outcome = outcome
+    attempt.save(update_fields=["status", "failure_reason", "outcome", "updated_at"])
+
+
+def _send_attempt(
+    *,
+    order,
+    document,
+    content,
+    work,
+    version,
+    recipient,
+    kind,
+    source_attempt,
+    telegram,
+):
+    attempt = DeliveryAttempt.objects.create(
+        order=order,
+        file_reference=document,
+        work=work,
+        source_attempt=source_attempt,
+        kind=kind,
+        version=version,
+        recipient_telegram_id=recipient,
+        status="in_flight",
+        outcome={"state": "in_flight"},
+    )
+    failure = None
+    send = None
+    response = None
+    try:
+        response = telegram.send_document_bytes(
+            recipient, f"{order.reference}.zip", content
+        )
+    except TelegramError as error:
+        if error.ambiguous:
+            reason = error.reason or "telegram_outcome_uncertain"
+            _mark_attempt(
+                attempt,
+                status="uncertain",
+                reason=reason,
+                outcome={"state": "uncertain", "reason": reason},
+            )
+            failure = DeliveryUncertain(reason)
+        else:
+            reason = error.reason or "telegram_failure"
+            _mark_attempt(
+                attempt,
+                status="failed",
+                reason=reason,
+                outcome={"state": "failed", "reason": reason},
+            )
+            failure = error
+    except Exception:
+        reason = "telegram_outcome_uncertain"
+        _mark_attempt(
+            attempt,
+            status="uncertain",
+            reason=reason,
+            outcome={"state": "uncertain", "reason": reason},
+        )
+        failure = DeliveryUncertain(reason)
+    else:
+        message_id = _extract_message_id(response)
+        sent_at = _extract_timestamp(response)
+        if message_id is None or sent_at is None:
+            reason = "telegram_invalid_response"
+            _mark_attempt(
+                attempt,
+                status="uncertain",
+                reason=reason,
+                outcome={"state": "uncertain", "reason": reason},
+            )
+            failure = DeliveryUncertain(reason)
+        else:
+            attempt.status = "confirmed"
+            attempt.message_id = message_id
+            attempt.sent_at = sent_at
+            attempt.failure_reason = ""
+            attempt.outcome = {
+                "state": "confirmed",
+                "message_id": message_id,
+                "sent_at": sent_at.isoformat(),
+            }
+            attempt.save(
+                update_fields=[
+                    "status",
+                    "message_id",
+                    "sent_at",
+                    "failure_reason",
+                    "outcome",
+                    "updated_at",
+                ]
+            )
+            send = DeliverySend.objects.create(
+                order=order,
+                file_reference=document,
+                work=work,
+                version=document.version,
+                recipient_telegram_id=recipient,
+                message_id=message_id,
+                sent_at=sent_at,
+            )
+            if order.state == "paid_awaiting_delivery":
+                order.state = "delivered"
+                order.save(update_fields=["state"])
+    return attempt, send, response, failure
+
+
 def deliver_order_archive(
     *,
     order_reference,
@@ -176,7 +348,11 @@ def deliver_order_archive(
     telegram,
     now=None,
     membership_check=None,
+    kind="initial",
+    source_attempt=None,
 ):
+    error = None
+    result = None
     with transaction.atomic():
         order = (
             Order.objects.select_for_update()
@@ -186,7 +362,7 @@ def deliver_order_archive(
         )
         if order is None:
             raise DeliveryRejected("target_version_changed")
-        if work is not None:
+        if work is not None and source_attempt is None:
             existing = (
                 DeliverySend.objects.filter(work=work)
                 .order_by("id")
@@ -196,66 +372,63 @@ def deliver_order_archive(
                 return DeliveryResult(
                     existing, _synthetic_response(existing), True
                 )
-        if order.version != target_version:
-            raise DeliveryRejected("target_version_changed")
-        if order.state not in DELIVERY_ELIGIBLE_STATES:
-            raise DeliveryRejected("release_ineligible")
-        if not _final_payment_paid(order):
-            raise DeliveryRejected("release_ineligible")
-        if recipient_telegram_id is not None and (
-            isinstance(recipient_telegram_id, bool)
-            or not isinstance(recipient_telegram_id, int)
-            or recipient_telegram_id != order.customer.telegram_id
-        ):
-            raise DeliveryRejected("release_ineligible")
-        document = FileReference.objects.filter(
-            order=order, reference=document_reference
-        ).first()
-        if document is None:
-            if FileReference.objects.filter(
-                reference=document_reference
-            ).exists():
-                raise DeliveryRejected("release_ineligible")
-            raise DeliveryDeferred("release_archive_unavailable")
-        if not document.available:
-            raise DeliveryDeferred("release_archive_unavailable")
-        if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
-            raise DeliveryRejected("release_ineligible")
-        if document.version != target_version:
-            raise DeliveryRejected("target_version_changed")
-        try:
-            content = _load_verified_bytes(document)
-        except _Unavailable:
-            raise DeliveryRejected("release_archive_unavailable") from None
-        checker = membership_check or require_channel_membership
-        try:
-            checker(order.customer.telegram_id)
-        except ChannelMembershipRequired:
-            raise DeliveryWaitingForMembership() from None
-        except MembershipCheckUnavailable:
-            raise DeliveryMembershipUnavailable() from None
-        response = telegram.send_document_bytes(
-            order.customer.telegram_id,
-            f"{order.reference}.zip",
-            content,
+        document, content = _validate_release_locked(
+            order, document_reference, target_version, recipient_telegram_id
         )
-        message_id = _extract_message_id(response)
-        sent_at = _extract_timestamp(response)
-        if message_id is None or sent_at is None:
-            raise DeliveryUncertain()
-        send = DeliverySend.objects.create(
-            order=order,
-            file_reference=document,
-            work=work,
-            version=document.version,
-            recipient_telegram_id=order.customer.telegram_id,
-            message_id=message_id,
-            sent_at=sent_at,
+        unresolved = list(
+            unresolved_attempts(
+                order=order, document=document, version=target_version
+            )
         )
-        if order.state == "paid_awaiting_delivery":
-            order.state = "delivered"
-            order.save(update_fields=["state"])
-        return DeliveryResult(send, response)
+        if unresolved:
+            for attempt in unresolved:
+                if attempt.status == "in_flight":
+                    _mark_attempt(
+                        attempt,
+                        status="uncertain",
+                        reason="telegram_outcome_uncertain",
+                        outcome={
+                            "state": "uncertain",
+                            "reason": "telegram_outcome_uncertain",
+                        },
+                    )
+            reason = (
+                unresolved[-1].failure_reason
+                or "telegram_outcome_uncertain"
+            )
+            error = DeliveryUncertain(reason)
+        else:
+            checker = membership_check or require_channel_membership
+            try:
+                checker(order.customer.telegram_id)
+            except ChannelMembershipRequired:
+                error = DeliveryWaitingForMembership()
+            except MembershipCheckUnavailable:
+                error = DeliveryMembershipUnavailable()
+            else:
+                recipient = (
+                    recipient_telegram_id
+                    if recipient_telegram_id is not None
+                    else order.customer.telegram_id
+                )
+                attempt, send, response, failure = _send_attempt(
+                    order=order,
+                    document=document,
+                    content=content,
+                    work=work,
+                    version=document.version,
+                    recipient=recipient,
+                    kind=kind,
+                    source_attempt=source_attempt,
+                    telegram=telegram,
+                )
+                if failure is not None:
+                    error = failure
+                else:
+                    result = DeliveryResult(send, response)
+    if error is not None:
+        raise error
+    return result
 
 
 def first_confirmed_original_delivery(order):
