@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.db.models.functions import Now
 from django.utils import timezone
@@ -128,6 +129,66 @@ class DeliveryAttempt(models.Model):
     outcome = models.JSONField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+
+class DocumentDeletion(models.Model):
+    file_reference = models.OneToOneField(
+        FileReference,
+        on_delete=models.PROTECT,
+        related_name="deletion",
+    )
+    deleted_at = models.DateTimeField()
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="document_deletions",
+    )
+    reason = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class DeletionCleanupTask(models.Model):
+    TARGET_TYPES = (
+        ("private_bytes", "Private bytes"),
+        ("channel_copy", "Channel copy"),
+    )
+    STATUSES = (
+        ("pending", "Pending"),
+        ("unresolved", "Unresolved"),
+        ("completed", "Completed"),
+    )
+
+    deletion = models.ForeignKey(
+        DocumentDeletion,
+        on_delete=models.CASCADE,
+        related_name="cleanup_tasks",
+    )
+    key = models.CharField(max_length=255)
+    target_type = models.CharField(max_length=32, choices=TARGET_TYPES)
+    channel_id = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    message_id = models.BigIntegerField(null=True, blank=True)
+    status = models.CharField(
+        max_length=16, choices=STATUSES, default="pending"
+    )
+    attempts = models.PositiveIntegerField(default=0)
+    failure_reason = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
+    evidence = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["deletion", "key"],
+                name="unique_deletion_cleanup_target",
+            ),
+        ]
 
 
 class RetentionReview(models.Model):

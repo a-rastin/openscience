@@ -38,6 +38,12 @@ class TelegramAdapter:
             "sendDocument", {"chat_id": chat_id, "document": document}
         )
 
+    def delete_message(self, chat_id, message_id):
+        return self._post(
+            "deleteMessage",
+            {"chat_id": chat_id, "message_id": message_id},
+        )
+
     def send_document_bytes(self, chat_id, filename, content, *, caption=None):
         boundary = f"----openscience{uuid.uuid4().hex}"
         fields = {"chat_id": str(chat_id)}

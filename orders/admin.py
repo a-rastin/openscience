@@ -41,6 +41,7 @@ from orders.documents import (
 from orders.intake import STEP_DEFS
 from orders.models import (
     DeliveryAttempt,
+    DocumentDeletion,
     DocumentMirror,
     FileReference,
     IntakeAnswer,
@@ -49,8 +50,14 @@ from orders.models import (
     SyntheticDataConsent,
 )
 from orders.retention import (
+    RetentionConflict,
+    RetentionNotFound,
+    RetentionUnauthorized,
     channel_copy_status,
+    cleanup_status,
+    delete_retained_document,
     retention_documents,
+    retry_deletion_cleanup,
     review_retention,
 )
 from orders.services import (
@@ -1312,6 +1319,21 @@ class RetentionReviewAdmin(ModelAdmin):
                 self.admin_site.admin_view(self.run_review_view),
                 name="orders_retentionreview_run_review",
             ),
+            path(
+                "<int:file_id>/delete/",
+                self.admin_site.admin_view(self.delete_view),
+                name="orders_retentionreview_delete",
+            ),
+            path(
+                "<int:file_id>/download/",
+                self.admin_site.admin_view(self.download_view),
+                name="orders_retentionreview_download",
+            ),
+            path(
+                "<int:deletion_id>/retry/",
+                self.admin_site.admin_view(self.retry_view),
+                name="orders_retentionreview_retry",
+            ),
             *super().get_urls(),
         ]
 
@@ -1327,9 +1349,12 @@ class RetentionReviewAdmin(ModelAdmin):
             )
         )
 
-    def _render_retention(self, request, *, status=200):
+    def _render_retention(self, request, *, status=200, error=None):
         documents = []
         for document in retention_documents():
+            deletion = DocumentDeletion.objects.filter(
+                file_reference=document
+            ).first()
             documents.append(
                 {
                     "file_id": document.pk,
@@ -1339,7 +1364,27 @@ class RetentionReviewAdmin(ModelAdmin):
                     "reference": document.reference,
                     "available": document.available,
                     "channel_copy_status": channel_copy_status(document),
-                    "cleanup_status": "none",
+                    "cleanup_status": cleanup_status(document),
+                    "deletion_id": deletion.pk if deletion else None,
+                    "download_url": reverse(
+                        "admin:orders_retentionreview_download",
+                        args=[document.pk],
+                        current_app=self.admin_site.name,
+                    ),
+                    "delete_url": reverse(
+                        "admin:orders_retentionreview_delete",
+                        args=[document.pk],
+                        current_app=self.admin_site.name,
+                    ),
+                    "retry_url": (
+                        reverse(
+                            "admin:orders_retentionreview_retry",
+                            args=[deletion.pk],
+                            current_app=self.admin_site.name,
+                        )
+                        if deletion
+                        else None
+                    ),
                 }
             )
         return render(
@@ -1349,12 +1394,136 @@ class RetentionReviewAdmin(ModelAdmin):
                 "title": "Document retention",
                 "documents": documents,
                 "reviews": RetentionReview.objects.order_by("-id")[:20],
+                "error": error,
                 "review_url": reverse(
                     "admin:orders_retentionreview_run_review",
                     current_app=self.admin_site.name,
                 ),
             },
             status=status,
+        )
+
+    def delete_view(self, request, file_id):
+        if not self._manager_allowed(request):
+            raise PermissionDenied
+        if request.method != "POST":
+            return redirect(
+                reverse(
+                    "admin:orders_retentionreview_changelist",
+                    current_app=self.admin_site.name,
+                )
+            )
+        from outbox import clock
+
+        correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
+        try:
+            delete_retained_document(
+                file_id,
+                actor=request.user,
+                correlation_key=correlation_key,
+                reason=reason,
+                now=clock.now(),
+            )
+        except RetentionNotFound:
+            raise Http404
+        except RetentionUnauthorized:
+            raise PermissionDenied
+        except RetentionConflict as exc:
+            return self._render_retention(
+                request,
+                status=409,
+                error=f"Deletion was not recorded: {exc.reason}.",
+            )
+        messages.success(request, "Retained document deleted.")
+        return redirect(
+            reverse(
+                "admin:orders_retentionreview_changelist",
+                current_app=self.admin_site.name,
+            )
+        )
+
+    def download_view(self, request, file_id):
+        if not self._manager_allowed(request):
+            raise PermissionDenied
+        document = (
+            FileReference.objects.select_related("order")
+            .filter(pk=file_id)
+            .first()
+        )
+        if (
+            document is None
+            or not document.available
+            or DocumentDeletion.objects.filter(
+                file_reference=document
+            ).exists()
+            or not document.storage_path
+        ):
+            raise Http404
+        try:
+            root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
+            stored = Path(document.storage_path).resolve(strict=True)
+            if not stored.is_relative_to(root) or not stored.is_file():
+                raise Http404
+            content = stored.open("rb")
+        except OSError:
+            raise Http404 from None
+        ManagerAction.objects.create(
+            manager=request.user,
+            target_type="file_reference",
+            target_id=str(document.pk),
+            operation="download_retained_document",
+            correlation_key=uuid4().hex,
+            after={
+                "order_reference": document.order.reference,
+                "version": document.version,
+                "purpose": document.purpose,
+            },
+        )
+        response = FileResponse(
+            content,
+            as_attachment=True,
+            filename=f"retained-{document.version}-{document.purpose or 'file'}",
+            content_type="application/octet-stream",
+        )
+        return response
+
+    def retry_view(self, request, deletion_id):
+        if not self._manager_allowed(request):
+            raise PermissionDenied
+        if request.method != "POST":
+            return redirect(
+                reverse(
+                    "admin:orders_retentionreview_changelist",
+                    current_app=self.admin_site.name,
+                )
+            )
+        from outbox import clock
+
+        correlation_key = request.POST.get("correlation_key", "").strip()
+        try:
+            retry_deletion_cleanup(
+                deletion_id,
+                actor=request.user,
+                correlation_key=correlation_key,
+                now=clock.now(),
+            )
+        except RetentionNotFound:
+            raise Http404
+        except RetentionUnauthorized:
+            raise PermissionDenied
+        except RetentionConflict as exc:
+            return self._render_retention(
+                request,
+                status=409,
+                error=f"Cleanup retry was rejected: {exc.reason}.",
+            )
+        messages.success(request, "Deletion cleanup retried.")
+        return redirect(
+            reverse(
+                "admin:orders_retentionreview_changelist",
+                current_app=self.admin_site.name,
+            )
         )
 
     def changelist_view(self, request, extra_context=None):
