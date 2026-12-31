@@ -140,6 +140,8 @@ export default async function setup(): Promise<() => Promise<void>> {
   const telegramBotUsername = "openscience_harness_bot";
   const publicChannelId = "-1001234567890";
   const publicChannelJoinUrl = "https://t.me/openscience_test_channel";
+  const staffChannelId = "-1009876543210";
+  const privateDocumentRoot = join(tempDir, "private-documents");
   const telegramMemberships = new Map<string, Record<string, unknown>>();
   const telegramCalls: Array<{ chatId: string; userId: string }> = [];
   const telegramMessages: Array<{ chatId: string; text: string }> = [];
@@ -623,9 +625,11 @@ export default async function setup(): Promise<() => Promise<void>> {
       TELEGRAM_BOT_TOKEN: telegramBotToken,
       TELEGRAM_BOT_USERNAME: telegramBotUsername,
       TELEGRAM_API_BASE_URL: telegramApiBaseUrl,
-      PRIVATE_DOCUMENT_ROOT: join(tempDir, "private-documents"),
+      PRIVATE_DOCUMENT_ROOT: privateDocumentRoot,
       PUBLIC_CHANNEL_ID: publicChannelId,
       PUBLIC_CHANNEL_JOIN_URL: publicChannelJoinUrl,
+      STAFF_CHANNEL_ID: staffChannelId,
+      PRIVATE_CHANNEL_ID: staffChannelId,
       DB_NAME: database.name,
       DB_USER: database.user,
       DB_PASSWORD: database.password,
@@ -688,6 +692,8 @@ export default async function setup(): Promise<() => Promise<void>> {
       secretKey,
       publicChannelId,
       publicChannelJoinUrl,
+      staffChannelId,
+      privateDocumentRoot,
       database,
       logFile,
       clockFile,

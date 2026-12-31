@@ -327,6 +327,49 @@ def _payment_uncertain(args):
         return 2
 
 
+def _register_document(args):
+    from orders.documents import register_telegram_document
+    from orders.models import DocumentMirror, FileReference, Order
+    from outbox.models import OutboxWork
+
+    document = {"file_id": args.file_id}
+    if args.file_size is not None:
+        document["file_size"] = args.file_size
+    try:
+        with transaction.atomic():
+            order = Order.objects.get(reference=args.order_reference)
+            reference = register_telegram_document(
+                order,
+                args.purpose,
+                document,
+                retry_key=args.retry_key,
+                version=args.version,
+            )
+            if args.rollback:
+                raise RuntimeError("roll back registration")
+        file_reference = FileReference.objects.get(reference=reference)
+        work = OutboxWork.objects.filter(
+            payload__document_reference=reference
+        ).first()
+        mirror = DocumentMirror.objects.filter(
+            file_reference=file_reference
+        ).first()
+        print(
+            json.dumps(
+                {
+                    "reference": reference,
+                    "file_reference_id": file_reference.id,
+                    "work_id": work.id if work else None,
+                    "mirror_id": mirror.id if mirror else None,
+                }
+            )
+        )
+    except (RuntimeError, Order.DoesNotExist) as error:
+        print(str(error), file=sys.stderr)
+        return 1
+    return 0
+
+
 def _manager_session(args):
     from django.contrib.auth import get_user_model
     from django.contrib.sessions.backends.db import SessionStore
@@ -423,6 +466,16 @@ def main():
     )
     payment_uncertain.add_argument("--evidence", default=None)
     payment_uncertain.set_defaults(handler=_payment_uncertain)
+
+    register_document = subparsers.add_parser("register-document")
+    register_document.add_argument("--order-reference", required=True)
+    register_document.add_argument("--file-id", required=True)
+    register_document.add_argument("--file-size", type=int, default=None)
+    register_document.add_argument("--purpose", required=True)
+    register_document.add_argument("--retry-key", required=True)
+    register_document.add_argument("--version", type=int, default=1)
+    register_document.add_argument("--rollback", action="store_true")
+    register_document.set_defaults(handler=_register_document)
 
     manager_session = subparsers.add_parser("manager-session")
     manager_session.add_argument("--username", required=True)

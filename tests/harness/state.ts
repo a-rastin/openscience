@@ -10,6 +10,8 @@ export interface HarnessState {
   secretKey: string;
   publicChannelId: string;
   publicChannelJoinUrl: string;
+  staffChannelId: string;
+  privateDocumentRoot: string;
   database: {
     host: string;
     port: number;
