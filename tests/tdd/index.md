@@ -296,3 +296,4 @@
 | `spec08-ticket05-test03` | Mixed Deposit Wallet work restores only the 100 credit and leaves 325 external Stars pending with separate Manager progress |
 | `spec08-ticket05-test04` | Order Manager detail shows the restored Wallet amount and its ledger evidence |
 | `spec08-ticket05-test05` | Manager refund pages render the restored amount and ledger entry evidence |
+| `spec08-ticket06-test01` | A declined Stars-only Deposit refunds the original payer after membership loss once with confirmation evidence |
