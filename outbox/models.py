@@ -62,6 +62,21 @@ class RefundPortion(models.Model):
     telegram_payment_charge_id = models.CharField(
         max_length=255, blank=True, default=""
     )
+    amount = models.PositiveIntegerField(default=0, db_default=0)
+    wallet_allocation = models.ForeignKey(
+        "wallet.WalletAllocation",
+        on_delete=models.PROTECT,
+        related_name="refund_portions",
+        null=True,
+        blank=True,
+    )
+    payment_receipt = models.ForeignKey(
+        "payments.PaymentReceipt",
+        on_delete=models.PROTECT,
+        related_name="refund_portions",
+        null=True,
+        blank=True,
+    )
     status = models.CharField(
         max_length=32, choices=STATUSES, default="pending"
     )
@@ -73,5 +88,15 @@ class RefundPortion(models.Model):
             models.UniqueConstraint(
                 fields=["work", "portion_key"],
                 name="unique_refund_portion_per_work",
+            ),
+            models.UniqueConstraint(
+                fields=["wallet_allocation"],
+                condition=models.Q(wallet_allocation__isnull=False),
+                name="unique_refund_portion_per_allocation",
+            ),
+            models.UniqueConstraint(
+                fields=["payment_receipt"],
+                condition=models.Q(payment_receipt__isnull=False),
+                name="unique_refund_portion_per_receipt",
             ),
         ]

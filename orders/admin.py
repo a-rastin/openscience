@@ -24,7 +24,12 @@ from orders.services import (
     OrderAcceptanceRetryConflict,
     OrderAcceptanceStale,
     OrderAcceptanceUnavailable,
+    OrderDeclineNotFound,
+    OrderDeclineRetryConflict,
+    OrderDeclineStale,
+    OrderDeclineUnavailable,
     accept_order,
+    decline_order,
     format_tehran_datetime,
 )
 from payments.models import PaymentAttempt
@@ -67,7 +72,9 @@ class OrderReviewAdmin(ModelAdmin):
         resolver = request.resolver_match
         if resolver is not None and resolver.url_name == "orders_order_change":
             return queryset.filter(
-                Q(state="awaiting_review") | Q(state="accepted")
+                Q(state="awaiting_review")
+                | Q(state="accepted")
+                | Q(state="declined")
             )
         return queryset.filter(state="awaiting_review")
 
@@ -77,6 +84,11 @@ class OrderReviewAdmin(ModelAdmin):
                 "<int:order_id>/accept/",
                 self.admin_site.admin_view(self.accept_order_view),
                 name="orders_order_accept",
+            ),
+            path(
+                "<int:order_id>/decline/",
+                self.admin_site.admin_view(self.decline_order_view),
+                name="orders_order_decline",
             ),
             path(
                 "<int:order_id>/documents/<int:document_id>/",
@@ -100,6 +112,10 @@ class OrderReviewAdmin(ModelAdmin):
                 **context,
                 "accept_url": reverse(
                     "admin:orders_order_accept",
+                    args=[obj.pk],
+                ),
+                "decline_url": reverse(
+                    "admin:orders_order_decline",
                     args=[obj.pk],
                 ),
             }
@@ -222,6 +238,122 @@ class OrderReviewAdmin(ModelAdmin):
         messages.success(request, "Order accepted.")
         return redirect(
             reverse("admin:orders_order_change", args=[accepted.pk])
+        )
+
+    def decline_order_view(self, request, order_id):
+        opts = self.opts
+        codename = get_permission_codename("change", opts)
+        if not request.user.has_perm(f"{opts.app_label}.{codename}"):
+            raise PermissionDenied
+        order = Order.objects.filter(pk=order_id).first()
+        if order is None:
+            raise Http404
+        template = "admin/orders/order/decline_order.html"
+
+        def render_page(*, status=200, error=None, version=None, key=None):
+            return render(
+                request,
+                template,
+                {
+                    "title": "Decline Order",
+                    "order": order,
+                    "expected_version": (
+                        version if version is not None else order.version
+                    ),
+                    "correlation_key": key or uuid4().hex,
+                    "error": error,
+                },
+                status=status,
+            )
+
+        if request.method != "POST":
+            return render_page()
+        version_raw = next(
+            (
+                value
+                for value in (
+                    request.POST.get("expected_version"),
+                    request.POST.get("version"),
+                    request.POST.get("reviewed_version"),
+                )
+                if value
+            ),
+            "",
+        ).strip()
+        if not version_raw.isascii() or not version_raw.isdigit() or int(version_raw) < 1:
+            return render_page(
+                status=400,
+                error="Reviewed version must be a positive whole number.",
+                version=order.version,
+            )
+        key = next(
+            (
+                value
+                for value in (
+                    request.POST.get("correlation_key"),
+                    request.POST.get("retry_key"),
+                    request.POST.get("idempotency_key"),
+                    request.headers.get("Idempotency-Key"),
+                )
+                if value
+            ),
+            "",
+        )
+        if not key:
+            key = uuid4().hex
+        if len(key) > 64:
+            return render_page(
+                status=400,
+                error="Retry key must be at most 64 characters.",
+                version=order.version,
+            )
+        try:
+            declined = decline_order(
+                order.pk,
+                reviewed_version=int(version_raw),
+                actor=request.user,
+                correlation_key=key,
+            )
+        except OrderDeclineNotFound:
+            raise Http404
+        except OrderDeclineStale as exc:
+            order = exc.order
+            return render_page(
+                status=409,
+                error=(
+                    "Order changed since review. "
+                    f"Latest version is {order.version}."
+                ),
+                version=order.version,
+                key=key,
+            )
+        except OrderDeclineUnavailable as exc:
+            order = exc.order
+            if exc.reason == "deposit_unpaid":
+                error = "Order has no settled Deposit and cannot be declined."
+            else:
+                error = (
+                    "Order is not awaiting review. "
+                    f"Latest state is {order.state}. "
+                    f"Latest version is {order.version}."
+                )
+            return render_page(
+                status=409,
+                error=error,
+                version=order.version,
+                key=key,
+            )
+        except OrderDeclineRetryConflict:
+            order = Order.objects.filter(pk=order.pk).first() or order
+            return render_page(
+                status=409,
+                error="Retry key belongs to a different decision.",
+                version=order.version,
+                key=key,
+            )
+        messages.success(request, "Order declined.")
+        return redirect(
+            reverse("admin:orders_order_change", args=[declined.pk])
         )
 
     @admin.display(description="Intake answers")

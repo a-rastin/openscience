@@ -29,6 +29,7 @@ STATE_LABELS = {
     "awaiting_deposit": "در انتظار پیش‌پرداخت",
     "awaiting_review": "در انتظار بررسی",
     "accepted": "پذیرفته‌شده",
+    "declined": "ردشده",
     "ready_for_final_payment": "آماده تسویه‌حساب",
     "paid_awaiting_delivery": "پرداخت‌شده، در انتظار تحویل",
     "delivered": "تحویل‌شده",
@@ -179,6 +180,8 @@ def order_detail(customer, reference):
         lines.append(f"مهلت تحویل: {format_tehran_datetime(order.due_at)}")
     if order.revision_confirmed_at is not None and order.revision_due_at is not None:
         lines.append(f"مهلت اصلاحیه: {format_tehran_datetime(order.revision_due_at)}")
+    if order.state == "declined":
+        lines.append("بازپرداخت: در انتظار")
     detail = {
         "view": "order_detail",
         "message": "\n".join(lines),
@@ -445,6 +448,207 @@ def _acceptance_matches(existing, order, actor, reviewed_version):
         and existing.operation == "accept_order"
         and existing.before.get("version") == reviewed_version
     )
+
+
+class OrderDeclineError(Exception):
+    pass
+
+
+class OrderDeclineNotFound(OrderDeclineError):
+    pass
+
+
+class OrderDeclineUnavailable(OrderDeclineError):
+    def __init__(self, order, reason="not_awaiting_review"):
+        super().__init__(reason)
+        self.order = order
+        self.reason = reason
+
+
+class OrderDeclineStale(OrderDeclineError):
+    def __init__(self, order):
+        super().__init__("order_version_conflict")
+        self.order = order
+
+
+class OrderDeclineRetryConflict(OrderDeclineError):
+    pass
+
+
+def _decline_matches(existing, order, actor, reviewed_version):
+    return (
+        existing.manager_id == actor.pk
+        and existing.target_type == "order"
+        and existing.target_id == str(order.pk)
+        and existing.operation == "decline_order"
+        and existing.before.get("version") == reviewed_version
+    )
+
+
+def _commit_deposit_refund(order, obligation, *, target_version):
+    from outbox.models import RefundPortion
+    from payments.models import PaymentAttempt, PaymentReceipt
+    from wallet.models import WalletAllocation
+
+    attempts = list(
+        PaymentAttempt.objects.filter(
+            obligation=obligation, status="settled"
+        ).order_by("id")
+    )
+    attempt_references = [attempt.reference for attempt in attempts]
+    allocations = (
+        list(
+            WalletAllocation.objects.filter(
+                attempt_reference__in=attempt_references,
+                status="spent",
+            ).order_by("id")
+        )
+        if attempt_references
+        else []
+    )
+    receipt = (
+        PaymentReceipt.objects.filter(obligation=obligation)
+        .order_by("id")
+        .first()
+    )
+    specs = []
+    for allocation in allocations:
+        specs.append(
+            {
+                "portion_key": f"allocation:{allocation.pk}",
+                "source": "wallet_allocation",
+                "wallet_allocation_id": allocation.pk,
+                "amount": allocation.amount,
+            }
+        )
+    if receipt is not None:
+        specs.append(
+            {
+                "portion_key": f"receipt:{receipt.pk}",
+                "source": "telegram_receipt",
+                "payment_receipt_id": receipt.pk,
+                "telegram_payment_charge_id": receipt.telegram_payment_charge_id,
+                "amount": receipt.amount,
+            }
+        )
+    payload = {
+        "order_reference": order.reference,
+        "telegram_id": order.customer.telegram_id,
+        "deposit_obligation_id": obligation.pk,
+        "deposit_amount": obligation.amount,
+        "portions": specs,
+    }
+    work = commit_obligation(
+        work_type="refund",
+        effect_key=f"refund:{order.reference}:v{target_version}",
+        target_version=target_version,
+        payload=payload,
+    )
+    for spec in specs:
+        RefundPortion.objects.get_or_create(
+            work=work,
+            portion_key=spec["portion_key"],
+            defaults={
+                "amount": spec["amount"],
+                "telegram_payment_charge_id": spec.get(
+                    "telegram_payment_charge_id", ""
+                ),
+                "wallet_allocation_id": spec.get("wallet_allocation_id"),
+                "payment_receipt_id": spec.get("payment_receipt_id"),
+            },
+        )
+    return work
+
+
+def decline_order(order_id, *, reviewed_version, actor, correlation_key):
+    if (
+        isinstance(reviewed_version, bool)
+        or not isinstance(reviewed_version, int)
+        or reviewed_version < 1
+    ):
+        raise ValueError("reviewed_version must be a positive integer")
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise ValueError(
+            "correlation_key must be a non-empty string up to 64 characters"
+        )
+    from payments.models import PaymentObligation
+    from quotes.models import Quote
+
+    try:
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .select_related("customer")
+                .filter(pk=order_id)
+                .first()
+            )
+            if order is None:
+                raise OrderDeclineNotFound()
+            existing = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            if existing is not None:
+                if not _decline_matches(
+                    existing, order, actor, reviewed_version
+                ):
+                    raise OrderDeclineRetryConflict()
+                return order
+            if order.state != "awaiting_review":
+                raise OrderDeclineUnavailable(order)
+            quote = Quote.objects.filter(order=order).first()
+            obligation = (
+                PaymentObligation.objects.filter(
+                    quote=quote, kind="deposit", status="paid"
+                ).first()
+                if quote is not None
+                else None
+            )
+            if obligation is None:
+                raise OrderDeclineUnavailable(order, "deposit_unpaid")
+            if order.version != reviewed_version:
+                raise OrderDeclineStale(order)
+            previous_version = order.version
+            order.state = "declined"
+            order.version = previous_version + 1
+            order.save(update_fields=["state", "version"])
+            TitleEditPrompt.objects.filter(order=order).delete()
+            work = _commit_deposit_refund(
+                order, obligation, target_version=order.version
+            )
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="order",
+                target_id=str(order.pk),
+                operation="decline_order",
+                correlation_key=correlation_key,
+                before={
+                    "state": "awaiting_review",
+                    "version": previous_version,
+                    "title": order.title,
+                },
+                after={
+                    "state": order.state,
+                    "version": order.version,
+                    "refund_effect_key": work.effect_key,
+                },
+            )
+            return order
+    except IntegrityError:
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is None:
+            raise
+        order = Order.objects.filter(pk=order_id).first()
+        if order is None or not _decline_matches(
+            existing, order, actor, reviewed_version
+        ):
+            raise OrderDeclineRetryConflict()
+        return order
 
 
 def accept_order(order_id, *, reviewed_version, actor, correlation_key):

@@ -131,6 +131,8 @@ def _order_history_response(customer, cursor):
         )
         if order.due_at is not None:
             entry += f"\nمهلت تحویل: {format_tehran_datetime(order.due_at)}"
+        if order.state == "declined":
+            entry += "\nبازپرداخت: در انتظار"
         lines.append(entry)
         buttons.append(
             {
