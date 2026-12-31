@@ -275,3 +275,4 @@
 | `spec08-ticket01-test02` | The Manager sees the current Order version, latest answers and selected Quote with its settled funding |
 | `spec08-ticket01-test03` | Manager review shows the applicable thesis evidence and audits each authorized source download |
 | `spec08-ticket02-test01` | Editing the title during intake keeps earlier answers and the current step after restart and remains available through Price Offer presentation |
+| `spec08-ticket02-test02` | Title edits while awaiting Deposit and review keep the Rush Quote, funding and both Customer and Manager views current |
