@@ -344,3 +344,4 @@
 | `spec09-ticket07-test01` | Repeated retention reviews keep retained versions accessible past the free Revision month and show channel copy status |
 | `spec09-ticket07-test02` | Authorized deletion atomically records deletion, blocks access, cancels queued work and audits redacted while unrelated documents stay accessible |
 | `spec09-ticket07-test03` | Deletion blocks leased release and queued mirror workers, denied retrieval and resend, and tracks an in-flight channel copy for removal |
+| `spec09-ticket07-test04` | Deletion removes private bytes and requests channel copy removal while unresolved Telegram outcomes stay visible and retry without claimed success |
