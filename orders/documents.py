@@ -171,8 +171,17 @@ def _quarantine(content):
                 pass
 
 
-def register_telegram_document(order, purpose, document, *, retry_key):
+def register_telegram_document(
+    order, purpose, document, *, retry_key, version=1, revision=None
+):
     if not isinstance(document, dict):
+        raise DocumentError("invalid_document")
+    if type(version) is not int or version < 1:
+        raise DocumentError("invalid_document")
+    if revision is not None and (
+        not getattr(revision, "pk", None)
+        or getattr(revision, "order_id", None) != order.pk
+    ):
         raise DocumentError("invalid_document")
     file_id = document.get("file_id")
     if not isinstance(file_id, str) or not file_id.strip() or len(file_id) > 512:
@@ -199,8 +208,11 @@ def register_telegram_document(order, purpose, document, *, retry_key):
         raise DocumentError("invalid_document")
 
     # A retry after a database rollback replaces the same private file.
+    revision_key = revision.pk if revision is not None else ""
     reference = salted_hmac(
-        "orders.private_document", f"{order.pk}:{purpose}:{retry_key}", algorithm="sha256"
+        "orders.private_document",
+        f"{order.pk}:{purpose}:{version}:{revision_key}:{retry_key}",
+        algorithm="sha256",
     ).hexdigest()
     root = Path(settings.PRIVATE_DOCUMENT_ROOT)
     path = root / reference
@@ -231,5 +243,7 @@ def register_telegram_document(order, purpose, document, *, retry_key):
         storage_path=str(path),
         size=size,
         checksum=hashlib.sha256(content).hexdigest(),
+        version=version,
+        revision=revision,
     )
     return reference

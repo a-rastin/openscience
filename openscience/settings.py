@@ -34,6 +34,9 @@ PRIVATE_DOCUMENT_ROOT = Path(
         "PRIVATE_DOCUMENT_ROOT", Path.home() / ".local/share/openscience/private-documents"
     )
 ).resolve()
+PRIVATE_DOCUMENT_QUARANTINE_ROOT = os.environ.get(
+    "PRIVATE_DOCUMENT_QUARANTINE_ROOT", ""
+)
 PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 PUBLIC_CHANNEL_JOIN_URL = os.environ.get("PUBLIC_CHANNEL_JOIN_URL", "")
 OUTBOX_LEASE_SECONDS = int(os.environ.get("OUTBOX_LEASE_SECONDS", "60"))
