@@ -55,6 +55,20 @@ class DeliveryUncertain(Exception):
         self.reason = reason
 
 
+class DeliveryResendNotFound(Exception):
+    pass
+
+
+class DeliveryResendConflict(Exception):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class DeliveryResendUnauthorized(Exception):
+    pass
+
+
 @dataclass
 class DeliveryResult:
     send: DeliverySend
@@ -438,6 +452,201 @@ def first_confirmed_original_delivery(order):
         .order_by("sent_at", "id")
         .first()
     )
+
+
+def _manager_can_resend(actor):
+    return bool(
+        getattr(actor, "is_authenticated", False)
+        and getattr(actor, "is_active", False)
+        and getattr(actor, "is_staff", False)
+        and actor.has_perm("orders.change_order")
+    )
+
+
+def attempt_can_resend(attempt):
+    return attempt.status == "uncertain" and not (
+        DeliveryAttempt.objects.filter(
+            source_attempt=attempt,
+            status__in=["in_flight", "uncertain", "confirmed"],
+        ).exists()
+    )
+
+
+def _confirmed_child_result(attempt):
+    child = (
+        DeliveryAttempt.objects.filter(
+            source_attempt=attempt, status="confirmed"
+        )
+        .order_by("-id")
+        .first()
+    )
+    if child is None:
+        raise DeliveryResendConflict("resend_not_confirmed")
+    send = (
+        DeliverySend.objects.filter(
+            order=attempt.order,
+            file_reference=attempt.file_reference,
+            message_id=child.message_id,
+        )
+        .order_by("-id")
+        .first()
+    )
+    if send is None:
+        raise DeliveryResendConflict("resend_not_confirmed")
+    return DeliveryResult(send, _synthetic_response(send), True)
+
+
+def resend_delivery_attempt(
+    attempt_id,
+    *,
+    actor,
+    correlation_key,
+    telegram=None,
+    now=None,
+    membership_check=None,
+):
+    from audit.models import ManagerAction
+    from outbox import clock
+
+    if not _manager_can_resend(actor):
+        raise DeliveryResendUnauthorized()
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise DeliveryResendConflict("invalid_correlation_key")
+    now = now or clock.now()
+    telegram = telegram or TelegramAdapter()
+    error = None
+    result = None
+    with transaction.atomic():
+        attempt = (
+            DeliveryAttempt.objects.select_for_update()
+            .select_related("order", "file_reference")
+            .filter(pk=attempt_id)
+            .first()
+        )
+        if attempt is None:
+            raise DeliveryResendNotFound()
+        order = (
+            Order.objects.select_for_update()
+            .select_related("customer")
+            .filter(pk=attempt.order_id)
+            .first()
+        )
+        if order is None:
+            raise DeliveryResendNotFound()
+        existing_action = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing_action is not None:
+            matches = (
+                existing_action.manager_id == actor.pk
+                and existing_action.target_type == "delivery_attempt"
+                and existing_action.target_id == str(attempt.pk)
+                and existing_action.operation == "resend_delivery_attempt"
+            )
+            if not matches:
+                raise DeliveryResendConflict("retry_key_conflict")
+            return _confirmed_child_result(attempt)
+        if not attempt_can_resend(attempt):
+            raise DeliveryResendConflict("attempt_not_resendable")
+        document, content = _validate_release_locked(
+            order,
+            attempt.file_reference.reference,
+            attempt.version,
+            attempt.recipient_telegram_id,
+        )
+        checker = membership_check or require_channel_membership
+        try:
+            checker(order.customer.telegram_id)
+        except ChannelMembershipRequired:
+            raise DeliveryWaitingForMembership() from None
+        except MembershipCheckUnavailable:
+            raise DeliveryMembershipUnavailable() from None
+        new_attempt, send, response, failure = _send_attempt(
+            order=order,
+            document=document,
+            content=content,
+            work=attempt.work,
+            version=document.version,
+            recipient=attempt.recipient_telegram_id,
+            kind="resend",
+            source_attempt=attempt,
+            telegram=telegram,
+        )
+        if failure is not None:
+            error = failure
+        else:
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="delivery_attempt",
+                target_id=str(attempt.pk),
+                operation="resend_delivery_attempt",
+                correlation_key=correlation_key,
+                before={
+                    "order_reference": order.reference,
+                    "attempt_id": attempt.pk,
+                    "version": attempt.version,
+                    "status": attempt.status,
+                },
+                after={
+                    "order_reference": order.reference,
+                    "attempt_id": new_attempt.pk,
+                    "version": new_attempt.version,
+                    "status": new_attempt.status,
+                    "message_id": new_attempt.message_id,
+                    "sent_at": new_attempt.sent_at.isoformat(),
+                },
+            )
+            if attempt.work_id is not None:
+                work = (
+                    OutboxWork.objects.select_for_update()
+                    .filter(pk=attempt.work_id)
+                    .first()
+                )
+                if (
+                    work is not None
+                    and work.completed_at is None
+                    and work.status
+                    in {
+                        "uncertain",
+                        "pending",
+                        "waiting_for_membership",
+                    }
+                ):
+                    work.status = "completed"
+                    work.outcome = {
+                        "state": "succeeded",
+                        "action": "send_document",
+                        "version": new_attempt.version,
+                        "recipient_telegram_id": (
+                            new_attempt.recipient_telegram_id
+                        ),
+                        "message_id": new_attempt.message_id,
+                        "sent_at": new_attempt.sent_at.isoformat(),
+                    }
+                    work.attempt_count += 1
+                    work.failure_reason = ""
+                    work.completed_at = now
+                    work.lease_expires_at = None
+                    work.claim_token = None
+                    work.save(
+                        update_fields=[
+                            "status",
+                            "outcome",
+                            "attempt_count",
+                            "failure_reason",
+                            "completed_at",
+                            "lease_expires_at",
+                            "claim_token",
+                        ]
+                    )
+            result = DeliveryResult(send, response)
+    if error is not None:
+        raise error
+    return result
 
 
 def retrieve_order_archive(

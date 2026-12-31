@@ -18,6 +18,18 @@ from django.views.decorators.http import require_GET
 from unfold.admin import ModelAdmin
 
 from audit.models import ManagerAction
+from orders.delivery import (
+    DeliveryDeferred,
+    DeliveryMembershipUnavailable,
+    DeliveryRejected,
+    DeliveryResendConflict,
+    DeliveryResendNotFound,
+    DeliveryResendUnauthorized,
+    DeliveryUncertain,
+    DeliveryWaitingForMembership,
+    attempt_can_resend,
+    resend_delivery_attempt,
+)
 from orders.documents import (
     DeliveryArchiveError,
     DocumentStorageError,
@@ -28,6 +40,7 @@ from orders.documents import (
 )
 from orders.intake import STEP_DEFS
 from orders.models import (
+    DeliveryAttempt,
     DocumentMirror,
     FileReference,
     IntakeAnswer,
@@ -55,6 +68,7 @@ from orders.services import (
 )
 from outbox.refunds import evidence_summary as get_refund_evidence_summary
 from outbox.refunds import refund_progress as get_refund_progress
+from outbox.telegram import TelegramError
 from payments.models import PaymentAttempt
 from revisions.models import Revision
 
@@ -894,6 +908,213 @@ class OrderReviewAdmin(ModelAdmin):
         if funding is not None:
             amount, credit, stars = funding
             return f"{amount} Stars · {credit} Wallet credits · {stars} external Stars"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DeliveryAttempt)
+class DeliveryAttemptAdmin(ModelAdmin):
+    list_display = (
+        "id",
+        "order_reference",
+        "version",
+        "recipient_telegram_id",
+        "status",
+        "kind",
+        "message_id",
+        "sent_at",
+        "failure_reason",
+        "resend_warning",
+        "resend_link",
+    )
+    list_filter = ("status", "kind")
+    search_fields = (
+        "order__reference",
+        "file_reference__reference",
+        "recipient_telegram_id",
+    )
+    readonly_fields = (
+        "order",
+        "order_reference",
+        "file_reference",
+        "work",
+        "work_status",
+        "source_attempt",
+        "kind",
+        "version",
+        "recipient_telegram_id",
+        "status",
+        "message_id",
+        "sent_at",
+        "failure_reason",
+        "outcome",
+        "duplicate_risk",
+        "created_at",
+        "updated_at",
+    )
+    fields = readonly_fields
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            "order",
+            "file_reference",
+            "work",
+            "source_attempt",
+        )
+
+    def get_urls(self):
+        return [
+            path(
+                "<int:attempt_id>/resend/",
+                self.admin_site.admin_view(self.resend_view),
+                name="orders_deliveryattempt_resend",
+            ),
+            *super().get_urls(),
+        ]
+
+    @admin.display(description="Order")
+    def order_reference(self, obj):
+        return obj.order.reference
+
+    @admin.display(description="Work status")
+    def work_status(self, obj):
+        return obj.work.status if obj.work_id else "-"
+
+    @admin.display(description="Duplicate risk")
+    def duplicate_risk(self, obj):
+        if obj.status == "uncertain":
+            return (
+                "Uncertain Telegram outcome: a controlled resend may "
+                "deliver a duplicate physical message."
+            )
+        return "-"
+
+    @admin.display(description="Resend warning")
+    def resend_warning(self, obj):
+        if obj.status == "uncertain":
+            return "Uncertain - resend may create a duplicate physical message"
+        return "-"
+
+    @admin.display(description="Controlled resend")
+    def resend_link(self, obj):
+        if not attempt_can_resend(obj):
+            return "-"
+        url = reverse(
+            "admin:orders_deliveryattempt_resend",
+            args=[obj.pk],
+            current_app=self.admin_site.name,
+        )
+        return format_html('<a href="{}">Controlled resend</a>', url)
+
+    def resend_view(self, request, attempt_id):
+        if not (
+            request.user.is_authenticated
+            and request.user.is_active
+            and request.user.is_staff
+            and request.user.has_perm("orders.change_order")
+        ):
+            raise PermissionDenied
+        attempt = (
+            DeliveryAttempt.objects.select_related(
+                "order", "file_reference", "work", "source_attempt"
+            )
+            .filter(pk=attempt_id)
+            .first()
+        )
+        if attempt is None:
+            raise Http404
+        template = "admin/orders/deliveryattempt/resend_attempt.html"
+        error = None
+        status = 200
+        correlation_key = request.POST.get("correlation_key", "").strip()
+        if request.method == "POST":
+            if not correlation_key or len(correlation_key) > 64:
+                error = "Retry key must be between 1 and 64 characters."
+                status = 400
+            else:
+                try:
+                    resend_delivery_attempt(
+                        attempt.pk,
+                        actor=request.user,
+                        correlation_key=correlation_key,
+                    )
+                except DeliveryResendUnauthorized:
+                    raise PermissionDenied
+                except DeliveryResendNotFound:
+                    raise Http404
+                except DeliveryResendConflict as exc:
+                    if exc.reason == "retry_key_conflict":
+                        error = "Retry key belongs to a different resend."
+                    elif exc.reason == "resend_not_confirmed":
+                        error = "The resend was not confirmed."
+                    else:
+                        error = "This attempt is no longer uncertain."
+                    status = 409
+                except DeliveryWaitingForMembership:
+                    error = (
+                        "Customer has left the public channel. Ask them to "
+                        "rejoin before resending."
+                    )
+                    status = 409
+                except DeliveryMembershipUnavailable:
+                    error = (
+                        "Channel membership could not be verified. "
+                        "Retry the resend."
+                    )
+                    status = 503
+                except (DeliveryRejected, DeliveryDeferred) as exc:
+                    error = (
+                        "Release checks failed before resend: "
+                        f"{exc.reason}."
+                    )
+                    status = 409
+                except DeliveryUncertain as exc:
+                    error = (
+                        "Telegram outcome is still uncertain: "
+                        f"{exc.reason}. The attempt was retained."
+                    )
+                    status = 409
+                except TelegramError as exc:
+                    error = (
+                        "Telegram rejected the resend: "
+                        f"{exc.reason}."
+                    )
+                    status = 409
+                else:
+                    messages.success(
+                        request, "Controlled resend confirmed and audited."
+                    )
+                    return redirect(
+                        reverse(
+                            "admin:orders_deliveryattempt_changelist",
+                            current_app=self.admin_site.name,
+                        )
+                    )
+            attempt = (
+                DeliveryAttempt.objects.select_related(
+                    "order", "file_reference", "work", "source_attempt"
+                )
+                .filter(pk=attempt.pk)
+                .first()
+            )
+        return render(
+            request,
+            template,
+            {
+                "title": "Controlled resend",
+                "attempt": attempt,
+                "correlation_key": correlation_key or uuid4().hex,
+                "error": error,
+            },
+            status=status,
+        )
 
     def has_add_permission(self, request):
         return False
