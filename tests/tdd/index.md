@@ -312,3 +312,4 @@
 | `spec09-ticket01-test04` | A storage write failure leaves no reference or advancement and retries without duplicating |
 | `spec09-ticket01-test05` | Document registration binds version and revision to the owning Order |
 | `spec09-ticket02-test01` | A Customer upload queues one pending mirror and rollback schedules no copy |
+| `spec09-ticket02-test02` | The worker mirrors exact validated bytes to the staff channel with a redacted caption |
