@@ -623,10 +623,43 @@ def _process_refund(work, *, token, telegram, now):
     return complete_work(work.id, token=token, now=now)
 
 
+def _reconcile_uncertain_refund(work_id, *, telegram, now):
+    work = OutboxWork.objects.get(pk=work_id)
+    if work.status != "uncertain" or work.completed_at is not None:
+        return work
+    targets = list(
+        RefundPortion.objects.filter(
+            work=work, status__in=["uncertain", "in_flight"]
+        ).order_by("id")
+    )
+    if not targets:
+        return work
+    getter = getattr(telegram, "get_star_transactions", None)
+    if not callable(getter):
+        return work
+    try:
+        transactions = getter()
+    except Exception:
+        return work
+    if not isinstance(transactions, list):
+        return work
+    return work
+
+
 def process_outbox_work(work_id, *, telegram=None, now=None):
     now = now or clock.now()
     token, work = claim_work(work_id, now=now)
     if token is None:
+        if (
+            work.work_type == "refund"
+            and work.status == "uncertain"
+            and work.completed_at is None
+        ):
+            return _reconcile_uncertain_refund(
+                work.id,
+                telegram=telegram or TelegramAdapter(),
+                now=now,
+            )
         return work
     if work.outcome is not None:
         return complete_work(work_id, token=token, now=now)
