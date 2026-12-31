@@ -289,3 +289,4 @@
 | `spec08-ticket04-test02` | Decline requires a Manager, rejects unpaid and accepted Orders, and returns the latest review version without opening a refund |
 | `spec08-ticket04-test03` | Declining records one pending portion per original Wallet allocation or Telegram receipt and enforces source uniqueness |
 | `spec08-ticket04-test04` | Replaying a decline returns the original decision and a fresh key creates no duplicate work, portions or audit |
+| `spec08-ticket04-test05` | Audit or work persistence failure rolls back the decline, refund portions and audit atomically |
