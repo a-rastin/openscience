@@ -58,6 +58,25 @@ class FileReference(models.Model):
     )
 
 
+class DocumentMirror(models.Model):
+    file_reference = models.OneToOneField(
+        FileReference,
+        on_delete=models.CASCADE,
+        related_name="mirror",
+    )
+    work = models.OneToOneField(
+        "outbox.OutboxWork",
+        on_delete=models.PROTECT,
+        related_name="document_mirror",
+    )
+    channel_id = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    message_id = models.BigIntegerField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class IntakeDraft(models.Model):
     customer = models.ForeignKey("access.Customer", on_delete=models.CASCADE)
     order = models.OneToOneField(

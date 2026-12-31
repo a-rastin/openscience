@@ -84,15 +84,59 @@ function removeContainer(name: string | undefined): void {
   spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
 }
 
-async function readRequestBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+async function readRawBody(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
-  const raw = Buffer.concat(chunks).toString("utf8");
+  return Buffer.concat(chunks);
+}
+
+async function readRequestBody(request: IncomingMessage): Promise<Record<string, unknown>> {
+  const raw = (await readRawBody(request)).toString("utf8");
   if (!raw) return {};
   if (String(request.headers["content-type"] ?? "").includes("application/json")) {
     return JSON.parse(raw);
   }
   return Object.fromEntries(new URLSearchParams(raw));
+}
+
+function parseMultipart(
+  contentType: string,
+  raw: Buffer,
+): {
+  fields: Record<string, string>;
+  files: Record<string, { fileName: string; content: Buffer }>;
+} {
+  const boundaryMatch = contentType.match(/boundary="?([^";]+)"?/);
+  const fields: Record<string, string> = {};
+  const files: Record<string, { fileName: string; content: Buffer }> = {};
+  if (!boundaryMatch) return { fields, files };
+  const delimiter = Buffer.from(`--${boundaryMatch[1]}`);
+  let position = raw.indexOf(delimiter);
+  while (position >= 0) {
+    const start = position + delimiter.length;
+    if (raw.subarray(start, start + 2).toString() === "--") break;
+    const next = raw.indexOf(delimiter, start);
+    if (next < 0) break;
+    let part = raw.subarray(start, next);
+    if (part.subarray(0, 2).toString() === "\r\n") part = part.subarray(2);
+    if (part.subarray(part.length - 2).toString() === "\r\n") {
+      part = part.subarray(0, part.length - 2);
+    }
+    const headerEnd = part.indexOf(Buffer.from("\r\n\r\n"));
+    if (headerEnd >= 0) {
+      const headerText = part.subarray(0, headerEnd).toString("utf8");
+      const content = part.subarray(headerEnd + 4);
+      const name = headerText.match(/name="([^"]+)"/)?.[1];
+      const fileName = headerText.match(/filename="([^"]*)"/)?.[1];
+      if (name && fileName !== undefined) {
+        files[name] = { fileName, content };
+      } else if (name) {
+        fields[name] = content.toString("utf8");
+      }
+    }
+    position = next;
+  }
+  return { fields, files };
 }
 
 function waitBeforeActing(request: IncomingMessage, delayMs: number): Promise<boolean> {
@@ -146,6 +190,12 @@ export default async function setup(): Promise<() => Promise<void>> {
   const telegramCalls: Array<{ chatId: string; userId: string }> = [];
   const telegramMessages: Array<{ chatId: string; text: string }> = [];
   const telegramDocuments: Array<{ chatId: string; document: string }> = [];
+  const telegramDocumentUploads: Array<{
+    chatId: string;
+    caption: string;
+    fileName: string;
+    contentBase64: string;
+  }> = [];
   const telegramFiles = new Map<string, Buffer>();
   const telegramFileSizes = new Map<string, number | null>();
   const telegramRefunds: Array<{
@@ -239,6 +289,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramCalls.length = 0;
             telegramMessages.length = 0;
             telegramDocuments.length = 0;
+            telegramDocumentUploads.length = 0;
             telegramFiles.clear();
             telegramFileSizes.clear();
             for (const [id, value] of Object.entries(payload.files ?? {})) {
@@ -278,6 +329,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               calls: telegramCalls,
               messages: telegramMessages,
               documents: telegramDocuments,
+              documentUploads: telegramDocumentUploads,
               refunds: telegramRefunds,
               starTransactionCalls: telegramStarTransactionCalls,
               starTransactionsInFlight: telegramStarTransactionsInFlight,
@@ -428,7 +480,12 @@ export default async function setup(): Promise<() => Promise<void>> {
           return;
         }
         if (url.pathname.endsWith("/sendDocument")) {
-          const body = request.method === "POST" ? await readRequestBody(request) : {};
+          const contentType = String(request.headers["content-type"] ?? "");
+          const rawBody =
+            request.method === "POST" && contentType.includes("multipart/form-data")
+              ? await readRawBody(request)
+              : null;
+          const body = rawBody ? parseMultipart(contentType, rawBody) : request.method === "POST" ? await readRequestBody(request) : {};
           telegramInFlight += 1;
           try {
             if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
@@ -458,7 +515,37 @@ export default async function setup(): Promise<() => Promise<void>> {
               });
               return;
             }
-            const chatId = String(body.chat_id ?? url.searchParams.get("chat_id") ?? "");
+            const chatId = String(
+              (rawBody ? body.fields.chat_id : body.chat_id) ??
+                url.searchParams.get("chat_id") ??
+                "",
+            );
+            if (rawBody) {
+              const file = body.files.document;
+              if (!file) {
+                send(400, { ok: false, error_code: 400, description: "document missing" });
+                return;
+              }
+              telegramDocumentUploads.push({
+                chatId,
+                caption: String(body.fields.caption ?? ""),
+                fileName: file.fileName,
+                contentBase64: file.content.toString("base64"),
+              });
+              if (action === "drop_after_act") {
+                request.socket.destroy();
+                return;
+              }
+              send(200, {
+                ok: true,
+                result: {
+                  message_id: telegramMessages.length + telegramDocuments.length + telegramDocumentUploads.length,
+                  chat: { id: Number(chatId) },
+                  document: { file_id: `upload-${telegramDocumentUploads.length}`, file_name: file.fileName },
+                },
+              });
+              return;
+            }
             const document = String(body.document ?? url.searchParams.get("document") ?? "");
             telegramDocuments.push({ chatId, document });
             if (action === "drop_after_act") {

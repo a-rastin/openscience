@@ -7,9 +7,11 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
+from django.db import transaction
 from django.utils.crypto import salted_hmac
 
-from orders.models import FileReference
+from orders.models import DocumentMirror, FileReference
+from outbox.services import commit_obligation
 from outbox.telegram import TelegramAdapter, TelegramError
 
 MAX_UPLOAD_SIZE = 20_000_000
@@ -237,14 +239,27 @@ def register_telegram_document(
             except OSError:
                 pass
         raise DocumentStorageError() from None
-    FileReference.objects.create(
-        order=order,
-        reference=reference,
-        purpose=purpose,
-        storage_path=str(path),
-        size=size,
-        checksum=checksum,
-        version=version,
-        revision=revision,
-    )
+    with transaction.atomic():
+        file_reference = FileReference.objects.create(
+            order=order,
+            reference=reference,
+            purpose=purpose,
+            storage_path=str(path),
+            size=size,
+            checksum=checksum,
+            version=version,
+            revision=revision,
+        )
+        work = commit_obligation(
+            work_type="document_mirror",
+            effect_key=f"document_mirror:{reference}",
+            target_version=version,
+            payload={
+                "order_reference": order.reference,
+                "document_reference": reference,
+                "version": version,
+                "purpose": purpose,
+            },
+        )
+        DocumentMirror.objects.create(file_reference=file_reference, work=work)
     return reference
