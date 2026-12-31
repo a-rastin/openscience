@@ -106,6 +106,17 @@ class IntakeAnswer(models.Model):
         ]
 
 
+class TitleEditPrompt(models.Model):
+    customer = models.OneToOneField(
+        "access.Customer",
+        on_delete=models.CASCADE,
+        related_name="title_edit_prompt",
+    )
+    order = models.ForeignKey(Order, on_delete=models.CASCADE)
+    version = models.PositiveIntegerField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class SyntheticDataConsent(models.Model):
     order = models.OneToOneField(
         Order,

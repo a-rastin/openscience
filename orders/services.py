@@ -2,8 +2,17 @@ import re
 from datetime import datetime, timezone as datetime_timezone
 from zoneinfo import ZoneInfo
 
-from orders.intake import intake_missing_step
-from orders.models import IntakeDraft, Order
+from django.db import IntegrityError, transaction
+
+from access.models import MutationRetry
+from orders.intake import intake_missing_step, intake_view
+from orders.models import (
+    IntakeAnswer,
+    IntakeDraft,
+    Order,
+    TitleEditPrompt,
+)
+from outbox.services import commit_obligation
 
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
@@ -203,3 +212,199 @@ def order_detail(customer, reference):
     if buttons:
         detail["buttons"] = buttons
     return detail
+
+
+class TitleEditError(Exception):
+    pass
+
+
+class TitleEditNotFound(TitleEditError):
+    pass
+
+
+class TitleEditInvalid(TitleEditError):
+    pass
+
+
+class TitleEditLocked(TitleEditError):
+    def __init__(self, order):
+        super().__init__("title_locked")
+        self.order = order
+
+
+class TitleEditConflict(TitleEditError):
+    def __init__(self, order):
+        super().__init__("order_version_conflict")
+        self.order = order
+
+
+class TitleEditRetryConflict(TitleEditError):
+    pass
+
+
+TITLE_EDIT_PROMPT_MESSAGE = "عنوان جدید پروپوزال خود را وارد کنید"
+
+
+def _validate_title(title):
+    if not isinstance(title, str) or not title.strip() or len(title) > 255:
+        raise TitleEditInvalid()
+
+
+def begin_title_edit_prompt(customer, reference, version):
+    with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .filter(customer=customer, reference=reference)
+            .first()
+        )
+        if order is None:
+            raise TitleEditNotFound()
+        if not title_is_editable(order):
+            raise TitleEditLocked(order)
+        if order.version != version:
+            raise TitleEditConflict(order)
+        TitleEditPrompt.objects.update_or_create(
+            customer=customer,
+            defaults={"order": order, "version": version},
+        )
+    return {
+        "view": "title_edit_prompt",
+        "message": TITLE_EDIT_PROMPT_MESSAGE,
+        "buttons": [
+            {
+                "text": "بازگشت به سفارش",
+                "action": f"order:{order.reference}",
+            }
+        ],
+    }
+
+
+def edit_order_title(
+    customer,
+    reference,
+    version,
+    title,
+    *,
+    retry_key,
+    return_to_intake=False,
+):
+    _validate_title(title)
+    mutation_input = {
+        "reference": reference,
+        "version": version,
+        "title": title,
+    }
+    try:
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .filter(customer=customer, reference=reference)
+                .first()
+            )
+            if order is None:
+                raise TitleEditNotFound()
+            existing = MutationRetry.objects.filter(
+                customer=customer,
+                action="edit_title",
+                retry_key=retry_key,
+            ).first()
+            if existing is not None:
+                if existing.input != mutation_input:
+                    raise TitleEditRetryConflict()
+                TitleEditPrompt.objects.filter(customer=customer).delete()
+                return existing.result
+            if not title_is_editable(order):
+                raise TitleEditLocked(order)
+            if order.version != version:
+                raise TitleEditConflict(order)
+            order.title = title
+            order.version += 1
+            order.save(update_fields=["title", "version"])
+            draft = IntakeDraft.objects.filter(order=order).first()
+            if draft is not None:
+                IntakeAnswer.objects.update_or_create(
+                    draft=draft,
+                    field="title",
+                    defaults={"value": title},
+                )
+            work = commit_obligation(
+                work_type="notification",
+                effect_key=(
+                    f"notification:title_edit:"
+                    f"{order.reference}:v{order.version}"
+                ),
+                target_version=order.version,
+                payload={
+                    "order_reference": order.reference,
+                    "customer_id": customer.id,
+                    "telegram_id": customer.telegram_id,
+                    "text": (
+                        f"عنوان سفارش شما به «{order.title}» "
+                        "به‌روزرسانی شد."
+                    ),
+                },
+            )
+            pending_work_ids = [work.id]
+            if (
+                return_to_intake
+                and draft is not None
+                and draft.status == "active"
+            ):
+                result = {
+                    **intake_view(draft),
+                    "pending_work_ids": pending_work_ids,
+                }
+            else:
+                result = {
+                    **order_detail(customer, reference),
+                    "pending_work_ids": pending_work_ids,
+                }
+            MutationRetry.objects.create(
+                customer=customer,
+                action="edit_title",
+                retry_key=retry_key,
+                input=mutation_input,
+                result=result,
+                result_status=200,
+                pending_work_ids=pending_work_ids,
+            )
+            TitleEditPrompt.objects.filter(customer=customer).delete()
+            return result
+    except IntegrityError:
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="edit_title",
+            retry_key=retry_key,
+        ).first()
+        if existing is None:
+            raise
+        if existing.input != mutation_input:
+            raise TitleEditRetryConflict()
+        return existing.result
+
+
+def submit_title_edit_prompt(customer, title, *, retry_key):
+    prompt = (
+        TitleEditPrompt.objects.select_related("order")
+        .filter(customer=customer)
+        .first()
+    )
+    if prompt is None:
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="edit_title",
+            retry_key=retry_key,
+        ).first()
+        if existing is None:
+            return None
+        if existing.input.get("title") != title:
+            raise TitleEditRetryConflict()
+        return existing.result
+    return edit_order_title(
+        customer,
+        prompt.order.reference,
+        prompt.version,
+        title,
+        retry_key=retry_key,
+        return_to_intake=True,
+    )
