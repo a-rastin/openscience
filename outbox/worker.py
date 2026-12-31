@@ -444,6 +444,21 @@ def _refund_outcome(portions, *, response=None):
     }
 
 
+def _release_refund_claim(work_id, *, token):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return work
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(update_fields=["lease_expires_at", "claim_token"])
+        return work
+
+
 def _process_refund(work, *, token, telegram, now):
     payload = work.payload if isinstance(work.payload, dict) else {}
     telegram_id = payload.get("telegram_id") or payload.get("user_id")
@@ -486,10 +501,15 @@ def _process_refund(work, *, token, telegram, now):
         if record_work_outcome(work.id, token=token, outcome=outcome) is None:
             return OutboxWork.objects.get(pk=work.id)
         return complete_work(work.id, token=token, now=now)
+    telegram_pending = [
+        portion for portion in pending if portion.payment_receipt_id is None
+    ]
+    if not telegram_pending:
+        return _release_refund_claim(work.id, token=token)
     if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
         raise ValueError("invalid telegram recipient")
     last_response = None
-    for portion in pending:
+    for portion in telegram_pending:
         if (
             _mark_portion_in_flight(
                 work.id, token=token, portion_key=portion.portion_key
@@ -534,6 +554,8 @@ def _process_refund(work, *, token, telegram, now):
     portions = list(
         RefundPortion.objects.filter(work_id=work.id).order_by("id")
     )
+    if any(portion.status != "completed" for portion in portions):
+        return _release_refund_claim(work.id, token=token)
     outcome = _refund_outcome(portions, response=last_response)
     if record_work_outcome(work.id, token=token, outcome=outcome) is None:
         return OutboxWork.objects.get(pk=work.id)

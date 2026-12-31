@@ -3,7 +3,6 @@ from django.utils.html import format_html
 from unfold.admin import ModelAdmin
 
 from outbox.models import OutboxWork, RefundPortion
-from outbox.refunds import refund_progress
 
 
 def _portion_source(portion):
