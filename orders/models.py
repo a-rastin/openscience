@@ -48,6 +48,14 @@ class FileReference(models.Model):
     )
     checksum = models.CharField(max_length=64, blank=True, default="", db_default="")
     size = models.PositiveIntegerField(null=True, blank=True)
+    version = models.PositiveIntegerField(default=1, db_default=1)
+    revision = models.ForeignKey(
+        "revisions.Revision",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="documents",
+    )
 
 
 class IntakeDraft(models.Model):
