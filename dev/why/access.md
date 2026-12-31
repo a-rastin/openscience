@@ -222,7 +222,7 @@ Order history pages newest-first by `created_at` then `pk`. The next-page button
 **Source:** ticket-06 acceptance criteria; system design; commits 4f63899, b14d8a1, 55212b1
 **Revisit when:** Payments, Delivery, or Revisions own records that Order detail must read, or installment and deadline facts move out of Orders
 
-`orders.services.order_detail` reads the Customer-owned Order and derives installment status and permitted actions directly from `Order.state`: Deposit is settled outside intake/awaiting_deposit, Final Payment is settled in paid_awaiting_delivery/delivered, title editing is offered only in awaiting_review for thesis_proposal, and Final Payment is offered only in ready_for_final_payment. Delivery and Revision deadlines render only when the stored accepted_at/due_at or revision_confirmed_at/revision_due_at pair is present.
+`orders.services.order_detail` reads the Customer-owned Order and derives installment status and permitted actions directly from `Order.state`: Deposit is settled outside intake/awaiting_deposit, Final Payment is settled in paid_awaiting_delivery/delivered, Final Payment is offered only in ready_for_final_payment, and title editing was originally offered only in awaiting_review for thesis_proposal; spec-08 ticket-02 later opened it in intake, awaiting_selection, awaiting_deposit and awaiting_review unless the draft was discarded. Delivery and Revision deadlines render only when the stored accepted_at/due_at or revision_confirmed_at/revision_due_at pair is present.
 
 **Reason:** ticket-06 must show current state, installment status, deadlines, and permitted actions while Payments, Delivery, and Revisions have no implemented interfaces yet. Keeping the detail view a read projection of Orders columns leaves settlement, deadline calculation, and file release to those owning modules instead of duplicating their rules during spec-01. Deriving status and action availability from state is inferred from the implementation rather than stated verbatim in the criteria.
 
@@ -248,16 +248,30 @@ Order history pages newest-first by `created_at` then `pk`. The next-page button
 **Id:** 35850b1c-ab6d-4b51-8e81-1547f1a811c3
 **Type:** decision
 **Type:** workaround
-**Status:** active
+**Status:** superseded
 **Evidence:** confirmed
 **Source:** spec-01 system design; ticket-06 and spec-02 ticket-03 acceptance criteria; commits b14d8a1, 44c3658, e3cc623, 358b9ad, 806aaaa, 5ed2c55, d9575ec
-**Revisit when:** Order actions move to a shared mutation endpoint with explicit retry keys, title editing extends past review, or versionless prompt callbacks are no longer in Telegram chats
+**Revisit when:** already superseded for editable states, versionless prompt callbacks and retry-key handling by the entry below; row locking, version conflicts and versionless title mutation rejection remain active
 
 `edit_title` callbacks embed the Order version in opaque callback data (`edit_title:<reference>:<version>`). The handler locks the owned Order with `select_for_update()` in a transaction, rejects edits outside awaiting_review/thesis_proposal with 409 `title_locked`, rejects a stale version with 409 `order_version_conflict`, and returns the latest authorized Order title and version with the `open_order_detail` action. Current-version edits validate a non-empty title up to 255 characters and increment the version. Any callback carrying a `title` without a valid version (missing separator, non-numeric, or less than 1) returns 400 `invalid_order_version` without writing, while a prompt-only versionless `edit_title:<reference>` callback without a title still returns the generic acknowledgement after ownership is confirmed.
 
 **Reason:** a button replayed after another edit or Manager Acceptance must not overwrite a newer title, and embedding the last-seen version in callback data carries it without server-side conversation state. Locking the row serializes a title edit against concurrent edits and acceptance, including edits submitted under distinct retry keys, while 409 responses carry the latest version so the bot can refresh from detail. A versionless prompt callback is not a mutation, so acknowledging it preserves older keyboards already delivered; accepting a title edit without a version would allow an unversioned mutation to bypass conflict detection.
 
 **Rejected alternative:** let the latest edit win, keep the last-seen version in server-side session state, reject the versionless prompt callback too, or accept versionless edits. Last-write-wins would silently replace a title changed since the button was shown; session state would not travel with forwarded buttons or survive restarts; rejecting prompt-only legacy callbacks would turn older delivered keyboards into validation errors, while accepting title edits without a version leaves edits unprotected against stale views.
+
+## Title edits stay open through review with a stored reply prompt
+
+**Id:** b0f2a629-ac8d-47f7-854b-c84929681586
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-02 acceptance criteria; commits b80220b, c89cdaf, 1f5161a, a656a11
+
+Thesis proposal titles are editable in `intake`, `awaiting_selection`, `awaiting_deposit` and `awaiting_review` unless the Order has a discarded draft. A title mutation locks the Order, requires ownership, membership and the current version, updates `Order.title`, its version and the linked `IntakeAnswer` together, commits the title notification and stores the result under the retry key. A callback without a title opens a Persian prompt recorded in `TitleEditPrompt` for the Customer with the Order and version; the following plain reply applies the edit and returns either the active intake's current step or Order detail.
+
+**Reason:** the Customer must be able to correct a title during intake, after selecting a Price Offer and through review while keeping prior answers, current step, Quote and funding intact, and both the Customer and Manager must see the same latest title. Updating the intake answer with the Order keeps resumed intake consistent with history and review. Persisting the prompt on the Customer lets a reply after a restart or a retried update target the same Order version while the mutation retry record handles replay and changed input. Locking discarded drafts keeps an abandoned form from mutating a title.
+
+**Rejected alternative:** alternatives unknown — the recorded commits and criteria do not show whether a separate stored prompt row was weighed against conversation state held elsewhere.
 
 ## Error prompts render only known reasons and whitelisted fields
 
