@@ -324,3 +324,4 @@
 | `spec09-ticket03-test05` | The original ZIP is verified in private storage with one mirror and a redacted audit while a revised archive keeps its own version and Revision link |
 | `spec09-ticket03-test06` | Racing two uploads for one version lets one archive win while identical retries return it and replacements cannot change bytes or schedule another copy |
 | `spec09-ticket03-test07` | Manager consent view guards, archive safety and format checks, mirror and audit evidence, revision links and retries work at the Django seam |
+| `spec09-ticket04-test01` | Original readiness denies payment and release before marking and rejects unavailable archives, stale versions and unauthorized actions without changing the Order |
