@@ -309,3 +309,4 @@
 | `spec09-ticket01-test01` | An oversized Telegram document is rejected with a Persian smaller-file prompt while the exact limit advances |
 | `spec09-ticket01-test02` | Unsafe and malformed uploads are rejected and quarantined while truncated downloads stay unavailable |
 | `spec09-ticket01-test03` | Accepted uploads persist verified bytes with metadata, ownership checks and authorized Manager review access |
+| `spec09-ticket01-test04` | A storage write failure leaves no reference or advancement and retries without duplicating |
