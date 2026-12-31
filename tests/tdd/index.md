@@ -328,3 +328,4 @@
 | `spec09-ticket04-test02` | A failed private mirror does not block original readiness, the owner sees the Persian ready status and fixed payment while exactly one required notice is queued even with optional notifications disabled |
 | `spec09-ticket04-test03` | Readiness commits its transition, notice and audit atomically, rolls back on notice enqueue failure, retries a later Telegram outage and deduplicates repeated or concurrent actions |
 | `spec09-ticket04-test04` | Notice receipt and checkout approval alone never release bytes while Stars and Wallet settlements each queue one release for the registered original archive and revised archives reopen nothing |
+| `spec09-ticket04-test05` | Manager readiness guards, mirror-independent original transition with required notice and audit, rollback and outage retry, original-archive releases on Stars and Wallet settlements, and revised-archive non-reopening work at the Django seam |
