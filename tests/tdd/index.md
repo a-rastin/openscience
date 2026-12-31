@@ -284,3 +284,4 @@
 | `spec08-ticket03-test02` | Order acceptance requires a Manager, rejects unpaid Orders and returns the latest version for stale reviews |
 | `spec08-ticket03-test03` | Racing a title edit against acceptance requires fresh review when the edit wins and locks the title when acceptance wins |
 | `spec08-ticket03-test04` | An identical acceptance retry returns the original commitment while a fresh key cannot move the deadline or duplicate audit |
+| `spec08-ticket03-test05` | Audit failure rolls back acceptance and leaves the Order editable in review |
