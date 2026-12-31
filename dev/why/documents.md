@@ -109,3 +109,19 @@ Every paid archive delivery write records one `DeliveryAttempt` with the Order, 
 **Reason:** an ambiguous response does not show whether Telegram delivered the file, so automatic retry or ordinary retrieval could send a duplicate physical document, while recording each attempt preserves both the uncertainty and the later confirmation. Requiring a Manager decision after fresh release checks keeps delivery recoverable without guessing, and the audit trail makes duplicate risk explicit. Anchoring eligibility to the first confirmed original Telegram timestamp prevents later recovery sends and revised archives from restarting or overwriting the Revision window.
 
 **Rejected alternative:** automatically retry uncertain releases, treat a recovered in-flight attempt as delivered, let Customer retrieval resend an uncertain attempt, or derive Revision eligibility from the most recent send. Automatic retry can deliver the archive twice, assuming success or failure discards evidence of one outcome, retrieval would bypass the Manager's duplicate-risk decision, and latest-send eligibility would let a later resend or revised version move the original delivery start.
+
+## Retention review never expires access and deletion records survive restore
+
+**Id:** fcee9b2b-0b61-4fc0-bcca-b30f0e6093ce
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-09 implementation decisions; ticket-07 acceptance criteria; commits 7df69c2, 2df2da0, 1b7a186, 13179cf, 2cce786
+**Revisit when:** retention policy gains automatic expiry, or isolated restore no longer replays exported deletion records before reads and dispatch
+
+Periodic `RetentionReview` snapshots list every retained original and revised version with its channel-copy status and never change access or file availability on their own, even after the free Revision month. Authorized deletion commits a durable `DocumentDeletion`, blocks the `FileReference`, cancels queued mirror and release work, creates cleanup tasks for private bytes and known channel copies, and writes a redacted audit entry in one row-locked transaction; repeating deletion reuses the record and completed tasks. Private-byte removal and Telegram `deleteMessage` outcomes stay `pending` or `unresolved` with evidence until verified removed, are retried without claiming success, and track a channel copy confirmed by an already in-flight worker. Restore exports deletion records with their known channel copies, reapplies them before enabling reads or dispatch, and reports recovery issues while leaving unrelated retained documents retrievable.
+
+**Reason:** retention is a review obligation rather than an expiry timer, so access changes only through explicit authorized deletion with an audit trail. Committing the deletion record, access denial, work cancellation and cleanup tasks together keeps deleted bytes or queued workers from reviving access after a crash or restore; persisting each cleanup target makes partial storage or Telegram failures visible and retryable instead of silently reporting removal, and recording in-flight channel copies closes the race between upload success and deletion. Reapplying exported records closes the window where restoring a pre-deletion snapshot would restore bytes and open access before dispatch resumes.
+
+**Rejected alternative:** expire or block retained documents during review, treat the missing private file as the deletion source of truth, make deletion best-effort without durable cleanup tasks, or assume deleting channel messages removes copies from recipient devices. Automatic expiry would remove access retention deliberately preserves; relying on file absence would lose the audit record and let restored or still-queued work reopen access; best-effort cleanup would hide failed or unverified removals; and recipient devices retain downloaded copies regardless of channel deletion.
