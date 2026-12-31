@@ -505,6 +505,7 @@ def accept_order(order_id, *, reviewed_version, actor, correlation_key):
                     "due_at",
                 ]
             )
+            TitleEditPrompt.objects.filter(order=order).delete()
             ManagerAction.objects.create(
                 manager=actor,
                 target_type="order",

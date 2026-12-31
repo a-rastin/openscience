@@ -39,6 +39,7 @@ from orders.services import (
     TitleEditRetryConflict,
     begin_title_edit_prompt,
     edit_order_title,
+    format_tehran_datetime,
     order_detail,
     submit_title_edit_prompt,
 )
@@ -124,10 +125,13 @@ def _order_history_response(customer, cursor):
     lines = ["سفارش‌های من"]
     buttons = []
     for order in page:
-        lines.append(
+        entry = (
             f"عنوان: {order.title}\nکد سفارش: {order.reference}\n"
             f"وضعیت: {STATE_LABELS.get(order.state, order.state)}"
         )
+        if order.due_at is not None:
+            entry += f"\nمهلت تحویل: {format_tehran_datetime(order.due_at)}"
+        lines.append(entry)
         buttons.append(
             {
                 "text": "مشاهده سفارش",
