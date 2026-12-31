@@ -288,3 +288,4 @@
 | `spec08-ticket04-test01` | A Manager declines a settled Order from the dashboard and the Customer sees a declined Order with a pending refund |
 | `spec08-ticket04-test02` | Decline requires a Manager, rejects unpaid and accepted Orders, and returns the latest review version without opening a refund |
 | `spec08-ticket04-test03` | Declining records one pending portion per original Wallet allocation or Telegram receipt and enforces source uniqueness |
+| `spec08-ticket04-test04` | Replaying a decline returns the original decision and a fresh key creates no duplicate work, portions or audit |
