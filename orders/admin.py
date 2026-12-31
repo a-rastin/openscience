@@ -8,6 +8,7 @@ from django.contrib import admin, messages
 from django.contrib.auth import get_permission_codename
 from django.core.exceptions import PermissionDenied
 from django.http import FileResponse, Http404
+from django.db import DatabaseError
 from django.db.models import Q
 from django.shortcuts import redirect, render
 from django.urls import path, reverse
@@ -537,6 +538,13 @@ class OrderReviewAdmin(ModelAdmin):
             return render_page(
                 status=409,
                 error="Retry key belongs to a different readiness action.",
+                version=order.version,
+                key=key,
+            )
+        except DatabaseError:
+            return render_page(
+                status=503,
+                error="Readiness could not be saved. Retry the same action.",
                 version=order.version,
                 key=key,
             )
