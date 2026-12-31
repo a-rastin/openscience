@@ -23,7 +23,7 @@ test("Order acceptance requires a Manager, rejects unpaid Orders and returns the
       ["accept-guards-staff-980702"],
     );
 
-    const unpaid = await seedReviewOrder(client, state, "980711", "unpaid-guard", 0);
+    const unpaid = await seedReviewOrder(client, state, "980711", "guard-unpaid", 0);
     const unpaidPath = `/admin/orders/order/${unpaid.orderId}/accept/`;
     expect((await fetchAdminPage(state, unpaidPath)).status).toBe(302);
     expect((await fetchAdminPage(state, unpaidPath, staff)).status).toBe(403);
@@ -39,7 +39,7 @@ test("Order acceptance requires a Manager, rejects unpaid Orders and returns the
       client,
       state,
       "980712",
-      "unpaid-review-guard",
+      "guard-review-unpaid",
       0,
     );
     await client.query(
