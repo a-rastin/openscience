@@ -30,3 +30,18 @@ The private document reference is a salted HMAC of the owning Order, purpose, ve
 **Reason:** a retry after a failed transaction must not duplicate files, references or intake progress. Raising a storage error distinct from validation errors keeps the update inbox entry unfinished so the same submission can be retried, while deterministic reference derivation makes that retry safe to repeat.
 
 **Rejected alternative:** generate a random private reference per attempt or treat storage failures as ordinary validation errors. A random reference would leave orphaned files on retry and risk duplicate documents, and completing the update as a validation failure would consume the retry key and force the Customer to resubmit instead of letting the same request recover.
+
+## Document mirrors are separate durable copies of validated bytes
+
+**Id:** cefad2d5-bfc6-44bf-9163-ba05ec661392
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-09 implementation decisions; ticket-02 acceptance criteria; commits bdf2cb6, 29e6590, b992387, db2c0d5
+**Revisit when:** mirror delivery is folded into Customer release work or channel copies are replaced by a shared reference store
+
+Each available document commits its own `document_mirror` outbox obligation and `DocumentMirror` row in the registration transaction, keyed by the private document reference, rather than reusing Customer release work or sending inline. The worker rechecks Order ownership, document availability, target and payload versions, private-root containment, size and checksum, then sends the exact validated bytes to the configured staff-only channel through a multipart upload with only version and purpose in the caption, recording the channel and message ID once. Exhausted work stays on the same obligation, and an authorized audited Manager retry resets and re-arms that work rather than creating a new copy.
+
+**Reason:** the staff channel copy must be independent of Customer delivery, payment and Revision eligibility, must survive queue loss through the existing durable outbox, and must never expose identifying or private metadata. Sending the stored validated bytes instead of a Telegram file reference guarantees the channel receives exactly the accepted content even if the original reference or upload path is unavailable, and re-arming the same work preserves one-copy-per-document idempotency across retries. Rechecking availability and version before sending ensures quarantined, withdrawn or superseded content produces no outgoing bytes and visible failure cannot block fulfillment.
+
+**Rejected alternative:** send the mirror inline during upload, reuse Customer `file_release` work, forward the Telegram `file_id`, or create a fresh outbox entry on Manager retry. Inline sending would tie intake to Telegram availability and could leak a copy before the upload transaction commits; reusing release work would couple mirror failure to delivery and Revision eligibility; forwarding `file_id` would bypass the verified private bytes and could point at content not stored by this service; a fresh retry entry would risk duplicate channel copies and lose the original attempt history.
