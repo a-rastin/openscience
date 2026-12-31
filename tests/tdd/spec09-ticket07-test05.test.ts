@@ -192,7 +192,11 @@ test("Restored pre-deletion snapshot bytes and stale jobs stay blocked after rea
        WHERE id = ANY($1::int[])`,
       [[mirrorWorkId, releaseWorkId]],
     );
-    const before = await runOutbox(["recovery-issues"]);
+    const before = await runOutbox([
+      "recovery-issues",
+      "--records-file",
+      recordsFile,
+    ]);
     expect(before.code, before.stderr).toBe(0);
     expect(JSON.parse(before.stdout).issues.length).toBeGreaterThan(0);
 
@@ -254,7 +258,11 @@ test("Restored pre-deletion snapshot bytes and stale jobs stay blocked after rea
       { target_type: "channel_copy", status: "pending", message_id: 701 },
       { target_type: "private_bytes", status: "completed", message_id: null },
     ]);
-    const issuesAfter = await runOutbox(["recovery-issues"]);
+    const issuesAfter = await runOutbox([
+      "recovery-issues",
+      "--records-file",
+      recordsFile,
+    ]);
     expect(issuesAfter.code, issuesAfter.stderr).toBe(0);
     expect(JSON.parse(issuesAfter.stdout).issues).toEqual([]);
 
