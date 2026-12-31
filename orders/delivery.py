@@ -17,7 +17,8 @@ from orders.models import (
     FileReference,
     Order,
 )
-from outbox.telegram import TelegramError
+from outbox.models import OutboxWork
+from outbox.telegram import TelegramAdapter, TelegramError
 
 DELIVERY_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
 
@@ -57,6 +58,22 @@ class DeliveryResult:
     send: DeliverySend
     response: dict
     already_confirmed: bool = False
+
+
+class OrderFileNotFound(Exception):
+    pass
+
+
+class OrderFileUnavailable(Exception):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class OrderFileSendPending(Exception):
+    def __init__(self, reason=""):
+        super().__init__(reason)
+        self.reason = reason
 
 
 class _Unavailable(Exception):
@@ -248,3 +265,70 @@ def first_confirmed_original_delivery(order):
         .order_by("sent_at", "id")
         .first()
     )
+
+
+def retrieve_order_archive(
+    customer, order_reference, file_reference, *, telegram=None, now=None
+):
+    from outbox import clock
+    from outbox.worker import process_outbox_work
+
+    order = (
+        Order.objects.select_related("customer")
+        .filter(customer=customer, reference=order_reference)
+        .first()
+    )
+    if order is None:
+        raise OrderFileNotFound()
+    document = FileReference.objects.filter(
+        order=order, reference=file_reference
+    ).first()
+    if document is None:
+        raise OrderFileNotFound()
+    if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
+        return {"status": "ignored"}
+    if order.state not in DELIVERY_ELIGIBLE_STATES:
+        raise OrderFileUnavailable("release_ineligible")
+    work = (
+        OutboxWork.objects.filter(
+            work_type="file_release",
+            payload__order_reference=order.reference,
+            payload__document_reference=document.reference,
+        )
+        .order_by("-id")
+        .first()
+    )
+    if work is None:
+        if DeliverySend.objects.filter(
+            order=order, file_reference=document
+        ).exists():
+            return {"status": "already_delivered"}
+        raise OrderFileUnavailable("release_ineligible")
+    was_completed = work.completed_at is not None
+    result = process_outbox_work(
+        work.id,
+        telegram=telegram or TelegramAdapter(),
+        now=now or clock.now(),
+    )
+    reason = result.failure_reason
+    if not reason and isinstance(result.outcome, dict):
+        reason = result.outcome.get("reason", "")
+    if result.status == "completed":
+        return {
+            "status": (
+                "already_delivered" if was_completed else "delivered"
+            )
+        }
+    if result.status == "waiting_for_membership":
+        raise DeliveryWaitingForMembership()
+    if reason == "membership_check_unavailable":
+        raise DeliveryMembershipUnavailable()
+    if result.status == "skipped":
+        raise OrderFileUnavailable(reason or "release_ineligible")
+    if result.status in {"pending", "exhausted"}:
+        if not reason:
+            return {"status": "pending"}
+        raise OrderFileSendPending(reason)
+    if result.status == "uncertain":
+        raise OrderFileSendPending(reason or "telegram_outcome_uncertain")
+    return {"status": result.status}
