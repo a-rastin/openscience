@@ -280,3 +280,4 @@
 | `spec08-ticket02-test04` | Racing two title edits from one version commits one change, returns the latest version to the loser and replays or rejects the winning key safely |
 | `spec08-ticket02-test05` | Title edit prompt asks in Persian and returns to the current intake step |
 | `spec08-ticket02-test06` | The edit prompt returns to the current intake step, rejects stale prompts and returns Order detail after review |
+| `spec08-ticket03-test01` | A Manager accepts a reviewed Rush Order with a deadline 72 hours later shown in Tehran Solar Hijri time |
