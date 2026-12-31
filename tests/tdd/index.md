@@ -276,3 +276,4 @@
 | `spec08-ticket01-test03` | Manager review shows the applicable thesis evidence and audits each authorized source download |
 | `spec08-ticket02-test01` | Editing the title during intake keeps earlier answers and the current step after restart and remains available through Price Offer presentation |
 | `spec08-ticket02-test02` | Title edits while awaiting Deposit and review keep the Rush Quote, funding and both Customer and Manager views current |
+| `spec08-ticket02-test03` | Title edits require membership, ownership, thesis proposal writing and an editable state without changing rejected Orders |
