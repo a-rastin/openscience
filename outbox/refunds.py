@@ -192,6 +192,8 @@ def record_refund_evidence(
     outcome,
     evidence=None,
     now=None,
+    claim_token=None,
+    hold_claim=False,
 ):
     if outcome not in {"completed", "unsuccessful"}:
         raise ValueError("invalid refund evidence outcome")
@@ -200,6 +202,8 @@ def record_refund_evidence(
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         if work.work_type != "refund":
             raise ValueError("work is not a refund")
+        if claim_token is not None and work.claim_token != claim_token:
+            return None
         ensure_refund_portions(work)
         portion = RefundPortion.objects.select_for_update().get(
             work=work, portion_key=portion_key
@@ -234,26 +238,30 @@ def record_refund_evidence(
                 }
                 work.failure_reason = ""
                 work.completed_at = now
-                work.lease_expires_at = None
-                work.claim_token = None
+                if not hold_claim:
+                    work.lease_expires_at = None
+                    work.claim_token = None
             elif not remaining:
                 work.status = "pending"
                 work.outcome = None
                 work.failure_reason = "refund_total_mismatch"
                 work.next_retry_at = now
-                work.lease_expires_at = None
-                work.claim_token = None
+                if not hold_claim:
+                    work.lease_expires_at = None
+                    work.claim_token = None
             elif any(p.status == "uncertain" for p in remaining):
                 work.status = "uncertain"
                 work.outcome = {"state": "uncertain"}
-                work.lease_expires_at = None
-                work.claim_token = None
+                if not hold_claim:
+                    work.lease_expires_at = None
+                    work.claim_token = None
             else:
                 work.status = "pending"
                 work.outcome = None
                 work.next_retry_at = now
-                work.lease_expires_at = None
-                work.claim_token = None
+                if not hold_claim:
+                    work.lease_expires_at = None
+                    work.claim_token = None
             work.save()
             if work.status == "completed":
                 mark_refunded_obligation(work)
@@ -265,8 +273,9 @@ def record_refund_evidence(
         work.outcome = None
         work.failure_reason = "refund_unsuccessful"
         work.next_retry_at = now
-        work.lease_expires_at = None
-        work.claim_token = None
+        if not hold_claim:
+            work.lease_expires_at = None
+            work.claim_token = None
         work.save()
         return work
 

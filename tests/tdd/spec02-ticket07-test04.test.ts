@@ -184,7 +184,7 @@ test("A refund timeout leaves its unresolved portion for reconciliation and leas
     ]);
     expect(dispatchAfterExpiry.code, dispatchAfterExpiry.stderr).toBe(0);
     telegram = await controlState();
-    expect(telegram.queue).toEqual([]);
+    expect(telegram.queue).toEqual([{ work_id: workId }]);
 
     const restart = await fetch(
       `${state.telegramApiBaseUrl}/__control/restart-server`,

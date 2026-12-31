@@ -17,7 +17,8 @@ def lease_due_work(*, now=None, lease_seconds=None, limit=100):
         rows = list(
             OutboxWork.objects.select_for_update(skip_locked=True)
             .filter(
-                status="pending",
+                Q(status="pending")
+                | Q(status="uncertain", work_type="refund"),
                 completed_at__isnull=True,
                 next_retry_at__lte=now,
             )

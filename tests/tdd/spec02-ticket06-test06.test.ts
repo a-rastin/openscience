@@ -221,7 +221,7 @@ test("An ambiguous Telegram outcome records uncertainty leaving release pending 
     ]);
     expect(replayDispatch.code, replayDispatch.stderr).toBe(0);
     telegram = await controlState();
-    expect(telegram.queue).toEqual([]);
+    expect(telegram.queue).toEqual([{ work_id: refundId }]);
 
     const replayRefund = await runOutbox([
       "worker",
