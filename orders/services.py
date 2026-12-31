@@ -136,10 +136,14 @@ EDITABLE_TITLE_STATES = {
 
 
 def title_is_editable(order):
-    return (
-        order.offering == "thesis_proposal"
-        and order.state in EDITABLE_TITLE_STATES
-    )
+    if (
+        order.offering != "thesis_proposal"
+        or order.state not in EDITABLE_TITLE_STATES
+    ):
+        return False
+    return not IntakeDraft.objects.filter(
+        order=order, status="discarded"
+    ).exists()
 
 
 def order_detail(customer, reference):
