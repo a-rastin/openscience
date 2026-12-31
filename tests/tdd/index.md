@@ -342,3 +342,4 @@
 | `spec09-ticket06-test05` | First confirmed original resend stays the eligibility start across later redelivery and a confirmed revised version |
 | `spec09-ticket06-test06` | Uncertain attempts, replay refusal, controlled resend authorization and audit, and repeated release checks work at the Django seam |
 | `spec09-ticket07-test01` | Repeated retention reviews keep retained versions accessible past the free Revision month and show channel copy status |
+| `spec09-ticket07-test02` | Authorized deletion atomically records deletion, blocks access, cancels queued work and audits redacted while unrelated documents stay accessible |
