@@ -294,3 +294,4 @@
 | `spec08-ticket05-test01` | A declined Wallet-funded Deposit restores each grant's credit once, keeps the original spends and completes without a Telegram refund |
 | `spec08-ticket05-test02` | Wallet restoration and completion evidence roll back together on write failure, then retry and replay restore nothing extra |
 | `spec08-ticket05-test03` | Mixed Deposit Wallet work restores only the 100 credit and leaves 325 external Stars pending with separate Manager progress |
+| `spec08-ticket05-test04` | Order Manager detail shows the restored Wallet amount and its ledger evidence |
