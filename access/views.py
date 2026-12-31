@@ -30,7 +30,7 @@ from orders.intake import (
     resume_intake,
     start_intake,
 )
-from orders.models import FileReference, IntakeDraft, Order
+from orders.models import FileReference, IntakeAnswer, IntakeDraft, Order
 from orders.services import STATE_LABELS, order_detail, title_is_editable
 from outbox.services import commit_obligation
 from payments import services as payments
@@ -860,6 +860,13 @@ def _dispatch_update(data, sender_id, customer):
                         order.title = title
                         order.version += 1
                         order.save(update_fields=["title", "version"])
+                        draft = IntakeDraft.objects.filter(order=order).first()
+                        if draft is not None:
+                            IntakeAnswer.objects.update_or_create(
+                                draft=draft,
+                                field="title",
+                                defaults={"value": title},
+                            )
                         work = commit_obligation(
                             work_type="notification",
                             effect_key=(

@@ -127,8 +127,19 @@ def intake_is_complete(order):
     return draft.status == "completed" and intake_missing_step(draft) is None
 
 
+EDITABLE_TITLE_STATES = {
+    "intake",
+    "awaiting_selection",
+    "awaiting_deposit",
+    "awaiting_review",
+}
+
+
 def title_is_editable(order):
-    return order.state == "awaiting_review" and order.offering == "thesis_proposal"
+    return (
+        order.offering == "thesis_proposal"
+        and order.state in EDITABLE_TITLE_STATES
+    )
 
 
 def order_detail(customer, reference):
