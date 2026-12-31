@@ -39,6 +39,15 @@ export async function fetchAdminPage(
   return { status: response.status, html, csrfToken, csrfCookie };
 }
 
+function sessionCookie(sessionid: string | undefined, page: AdminFormPage): string {
+  return [
+    sessionid ? `sessionid=${sessionid}` : "",
+    page.csrfCookie ? `csrftoken=${page.csrfCookie}` : "",
+  ]
+    .filter(Boolean)
+    .join("; ");
+}
+
 export async function postAdminForm(
   state: HarnessState,
   path: string,
@@ -46,12 +55,6 @@ export async function postAdminForm(
   page: AdminFormPage,
   fields: Record<string, string | string[]>,
 ): Promise<{ status: number; html: string }> {
-  const cookie = [
-    sessionid ? `sessionid=${sessionid}` : "",
-    page.csrfCookie ? `csrftoken=${page.csrfCookie}` : "",
-  ]
-    .filter(Boolean)
-    .join("; ");
   const body = new URLSearchParams({ csrfmiddlewaretoken: page.csrfToken });
   for (const [name, value] of Object.entries(fields)) {
     const values = Array.isArray(value) ? value : [value];
@@ -61,11 +64,50 @@ export async function postAdminForm(
     method: "POST",
     redirect: "manual",
     headers: {
-      Cookie: cookie,
+      Cookie: sessionCookie(sessionid, page),
       "Content-Type": "application/x-www-form-urlencoded",
       Referer: `${state.baseUrl}${path}`,
     },
     body,
+  });
+  return { status: response.status, html: await response.text() };
+}
+
+export async function postAdminMultipart(
+  state: HarnessState,
+  path: string,
+  sessionid: string | undefined,
+  page: AdminFormPage,
+  fields: Record<string, string>,
+  upload: { field: string; name: string; content: Buffer },
+): Promise<{ status: number; html: string }> {
+  const boundary = `----openscience-test-${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  const parts: Buffer[] = [];
+  const appendField = (name: string, value: string) => {
+    parts.push(
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"\r\n\r\n${value}\r\n`,
+      ),
+    );
+  };
+  appendField("csrfmiddlewaretoken", page.csrfToken);
+  for (const [name, value] of Object.entries(fields)) appendField(name, value);
+  parts.push(
+    Buffer.from(
+      `--${boundary}\r\nContent-Disposition: form-data; name="${upload.field}"; filename="${upload.name.replace(/"/g, "")}"\r\nContent-Type: application/zip\r\n\r\n`,
+    ),
+    upload.content,
+    Buffer.from(`\r\n--${boundary}--\r\n`),
+  );
+  const response = await fetch(`${state.baseUrl}${path}`, {
+    method: "POST",
+    redirect: "manual",
+    headers: {
+      Cookie: sessionCookie(sessionid, page),
+      "Content-Type": `multipart/form-data; boundary=${boundary}`,
+      Referer: `${state.baseUrl}${path}`,
+    },
+    body: Buffer.concat(parts),
   });
   return { status: response.status, html: await response.text() };
 }

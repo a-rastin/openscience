@@ -317,3 +317,4 @@
 | `spec09-ticket02-test04` | Exhausted mirrors stay visible and only an audited Manager retry resends |
 | `spec09-ticket02-test05` | Withdrawn or quarantined documents produce no outgoing bytes and failed mirrors leave fulfillment eligible |
 | `spec09-ticket02-test06` | Mirror persistence, redacted delivery, audited retry and availability checks work at the Django seam |
+| `spec09-ticket03-test01` | A Manager uploads a complete accepted Order ZIP while unauthorized, unaccepted, unconfirmed Revision and stale submissions are rejected and consent is shown |
