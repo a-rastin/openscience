@@ -104,6 +104,11 @@ def _setup_order(suffix):
 @pytest.mark.django_db
 def test_audit_failure_rolls_back_decline_work_portions_and_order_change(monkeypatch):
     manager, customer, order = _setup_order("980405")
+    before = (
+        ManagerAction.objects.count(),
+        OutboxWork.objects.count(),
+        RefundPortion.objects.count(),
+    )
 
     def fail_save(self, *args, **kwargs):
         raise RuntimeError("audit write failed")
@@ -119,9 +124,11 @@ def test_audit_failure_rolls_back_decline_work_portions_and_order_change(monkeyp
     order.refresh_from_db()
     assert order.state == "awaiting_review"
     assert order.version == 1
-    assert ManagerAction.objects.count() == 0
-    assert OutboxWork.objects.count() == 0
-    assert RefundPortion.objects.count() == 0
+    assert (
+        ManagerAction.objects.count(),
+        OutboxWork.objects.count(),
+        RefundPortion.objects.count(),
+    ) == before
 
     monkeypatch.undo()
     updated = edit_order_title(
@@ -144,6 +151,11 @@ def test_work_failure_rolls_back_decline_audit_order_change_and_retry_succeeds(
     import orders.services as order_services
 
     manager, _customer, order = _setup_order("980406")
+    before = (
+        ManagerAction.objects.count(),
+        OutboxWork.objects.count(),
+        RefundPortion.objects.count(),
+    )
 
     def fail_obligation(*args, **kwargs):
         raise RuntimeError("work write failed")
@@ -159,9 +171,11 @@ def test_work_failure_rolls_back_decline_audit_order_change_and_retry_succeeds(
     order.refresh_from_db()
     assert order.state == "awaiting_review"
     assert order.version == 1
-    assert ManagerAction.objects.count() == 0
-    assert OutboxWork.objects.count() == 0
-    assert RefundPortion.objects.count() == 0
+    assert (
+        ManagerAction.objects.count(),
+        OutboxWork.objects.count(),
+        RefundPortion.objects.count(),
+    ) == before
 
     monkeypatch.undo()
     declined = decline_order(
@@ -174,6 +188,22 @@ def test_work_failure_rolls_back_decline_audit_order_change_and_retry_succeeds(
     assert declined.pk == order.pk
     assert order.state == "declined"
     assert order.version == 2
-    assert ManagerAction.objects.filter(operation="decline_order").count() == 1
-    assert OutboxWork.objects.filter(work_type="refund").count() == 1
-    assert RefundPortion.objects.count() == 2
+    assert (
+        ManagerAction.objects.filter(
+            operation="decline_order", target_id=str(order.pk)
+        ).count()
+        == 1
+    )
+    assert (
+        OutboxWork.objects.filter(
+            work_type="refund",
+            payload__order_reference=order.reference,
+        ).count()
+        == 1
+    )
+    assert (
+        RefundPortion.objects.filter(
+            work__payload__order_reference=order.reference
+        ).count()
+        == 2
+    )
