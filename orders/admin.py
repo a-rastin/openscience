@@ -32,6 +32,7 @@ from orders.services import (
     decline_order,
     format_tehran_datetime,
 )
+from outbox.refunds import evidence_summary as get_refund_evidence_summary
 from outbox.refunds import refund_progress as get_refund_progress
 from payments.models import PaymentAttempt
 
@@ -117,22 +118,16 @@ class OrderReviewAdmin(ModelAdmin):
             f"completed; {progress['remaining']} Stars remaining"
         ]
         for portion in progress["portions"]:
-            status = (
-                "restored"
-                if portion.status == "completed"
-                and portion.wallet_allocation_id
-                else portion.status
-            )
-            evidence = (
-                portion.evidence
-                if isinstance(portion.evidence, dict)
-                else {}
-            )
-            line = (
-                f"{portion.portion_key}: {portion.amount} Stars {status}"
-            )
-            if evidence.get("ledger_entry_id") is not None:
-                line += f" ledger_entry_id={evidence['ledger_entry_id']}"
+            if portion.status == "completed" and portion.wallet_allocation_id:
+                status = "restored"
+            elif portion.status == "uncertain":
+                status = "pending verification"
+            else:
+                status = portion.status
+            evidence = get_refund_evidence_summary(portion.evidence)
+            line = f"{portion.portion_key}: {portion.amount} Stars {status}"
+            if evidence:
+                line += f" {evidence}"
             lines.append(line)
         return " | ".join(lines)
 

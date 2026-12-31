@@ -170,6 +170,34 @@ def record_refund_evidence(
         return work
 
 
+def evidence_summary(evidence):
+    if not isinstance(evidence, dict):
+        return ""
+    parts = []
+    if evidence.get("state"):
+        parts.append(str(evidence["state"]))
+    charge = evidence.get("telegram_payment_charge_id")
+    if isinstance(charge, str) and charge:
+        parts.append(f"charge={charge}")
+    if evidence.get("ledger_entry_id") is not None:
+        parts.append(f"ledger_entry_id={evidence['ledger_entry_id']}")
+    confirmation = evidence.get("confirmation")
+    if isinstance(confirmation, dict):
+        method = confirmation.get("method")
+        if isinstance(method, str) and method:
+            parts.append(f"method={method}")
+        transaction = confirmation.get("transaction")
+        if isinstance(transaction, dict) and transaction.get("id"):
+            parts.append(f"transaction={transaction['id']}")
+        if "response" in confirmation or "transaction" in confirmation:
+            parts.append("confirmed")
+    elif evidence.get("verified") is True:
+        parts.append("verified")
+    if evidence.get("reason"):
+        parts.append(str(evidence["reason"]))
+    return " ".join(parts)
+
+
 def refund_progress(reference):
     work = (
         OutboxWork.objects.filter(

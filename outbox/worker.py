@@ -372,7 +372,15 @@ def _mark_portion_in_flight(work_id, *, token, portion_key):
         return work
 
 
-def _mark_portion_completed(work_id, *, token, portion_key, response):
+def _mark_portion_completed(
+    work_id,
+    *,
+    token,
+    portion_key,
+    response,
+    charge_id=None,
+    amount=None,
+):
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         if (
@@ -385,9 +393,56 @@ def _mark_portion_completed(work_id, *, token, portion_key, response):
             work=work, portion_key=portion_key
         )
         portion.status = "completed"
-        portion.evidence = {"state": "succeeded", "response": response}
+        portion.evidence = {
+            "state": "succeeded",
+            "source": (
+                "telegram_receipt"
+                if portion.payment_receipt_id is not None
+                else "telegram_charge"
+            ),
+            "telegram_payment_charge_id": (
+                charge_id or portion.telegram_payment_charge_id
+            ),
+            "amount": portion.amount if amount is None else amount,
+            "confirmation": {
+                "method": "refund_star_payment",
+                "response": response,
+            },
+        }
         portion.save(update_fields=["status", "evidence", "updated_at"])
         return work
+
+
+def _telegram_refund_target(work, portion):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    if portion.payment_receipt_id is not None:
+        from payments.models import PaymentReceipt
+
+        receipt = (
+            PaymentReceipt.objects.select_related("customer")
+            .filter(pk=portion.payment_receipt_id)
+            .first()
+        )
+        if receipt is not None:
+            telegram_id = receipt.customer.telegram_id
+            if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+                raise ValueError("invalid telegram recipient")
+            charge_id = receipt.telegram_payment_charge_id
+            if not isinstance(charge_id, str) or not charge_id:
+                raise ValueError("invalid refund payload")
+            return telegram_id, charge_id, receipt.amount
+    telegram_id = payload.get("telegram_id") or payload.get("user_id")
+    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+        raise ValueError("invalid telegram recipient")
+    charge_id = (
+        portion.telegram_payment_charge_id
+        or payload.get("telegram_payment_charge_id")
+        or payload.get("charge_id")
+    )
+    if not isinstance(charge_id, str) or not charge_id:
+        raise ValueError("invalid refund payload")
+    amount = portion.amount or payload.get("amount") or 0
+    return telegram_id, charge_id, amount
 
 
 def _complete_wallet_portion(work_id, *, token, portion_key):
@@ -502,14 +557,15 @@ def _process_refund(work, *, token, telegram, now):
             return OutboxWork.objects.get(pk=work.id)
         return complete_work(work.id, token=token, now=now)
     telegram_pending = [
-        portion for portion in pending if portion.payment_receipt_id is None
+        portion for portion in pending if portion.wallet_allocation_id is None
     ]
     if not telegram_pending:
         return _release_refund_claim(work.id, token=token)
-    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
-        raise ValueError("invalid telegram recipient")
     last_response = None
     for portion in telegram_pending:
+        refund_telegram_id, charge_id, amount = _telegram_refund_target(
+            work, portion
+        )
         if (
             _mark_portion_in_flight(
                 work.id, token=token, portion_key=portion.portion_key
@@ -519,7 +575,7 @@ def _process_refund(work, *, token, telegram, now):
             return OutboxWork.objects.get(pk=work.id)
         try:
             last_response = telegram.refund_stars(
-                telegram_id, portion.telegram_payment_charge_id
+                refund_telegram_id, charge_id
             )
         except TelegramError as error:
             if error.ambiguous:
@@ -547,6 +603,8 @@ def _process_refund(work, *, token, telegram, now):
                 token=token,
                 portion_key=portion.portion_key,
                 response=last_response,
+                charge_id=charge_id,
+                amount=amount,
             )
             is None
         ):

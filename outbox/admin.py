@@ -3,6 +3,7 @@ from django.utils.html import format_html
 from unfold.admin import ModelAdmin
 
 from outbox.models import OutboxWork, RefundPortion
+from outbox.refunds import evidence_summary
 
 
 def _portion_source(portion):
@@ -14,13 +15,7 @@ def _portion_source(portion):
 
 
 def _portion_evidence_text(portion):
-    evidence = portion.evidence if isinstance(portion.evidence, dict) else {}
-    parts = [str(evidence.get("state") or "")]
-    if evidence.get("ledger_entry_id") is not None:
-        parts.append(f"ledger_entry_id={evidence['ledger_entry_id']}")
-    if evidence.get("reason"):
-        parts.append(str(evidence["reason"]))
-    return " ".join(part for part in parts if part)
+    return evidence_summary(portion.evidence)
 
 
 def _refund_progress_lines(obj):
@@ -43,12 +38,15 @@ def _refund_progress_lines(obj):
         f"completed {completed} of {total} Stars; remaining {remaining} Stars"
     ]
     for portion in portions:
-        status = (
-            "restored"
-            if portion.status == "completed"
+        if (
+            portion.status == "completed"
             and portion.wallet_allocation_id
-            else portion.status
-        )
+        ):
+            status = "restored"
+        elif portion.status == "uncertain":
+            status = "pending verification"
+        else:
+            status = portion.status
         evidence = _portion_evidence_text(portion)
         line = (
             f"{portion.portion_key} · {_portion_source(portion)} · "

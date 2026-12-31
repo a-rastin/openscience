@@ -19,6 +19,7 @@ from outbox import clock  # noqa: E402
 from outbox.admin import OutboxWorkAdmin  # noqa: E402
 from outbox.models import OutboxWork, RefundPortion  # noqa: E402
 from outbox.refunds import refund_progress  # noqa: E402
+from outbox.telegram import TelegramError  # noqa: E402
 from outbox.worker import process_outbox_work  # noqa: E402
 from payments.models import (  # noqa: E402
     PaymentAttempt,
@@ -42,7 +43,11 @@ class RecordingTelegram:
 
     def refund_stars(self, user_id, telegram_payment_charge_id):
         self.calls.append((user_id, telegram_payment_charge_id))
-        return True
+        raise TelegramError(
+            "telegram server error",
+            status_code=500,
+            reason="telegram_server_error",
+        )
 
 
 @pytest.mark.django_db
@@ -127,11 +132,12 @@ def test_mixed_deposit_wallet_work_restores_only_wallet_and_leaves_external_pend
 
     result = process_outbox_work(work.pk, telegram=telegram, now=NOW)
 
-    assert telegram.calls == []
+    assert telegram.calls == [(980503, "charge-mixed-980503")]
     assert result.status == "pending"
     assert result.completed_at is None
     assert result.claim_token is None
     assert result.lease_expires_at is None
+    assert result.attempt_count == 1
     portions = {
         portion.wallet_allocation_id: portion
         for portion in RefundPortion.objects.filter(work=work).order_by("id")
@@ -150,8 +156,8 @@ def test_mixed_deposit_wallet_work_restores_only_wallet_and_leaves_external_pend
         "ledger_entry_id": reversal.pk,
     }
     receipt_portion = portions[None]
-    assert receipt_portion.status == "pending"
-    assert receipt_portion.evidence is None
+    assert receipt_portion.status == "failed"
+    assert receipt_portion.evidence["reason"] == "telegram_server_error"
     assert wallet_balance(customer) == WalletBalance(
         available=100, allocated=0
     )
@@ -171,7 +177,7 @@ def test_mixed_deposit_wallet_work_restores_only_wallet_and_leaves_external_pend
     admin_display = OutboxWorkAdmin(OutboxWork, None).refund_progress_display(work)
     rendered = str(admin_display)
     assert "restored" in rendered
-    assert "pending" in rendered
+    assert "failed" in rendered
     assert "100" in rendered
     assert "325" in rendered
     assert f"ledger_entry_id={reversal.pk}" in rendered
