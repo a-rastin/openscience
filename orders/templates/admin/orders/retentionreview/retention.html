@@ -1,0 +1,44 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Document retention</h1>
+<p>
+  Periodic review of retained documents and private channel copies. Reviewing
+  never expires Customer access on its own. Removing channel copies does not
+  remove files already downloaded by recipients.
+</p>
+<form method="post" action="{{ review_url }}">
+  {% csrf_token %}
+  <button type="submit">Run retention review</button>
+</form>
+<table>
+  <thead>
+    <tr>
+      <th>Order</th>
+      <th>Purpose</th>
+      <th>Version</th>
+      <th>Available</th>
+      <th>Channel copy</th>
+      <th>Cleanup</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for document in documents %}
+    <tr>
+      <td>{{ document.order_reference }}</td>
+      <td>{{ document.purpose }}</td>
+      <td>{{ document.version }}</td>
+      <td>{% if document.available %}available{% else %}blocked{% endif %}</td>
+      <td>{{ document.channel_copy_status }}</td>
+      <td>{{ document.cleanup_status }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<h2>Retention reviews</h2>
+<ul>
+  {% for review in reviews %}
+  <li>{{ review.reviewed_at|date:"c" }} - {{ review.period_start|date:"c" }} to {{ review.period_end|date:"c" }} - {{ review.items|length }} documents</li>
+  {% endfor %}
+</ul>
+{% endblock %}

@@ -130,6 +130,14 @@ class DeliveryAttempt(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
 
+class RetentionReview(models.Model):
+    period_start = models.DateTimeField()
+    period_end = models.DateTimeField()
+    reviewed_at = models.DateTimeField()
+    items = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class DocumentMirror(models.Model):
     file_reference = models.OneToOneField(
         FileReference,

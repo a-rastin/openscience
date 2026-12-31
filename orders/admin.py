@@ -45,7 +45,13 @@ from orders.models import (
     FileReference,
     IntakeAnswer,
     Order,
+    RetentionReview,
     SyntheticDataConsent,
+)
+from orders.retention import (
+    channel_copy_status,
+    retention_documents,
+    review_retention,
 )
 from orders.services import (
     OrderAcceptanceNotFound,
@@ -1281,6 +1287,100 @@ class DocumentMirrorAdmin(ModelAdmin):
                 "error": error,
             },
             status=status,
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(RetentionReview)
+class RetentionReviewAdmin(ModelAdmin):
+    list_display = ("reviewed_at", "period_start", "period_end")
+    readonly_fields = ("reviewed_at", "period_start", "period_end", "items")
+    fields = readonly_fields
+
+    def get_urls(self):
+        return [
+            path(
+                "run-review/",
+                self.admin_site.admin_view(self.run_review_view),
+                name="orders_retentionreview_run_review",
+            ),
+            *super().get_urls(),
+        ]
+
+    def _manager_allowed(self, request):
+        user = request.user
+        return bool(
+            user.is_authenticated
+            and user.is_active
+            and user.is_staff
+            and (
+                user.has_perm("orders.change_order")
+                or user.has_perm("orders.view_retentionreview")
+            )
+        )
+
+    def _render_retention(self, request, *, status=200):
+        documents = []
+        for document in retention_documents():
+            documents.append(
+                {
+                    "file_id": document.pk,
+                    "order_reference": document.order.reference,
+                    "purpose": document.purpose,
+                    "version": document.version,
+                    "reference": document.reference,
+                    "available": document.available,
+                    "channel_copy_status": channel_copy_status(document),
+                    "cleanup_status": "none",
+                }
+            )
+        return render(
+            request,
+            "admin/orders/retentionreview/retention.html",
+            {
+                "title": "Document retention",
+                "documents": documents,
+                "reviews": RetentionReview.objects.order_by("-id")[:20],
+                "review_url": reverse(
+                    "admin:orders_retentionreview_run_review",
+                    current_app=self.admin_site.name,
+                ),
+            },
+            status=status,
+        )
+
+    def changelist_view(self, request, extra_context=None):
+        if not self._manager_allowed(request):
+            raise PermissionDenied
+        return self._render_retention(request)
+
+    def run_review_view(self, request):
+        if not self._manager_allowed(request):
+            raise PermissionDenied
+        if request.method != "POST":
+            return redirect(
+                reverse(
+                    "admin:orders_retentionreview_changelist",
+                    current_app=self.admin_site.name,
+                )
+            )
+        from outbox import clock
+
+        review_retention(actor=request.user, now=clock.now(), force=True)
+        messages.success(request, "Retention reviewed.")
+        return redirect(
+            reverse(
+                "admin:orders_retentionreview_changelist",
+                current_app=self.admin_site.name,
+            )
         )
 
     def has_add_permission(self, request):
