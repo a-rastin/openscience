@@ -39,7 +39,8 @@ test("The Manager sees the current Order version, latest answers and selected Qu
     expect(page.html).toContain("Revised proposal title");
     expect(page.html).not.toContain("Title current");
     expect(page.html.includes("Applied physics")).toBe(true);
-    expect(/Version:[\s\S]{0,400}?class="readonly [^"]*">2</i.test(page.html)).toBe(true);
+    const versionField = page.html.match(/<label[^>]*>Version[^<]*<\/label>[\s\S]{0,500}?<div class="readonly[^"]*">\s*([^<]+)/i);
+    expect(versionField?.[1].trim()).toBe("2");
     expect(page.html).toContain("Use the latest &lt;notes&gt;");
     expect(page.html).toContain("Rush · 850 Stars · 3 days");
     expect(page.html).toContain("425 Stars · 100 Wallet credits · 325 external Stars");
