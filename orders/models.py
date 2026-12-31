@@ -58,6 +58,27 @@ class FileReference(models.Model):
     )
 
 
+class DeliverySend(models.Model):
+    order = models.ForeignKey(
+        Order, on_delete=models.CASCADE, related_name="delivery_sends"
+    )
+    file_reference = models.ForeignKey(
+        FileReference, on_delete=models.CASCADE, related_name="delivery_sends"
+    )
+    work = models.ForeignKey(
+        "outbox.OutboxWork",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="delivery_sends",
+    )
+    version = models.PositiveIntegerField()
+    recipient_telegram_id = models.BigIntegerField()
+    message_id = models.BigIntegerField()
+    sent_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
 class DocumentMirror(models.Model):
     file_reference = models.OneToOneField(
         FileReference,

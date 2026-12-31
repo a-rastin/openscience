@@ -1,0 +1,250 @@
+import hashlib
+from dataclasses import dataclass
+from datetime import datetime, timezone as datetime_timezone
+from pathlib import Path
+
+from django.conf import settings
+from django.db import transaction
+
+from access.membership import (
+    ChannelMembershipRequired,
+    MembershipCheckUnavailable,
+    require_channel_membership,
+)
+from orders.models import (
+    DELIVERY_ARCHIVE_PURPOSES,
+    DeliverySend,
+    FileReference,
+    Order,
+)
+from outbox.telegram import TelegramError
+
+DELIVERY_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
+
+
+class DeliveryRejected(Exception):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class DeliveryDeferred(Exception):
+    def __init__(self, reason):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class DeliveryWaitingForMembership(Exception):
+    def __init__(self, reason="channel_membership_required"):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class DeliveryMembershipUnavailable(Exception):
+    def __init__(self, reason="membership_check_unavailable"):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class DeliveryUncertain(Exception):
+    def __init__(self, reason="telegram_invalid_response"):
+        super().__init__(reason)
+        self.reason = reason
+
+
+@dataclass
+class DeliveryResult:
+    send: DeliverySend
+    response: dict
+    already_confirmed: bool = False
+
+
+class _Unavailable(Exception):
+    pass
+
+
+def _extract_message_id(response):
+    if not isinstance(response, dict):
+        return None
+    result = response.get("result")
+    container = result if isinstance(result, dict) else response
+    message_id = container.get("message_id")
+    if (
+        isinstance(message_id, bool)
+        or not isinstance(message_id, int)
+        or message_id < 1
+    ):
+        return None
+    return message_id
+
+
+def _extract_timestamp(response):
+    if not isinstance(response, dict):
+        return None
+    result = response.get("result")
+    container = result if isinstance(result, dict) else response
+    value = container.get("date")
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)) and value > 0:
+        return datetime.fromtimestamp(
+            int(value), tz=datetime_timezone.utc
+        )
+    if isinstance(value, datetime):
+        if value.tzinfo is None:
+            return None
+        return value.astimezone(datetime_timezone.utc)
+    if isinstance(value, str):
+        try:
+            parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        except ValueError:
+            return None
+        if parsed.tzinfo is None:
+            return None
+        return parsed.astimezone(datetime_timezone.utc)
+    return None
+
+
+def _synthetic_response(send):
+    return {
+        "ok": True,
+        "result": {
+            "message_id": send.message_id,
+            "date": int(send.sent_at.timestamp()),
+        },
+    }
+
+
+def _load_verified_bytes(document):
+    if not document.storage_path or not document.checksum or document.size is None:
+        raise _Unavailable()
+    root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
+    try:
+        path = Path(document.storage_path).resolve(strict=True)
+    except OSError:
+        raise _Unavailable() from None
+    if not path.is_relative_to(root) or not path.is_file():
+        raise _Unavailable()
+    try:
+        content = path.read_bytes()
+    except OSError:
+        raise _Unavailable() from None
+    if (
+        len(content) != document.size
+        or hashlib.sha256(content).hexdigest() != document.checksum
+    ):
+        raise _Unavailable()
+    return content
+
+
+def _final_payment_paid(order):
+    from payments.models import PaymentObligation
+    from quotes.models import Quote
+
+    quote = Quote.objects.filter(order=order).first()
+    if quote is None:
+        return True
+    return PaymentObligation.objects.filter(
+        quote=quote, kind="final_payment", status="paid"
+    ).exists()
+
+
+def deliver_order_archive(
+    *,
+    order_reference,
+    document_reference,
+    target_version,
+    recipient_telegram_id=None,
+    work=None,
+    telegram,
+    now=None,
+    membership_check=None,
+):
+    with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .select_related("customer")
+            .filter(reference=order_reference)
+            .first()
+        )
+        if order is None:
+            raise DeliveryRejected("target_version_changed")
+        if work is not None:
+            existing = (
+                DeliverySend.objects.filter(work=work)
+                .order_by("id")
+                .first()
+            )
+            if existing is not None:
+                return DeliveryResult(
+                    existing, _synthetic_response(existing), True
+                )
+        if order.version != target_version:
+            raise DeliveryRejected("target_version_changed")
+        if order.state not in DELIVERY_ELIGIBLE_STATES:
+            raise DeliveryRejected("release_ineligible")
+        if not _final_payment_paid(order):
+            raise DeliveryRejected("release_ineligible")
+        if recipient_telegram_id is not None and (
+            isinstance(recipient_telegram_id, bool)
+            or not isinstance(recipient_telegram_id, int)
+            or recipient_telegram_id != order.customer.telegram_id
+        ):
+            raise DeliveryRejected("release_ineligible")
+        document = FileReference.objects.filter(
+            order=order, reference=document_reference
+        ).first()
+        if document is None:
+            if FileReference.objects.filter(
+                reference=document_reference
+            ).exists():
+                raise DeliveryRejected("release_ineligible")
+            raise DeliveryDeferred("release_archive_unavailable")
+        if not document.available:
+            raise DeliveryDeferred("release_archive_unavailable")
+        if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
+            raise DeliveryRejected("release_ineligible")
+        if document.version != target_version:
+            raise DeliveryRejected("target_version_changed")
+        try:
+            content = _load_verified_bytes(document)
+        except _Unavailable:
+            raise DeliveryRejected("release_archive_unavailable") from None
+        checker = membership_check or require_channel_membership
+        try:
+            checker(order.customer.telegram_id)
+        except ChannelMembershipRequired:
+            raise DeliveryWaitingForMembership() from None
+        except MembershipCheckUnavailable:
+            raise DeliveryMembershipUnavailable() from None
+        response = telegram.send_document_bytes(
+            order.customer.telegram_id,
+            f"{order.reference}.zip",
+            content,
+        )
+        message_id = _extract_message_id(response)
+        sent_at = _extract_timestamp(response)
+        if message_id is None or sent_at is None:
+            raise DeliveryUncertain()
+        send = DeliverySend.objects.create(
+            order=order,
+            file_reference=document,
+            work=work,
+            version=document.version,
+            recipient_telegram_id=order.customer.telegram_id,
+            message_id=message_id,
+            sent_at=sent_at,
+        )
+        if order.state == "paid_awaiting_delivery":
+            order.state = "delivered"
+            order.save(update_fields=["state"])
+        return DeliveryResult(send, response)
+
+
+def first_confirmed_original_delivery(order):
+    return (
+        DeliverySend.objects.select_related("file_reference")
+        .filter(order=order, file_reference__revision__isnull=True)
+        .order_by("sent_at", "id")
+        .first()
+    )

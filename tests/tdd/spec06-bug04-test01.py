@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 import json
 
 import pytest
@@ -16,10 +17,11 @@ NOW = datetime.datetime(2027, 1, 4, 12, 0, tzinfo=datetime.UTC)
 class RecordingTelegram:
     def __init__(self):
         self.documents = []
+        self.uploads = []
 
-    def send_document(self, chat_id, document):
-        self.documents.append((chat_id, document))
-        return {"message_id": 1}
+    def send_document_bytes(self, chat_id, filename, content, *, caption=None):
+        self.uploads.append((chat_id, filename, content, caption))
+        return {"ok": True, "result": {"message_id": 1, "date": 1800000000}}
 
     def send_message(self, chat_id, text):
         raise AssertionError("unexpected message send")
@@ -44,8 +46,10 @@ class MembershipResponse:
 
 @pytest.mark.django_db
 def test_missing_membership_waits_for_rejoin_and_reactivates_the_original_release(
-    monkeypatch,
+    monkeypatch, settings, tmp_path
 ):
+    settings.PRIVATE_DOCUMENT_ROOT = tmp_path / "private-documents"
+    settings.PRIVATE_DOCUMENT_ROOT.mkdir()
     membership = {"status": "left"}
 
     def urlopen(_request, timeout=None):
@@ -70,11 +74,18 @@ def test_missing_membership_waits_for_rejoin_and_reactivates_the_original_releas
         intake_completed=True,
         version=2,
     )
+    content = b"%PDF-1.4\narchive 960841\n%%EOF\n"
+    path = settings.PRIVATE_DOCUMENT_ROOT / "archive-960841"
+    path.write_bytes(content)
     FileReference.objects.create(
         order=order,
         reference="archive-960841",
         purpose="archive",
         available=True,
+        storage_path=str(path),
+        checksum=hashlib.sha256(content).hexdigest(),
+        size=len(content),
+        version=2,
     )
     work = OutboxWork.objects.create(
         work_type="file_release",
@@ -90,7 +101,7 @@ def test_missing_membership_waits_for_rejoin_and_reactivates_the_original_releas
 
     waiting = process_outbox_work(work.id, telegram=telegram, now=NOW)
 
-    assert telegram.documents == []
+    assert telegram.uploads == []
     assert waiting.id == work.id
     assert waiting.effect_key == work.effect_key
     assert waiting.status == "waiting_for_membership"
@@ -110,9 +121,13 @@ def test_missing_membership_waits_for_rejoin_and_reactivates_the_original_releas
 
     delivered = process_outbox_work(work.id, telegram=telegram, now=NOW)
 
-    assert telegram.documents == [(customer.telegram_id, "archive-960841")]
+    assert telegram.uploads == [
+        (customer.telegram_id, "opaque-order-960841.zip", content, None)
+    ]
     assert delivered.id == work.id
     assert delivered.effect_key == work.effect_key
     assert delivered.status == "completed"
     assert delivered.completed_at == NOW
     assert OutboxWork.objects.filter(work_type="file_release").count() == 1
+    order.refresh_from_db()
+    assert order.state == "delivered"
