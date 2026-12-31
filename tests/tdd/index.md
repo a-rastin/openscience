@@ -319,3 +319,4 @@
 | `spec09-ticket02-test06` | Mirror persistence, redacted delivery, audited retry and availability checks work at the Django seam |
 | `spec09-ticket03-test01` | A Manager uploads a complete accepted Order ZIP while unauthorized, unaccepted, unconfirmed Revision and stale submissions are rejected and consent is shown |
 | `spec09-ticket03-test02` | A 50,000,000-byte ZIP is accepted while 50,000,001 bytes is rejected with a Persian smaller-file request and no side effects |
+| `spec09-ticket03-test03` | Unsafe archives are rejected and quarantined without creating archives, mirrors or work |
