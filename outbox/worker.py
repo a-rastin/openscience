@@ -13,6 +13,7 @@ from outbox import clock
 from outbox.models import OutboxWork, RefundPortion
 from outbox.refunds import (
     classify_refund_transactions,
+    declared_refund_total,
     ensure_refund_portions,
     mark_refunded_obligation,
     record_refund_evidence,
@@ -467,6 +468,13 @@ def _complete_wallet_portion(work_id, *, token, portion_key):
         return work
 
 
+def _refund_total_matches(work, portions):
+    declared = declared_refund_total(work)
+    if declared is None:
+        return True
+    return sum(portion.amount for portion in portions) == declared
+
+
 def _refund_outcome(portions, *, response=None):
     return {
         "state": "succeeded",
@@ -535,6 +543,13 @@ def _process_refund(work, *, token, telegram, now):
     )
     pending = [portion for portion in portions if portion.status != "completed"]
     if not pending:
+        if not _refund_total_matches(work, portions):
+            return _record_retry(
+                work.id,
+                token=token,
+                now=now,
+                reason="refund_total_mismatch",
+            )
         outcome = _refund_outcome(portions)
         if record_work_outcome(work.id, token=token, outcome=outcome) is None:
             return OutboxWork.objects.get(pk=work.id)
@@ -597,6 +612,13 @@ def _process_refund(work, *, token, telegram, now):
     )
     if any(portion.status != "completed" for portion in portions):
         return _release_refund_claim(work.id, token=token)
+    if not _refund_total_matches(work, portions):
+        return _record_retry(
+            work.id,
+            token=token,
+            now=now,
+            reason="refund_total_mismatch",
+        )
     outcome = _refund_outcome(portions, response=last_response)
     if record_work_outcome(work.id, token=token, outcome=outcome) is None:
         return OutboxWork.objects.get(pk=work.id)
