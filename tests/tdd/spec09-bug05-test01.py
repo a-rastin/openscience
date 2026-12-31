@@ -10,6 +10,7 @@ from access.membership import ChannelMembershipRequired
 from access.models import Customer
 from orders.delivery import (
     DeliveryWaitingForMembership,
+    OrderFileNotFound,
     OrderFileUnavailable,
     retrieve_order_archive,
 )
@@ -218,7 +219,7 @@ def test_retained_original_archive_can_be_redelivered_and_offered_after_revision
         )
     ]
 
-    with pytest.raises(OrderFileUnavailable):
+    with pytest.raises(OrderFileNotFound):
         retrieve_order_archive(
             foreign,
             order.reference,
