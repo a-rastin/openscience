@@ -145,6 +145,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   const telegramMessages: Array<{ chatId: string; text: string }> = [];
   const telegramDocuments: Array<{ chatId: string; document: string }> = [];
   const telegramFiles = new Map<string, Buffer>();
+  const telegramFileSizes = new Map<string, number | null>();
   const telegramRefunds: Array<{
     userId: string;
     telegramPaymentChargeId: string;
@@ -237,8 +238,20 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramMessages.length = 0;
             telegramDocuments.length = 0;
             telegramFiles.clear();
-            for (const [id, content] of Object.entries(payload.files ?? {})) {
-              telegramFiles.set(id, Buffer.from(String(content), "base64"));
+            telegramFileSizes.clear();
+            for (const [id, value] of Object.entries(payload.files ?? {})) {
+              const file =
+                value && typeof value === "object"
+                  ? (value as { content?: unknown; size?: unknown })
+                  : { content: value };
+              const content = Buffer.from(String(file.content ?? ""), "base64");
+              telegramFiles.set(id, content);
+              let size: number | null = content.length;
+              if (value && typeof value === "object") {
+                if (file.size === null) size = null;
+                else if (file.size !== undefined) size = Number(file.size);
+              }
+              telegramFileSizes.set(id, size);
             }
             telegramRefunds.length = 0;
             telegramStarTransactions.length = 0;
@@ -341,7 +354,18 @@ export default async function setup(): Promise<() => Promise<void>> {
           const id = String(file_id);
           const file = telegramFiles.get(id);
           if (!file) send(400, { ok: false });
-          else send(200, { ok: true, result: { file_path: id, file_size: file.length } });
+          else {
+            const fileSize = telegramFileSizes.get(id);
+            send(200, {
+              ok: true,
+              result: {
+                file_path: id,
+                ...(fileSize === null || fileSize === undefined
+                  ? {}
+                  : { file_size: fileSize }),
+              },
+            });
+          }
           return;
         }
         if (url.pathname.startsWith(`/file/bot${telegramBotToken}/`)) {

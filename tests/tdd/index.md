@@ -307,3 +307,4 @@
 | `spec08-bug03-test01` | Stale unsuccessful refund evidence cannot overwrite an in-flight refund claim |
 | `spec08-bug03-test02` | Concurrent reconciliation workers with delayed Telegram responses cannot overwrite an in-flight refund claim |
 | `spec09-ticket01-test01` | An oversized Telegram document is rejected with a Persian smaller-file prompt while the exact limit advances |
+| `spec09-ticket01-test02` | Unsafe and malformed uploads are rejected and quarantined while truncated downloads stay unavailable |
