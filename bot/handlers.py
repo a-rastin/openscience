@@ -403,6 +403,8 @@ async def handle_message(
             evidence = {"telegram_document": {
                 "file_id": message.document.file_id,
                 "file_size": message.document.file_size,
+                "file_name": message.document.file_name,
+                "mime_type": message.document.mime_type,
             }}
         elif message.photo or any(
             getattr(message, attribute) is not None

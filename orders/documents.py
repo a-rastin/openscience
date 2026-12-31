@@ -1,6 +1,7 @@
 import hashlib
 import io
 import os
+import secrets
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -13,23 +14,83 @@ from outbox.telegram import TelegramAdapter, TelegramError
 
 MAX_UPLOAD_SIZE = 20_000_000
 OFFICE_PARTS = {"word/document.xml", "xl/workbook.xml", "ppt/presentation.xml"}
+EXECUTABLE_PREFIXES = (
+    b"MZ",
+    b"\x7fELF",
+    b"#!",
+    b"\xca\xfe\xba\xbe",  # Java class
+    b"\xfe\xed\xfa\xce",  # Mach-O
+    b"\xfe\xed\xfa\xcf",
+    b"\xce\xfa\xed\xfe",
+    b"\xcf\xfa\xed\xfe",
+)
+EXECUTABLE_EXTENSIONS = {
+    ".exe",
+    ".bat",
+    ".cmd",
+    ".com",
+    ".msi",
+    ".dll",
+    ".scr",
+    ".ps1",
+    ".sh",
+    ".js",
+    ".vbs",
+    ".jar",
+    ".py",
+    ".app",
+    ".run",
+    ".bin",
+}
+EXTENSION_KINDS = {
+    ".pdf": "pdf",
+    ".docx": "office",
+    ".docm": "office",
+    ".xlsx": "office",
+    ".pptx": "office",
+    ".sav": "spss",
+    ".txt": "text",
+    ".csv": "text",
+    ".md": "text",
+}
+MIME_KINDS = {
+    "application/pdf": "pdf",
+    "application/msword": "office",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "office",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": "office",
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": "office",
+    "text/plain": "text",
+    "text/csv": "text",
+    "application/x-spss-sav": "spss",
+}
+EXECUTABLE_MIMES = {
+    "application/x-msdownload",
+    "application/x-dosexec",
+    "application/x-msdos-program",
+    "application/x-executable",
+    "application/x-sh",
+    "text/x-shellscript",
+    "application/java-archive",
+}
 
 
 class DocumentError(Exception):
     pass
 
 
-def _supported_document(content):
-    if content.startswith(b"%PDF-"):
-        return content.rstrip().endswith(b"%%EOF")
+def _document_kind(content):
+    if content.lstrip().startswith(tuple(prefix for prefix in EXECUTABLE_PREFIXES)):
+        return None
+    if content.startswith(b"%PDF-") and content.rstrip().endswith(b"%%EOF"):
+        return "pdf"
     if content.startswith((b"$FL2", b"$FL3")):  # SPSS data
-        return len(content) >= 176
+        return "spss" if len(content) >= 176 else None
     if content.startswith(b"PK\x03\x04"):
         try:
             with zipfile.ZipFile(io.BytesIO(content)) as archive:
                 entries = archive.infolist()
                 names = set(archive.namelist())
-                return (
+                valid = (
                     "[Content_Types].xml" in names
                     and bool(OFFICE_PARTS & names)
                     and len(names) == len(entries)
@@ -42,16 +103,68 @@ def _supported_document(content):
                         for entry in entries
                     )
                 )
-        except (ValueError, zipfile.BadZipFile):
-            return False
+                return "office" if valid else None
+        except (ValueError, zipfile.BadZipFile, OSError, EOFError, RuntimeError):
+            return None
     try:
         text = content.decode("utf-8-sig")
     except UnicodeDecodeError:
-        return False
-    return bool(text.strip()) and all(
+        return None
+    if not text.strip():
+        return None
+    if not all(
         character.isprintable() or character in "\n\r\t\u200c\u200d"
         for character in text
-    )
+    ):
+        return None
+    return "text"
+
+
+def _expected_kind(document):
+    expected = set()
+    file_name = document.get("file_name")
+    if isinstance(file_name, str) and file_name.strip():
+        suffix = Path(file_name.strip()).suffix.lower()
+        if suffix in EXECUTABLE_EXTENSIONS:
+            return "executable"
+        if suffix in EXTENSION_KINDS:
+            expected.add(EXTENSION_KINDS[suffix])
+    mime_type = document.get("mime_type")
+    if isinstance(mime_type, str):
+        mime_type = mime_type.split(";", 1)[0].strip().lower()
+        if mime_type in EXECUTABLE_MIMES:
+            return "executable"
+        if mime_type in MIME_KINDS:
+            expected.add(MIME_KINDS[mime_type])
+    if len(expected) > 1:
+        return "executable"
+    return next(iter(expected), None)
+
+
+def _quarantine_root():
+    configured = getattr(settings, "PRIVATE_DOCUMENT_QUARANTINE_ROOT", "")
+    if configured:
+        return Path(configured)
+    return Path(settings.PRIVATE_DOCUMENT_ROOT).parent / "quarantine"
+
+
+def _quarantine(content):
+    temp_name = None
+    try:
+        root = _quarantine_root()
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=root, delete=False) as entry:
+            temp_name = entry.name
+            entry.write(content)
+            entry.flush()
+            os.fsync(entry.fileno())
+        os.replace(temp_name, root / secrets.token_hex(16))
+    except OSError:
+        if temp_name:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
 
 
 def register_telegram_document(order, purpose, document, *, retry_key):
@@ -75,7 +188,10 @@ def register_telegram_document(order, purpose, document, *, retry_key):
         raise DocumentError("document_too_large")
     if any(expected not in (None, size) for expected in (declared_size, telegram_size)):
         raise DocumentError("document_unavailable")
-    if not _supported_document(content):
+    kind = _document_kind(content)
+    expected = _expected_kind(document)
+    if kind is None or (expected is not None and expected != kind):
+        _quarantine(content)
         raise DocumentError("invalid_document")
 
     # A retry after a database rollback replaces the same private file.
@@ -84,15 +200,25 @@ def register_telegram_document(order, purpose, document, *, retry_key):
     ).hexdigest()
     root = Path(settings.PRIVATE_DOCUMENT_ROOT)
     path = root / reference
+    temp_name = None
     try:
         root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=root, delete_on_close=False) as upload:
+        with tempfile.NamedTemporaryFile(dir=root, delete=False) as upload:
+            temp_name = upload.name
             upload.write(content)
             upload.flush()
             os.fsync(upload.fileno())
-            upload.close()
-            os.replace(upload.name, path)
+        os.replace(temp_name, path)
+        temp_name = None
+        stored = path.read_bytes()
+        if len(stored) != size or hashlib.sha256(stored).hexdigest() != hashlib.sha256(content).hexdigest():
+            raise OSError("stored document verification failed")
     except OSError:
+        if temp_name:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
         raise DocumentError("document_unavailable") from None
     FileReference.objects.create(
         order=order,
