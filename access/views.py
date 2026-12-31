@@ -400,10 +400,22 @@ def _require_retry_key(data):
     return retry_key
 
 
+DOCUMENT_ERROR_MESSAGES = {
+    "document_too_large": "حجم فایل بیشتر از ۲۰ مگابایت است. لطفاً فایل کوچک‌تری بفرستید.",
+    "invalid_document": "فایل معتبر نیست. لطفاً سند دیگری بفرستید.",
+    "document_unavailable": "دریافت فایل ممکن نشد. لطفاً فایل را دوباره بفرستید.",
+}
+
+
 def _intake_state_error(state, reason):
     conflict = reason in {"intake_version_conflict", "intake_step_mismatch"}
+    body = {**state, "reason": reason, "action": "resume_intake"}
+    if reason in DOCUMENT_ERROR_MESSAGES:
+        body["message"] = (
+            f"{DOCUMENT_ERROR_MESSAGES[reason]}\n{state['message']}"
+        )
     return Response(
-        {**state, "reason": reason, "action": "resume_intake"},
+        body,
         status=409 if conflict else 400,
     )
 
