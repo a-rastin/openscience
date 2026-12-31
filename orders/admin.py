@@ -35,6 +35,7 @@ from orders.documents import (
     DocumentStorageError,
     MirrorRetryConflict,
     MirrorRetryNotFound,
+    mirror_retry_conflict_reason,
     register_delivery_archive,
     retry_document_mirror,
 )
@@ -1220,6 +1221,7 @@ class DocumentMirrorAdmin(ModelAdmin):
             obj.work.completed_at is not None
             or obj.work.outcome is not None
             or obj.message_id is not None
+            or mirror_retry_conflict_reason(obj.work) is not None
         ):
             return "-"
         url = reverse(
@@ -1263,6 +1265,8 @@ class DocumentMirrorAdmin(ModelAdmin):
                 except MirrorRetryConflict as exc:
                     if str(exc) == "mirror_completed":
                         error = "This mirror is already completed."
+                    elif str(exc) == "mirror_active":
+                        error = "This mirror is currently in progress."
                     elif str(exc) == "document_unavailable":
                         error = "The private document is no longer available."
                     else:

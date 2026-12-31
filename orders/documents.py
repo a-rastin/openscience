@@ -206,6 +206,17 @@ class MirrorRetryConflict(Exception):
     pass
 
 
+def mirror_retry_conflict_reason(work, *, now=None):
+    now = now or clock.now()
+    if work.lease_expires_at is not None and work.lease_expires_at > now:
+        return "mirror_active"
+    if work.status == "exhausted":
+        return None
+    if work.status == "pending" and work.attempt_count > 0 and work.failure_reason:
+        return None
+    return "mirror_not_retryable"
+
+
 def retry_document_mirror(mirror_id, *, actor, correlation_key):
     if (
         not isinstance(correlation_key, str)
@@ -229,8 +240,6 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
             or mirror.message_id is not None
         ):
             raise MirrorRetryConflict("mirror_completed")
-        if work.status not in {"exhausted", "pending"}:
-            raise MirrorRetryConflict("mirror_not_retryable")
         if not mirror.file_reference.available:
             raise MirrorRetryConflict("document_unavailable")
         existing = ManagerAction.objects.filter(
@@ -243,6 +252,9 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
             ):
                 raise MirrorRetryConflict("retry_key_conflict")
             return mirror
+        conflict = mirror_retry_conflict_reason(work)
+        if conflict is not None:
+            raise MirrorRetryConflict(conflict)
         before = {
             "status": work.status,
             "attempt_count": work.attempt_count,

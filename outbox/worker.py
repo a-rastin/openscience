@@ -81,9 +81,36 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
         return token, work
 
 
+def _record_mirror_evidence(work, outcome):
+    if work.work_type != "document_mirror" or not isinstance(outcome, dict):
+        return
+    channel_id = outcome.get("channel_id")
+    message_id = outcome.get("message_id")
+    if not (
+        outcome.get("state") == "succeeded"
+        and isinstance(channel_id, str)
+        and channel_id
+        and isinstance(message_id, int)
+        and not isinstance(message_id, bool)
+        and message_id > 0
+    ):
+        return
+    from orders.models import DocumentMirror
+
+    mirror = (
+        DocumentMirror.objects.select_for_update().filter(work=work).first()
+    )
+    if mirror is not None and mirror.message_id is None:
+        mirror.channel_id = channel_id
+        mirror.message_id = message_id
+        mirror.sent_at = clock.now()
+        mirror.save(update_fields=["channel_id", "message_id", "sent_at"])
+
+
 def record_work_outcome(work_id, *, token, outcome):
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        _record_mirror_evidence(work, outcome)
         if (
             work.completed_at is not None
             or work.status != "pending"
@@ -92,31 +119,6 @@ def record_work_outcome(work_id, *, token, outcome):
             return None
         work.outcome = outcome
         work.save(update_fields=["outcome"])
-        if work.work_type == "document_mirror" and isinstance(outcome, dict):
-            channel_id = outcome.get("channel_id")
-            message_id = outcome.get("message_id")
-            if (
-                outcome.get("state") == "succeeded"
-                and isinstance(channel_id, str)
-                and channel_id
-                and isinstance(message_id, int)
-                and not isinstance(message_id, bool)
-                and message_id > 0
-            ):
-                from orders.models import DocumentMirror
-
-                mirror = (
-                    DocumentMirror.objects.select_for_update()
-                    .filter(work=work)
-                    .first()
-                )
-                if mirror is not None and mirror.message_id is None:
-                    mirror.channel_id = channel_id
-                    mirror.message_id = message_id
-                    mirror.sent_at = clock.now()
-                    mirror.save(
-                        update_fields=["channel_id", "message_id", "sent_at"]
-                    )
         return work
 
 
