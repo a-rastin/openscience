@@ -1,10 +1,11 @@
 import re
-from datetime import datetime, timezone as datetime_timezone
+from datetime import datetime, timedelta, timezone as datetime_timezone
 from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, transaction
 
 from access.models import MutationRetry
+from audit.models import ManagerAction
 from orders.intake import intake_missing_step, intake_view
 from orders.models import (
     IntakeAnswer,
@@ -12,6 +13,7 @@ from orders.models import (
     Order,
     TitleEditPrompt,
 )
+from outbox import clock
 from outbox.services import commit_obligation
 
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
@@ -408,3 +410,130 @@ def submit_title_edit_prompt(customer, title, *, retry_key):
         retry_key=retry_key,
         return_to_intake=True,
     )
+
+
+class OrderAcceptanceError(Exception):
+    pass
+
+
+class OrderAcceptanceNotFound(OrderAcceptanceError):
+    pass
+
+
+class OrderAcceptanceUnavailable(OrderAcceptanceError):
+    def __init__(self, order, reason="not_awaiting_review"):
+        super().__init__(reason)
+        self.order = order
+        self.reason = reason
+
+
+class OrderAcceptanceStale(OrderAcceptanceError):
+    def __init__(self, order):
+        super().__init__("order_version_conflict")
+        self.order = order
+
+
+class OrderAcceptanceRetryConflict(OrderAcceptanceError):
+    pass
+
+
+def _acceptance_matches(existing, order, actor, reviewed_version):
+    return (
+        existing.manager_id == actor.pk
+        and existing.target_type == "order"
+        and existing.target_id == str(order.pk)
+        and existing.operation == "accept_order"
+        and existing.before.get("version") == reviewed_version
+    )
+
+
+def accept_order(order_id, *, reviewed_version, actor, correlation_key):
+    if (
+        isinstance(reviewed_version, bool)
+        or not isinstance(reviewed_version, int)
+        or reviewed_version < 1
+    ):
+        raise ValueError("reviewed_version must be a positive integer")
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise ValueError("correlation_key must be a non-empty string up to 64 characters")
+    from payments.models import PaymentObligation
+    from quotes.models import Quote
+
+    try:
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .filter(pk=order_id)
+                .first()
+            )
+            if order is None:
+                raise OrderAcceptanceNotFound()
+            existing = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            if existing is not None:
+                if not _acceptance_matches(
+                    existing, order, actor, reviewed_version
+                ):
+                    raise OrderAcceptanceRetryConflict()
+                return order
+            if order.state != "awaiting_review":
+                raise OrderAcceptanceUnavailable(order)
+            quote = Quote.objects.filter(order=order).first()
+            if quote is None or not PaymentObligation.objects.filter(
+                quote=quote, kind="deposit", status="paid"
+            ).exists():
+                raise OrderAcceptanceUnavailable(order, "deposit_unpaid")
+            if order.version != reviewed_version:
+                raise OrderAcceptanceStale(order)
+            current = clock.now().astimezone(datetime_timezone.utc)
+            due = current + timedelta(days=quote.duration)
+            previous_version = order.version
+            order.state = "accepted"
+            order.version = previous_version + 1
+            order.accepted_at = current
+            order.due_at = due
+            order.save(
+                update_fields=[
+                    "state",
+                    "version",
+                    "accepted_at",
+                    "due_at",
+                ]
+            )
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="order",
+                target_id=str(order.pk),
+                operation="accept_order",
+                correlation_key=correlation_key,
+                before={
+                    "state": "awaiting_review",
+                    "version": previous_version,
+                    "title": order.title,
+                },
+                after={
+                    "state": order.state,
+                    "version": order.version,
+                    "accepted_at": current.isoformat(),
+                    "due_at": due.isoformat(),
+                    "duration_days": quote.duration,
+                },
+            )
+            return order
+    except IntegrityError:
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is None:
+            raise
+        order = Order.objects.filter(pk=order_id).first()
+        if order is None or not _acceptance_matches(
+            existing, order, actor, reviewed_version
+        ):
+            raise OrderAcceptanceRetryConflict()
+        return order

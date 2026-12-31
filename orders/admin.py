@@ -3,9 +3,13 @@ from pathlib import Path
 from uuid import uuid4
 
 from django.conf import settings
-from django.contrib import admin
+from django import forms
+from django.contrib import admin, messages
+from django.contrib.auth import get_permission_codename
 from django.core.exceptions import PermissionDenied
 from django.http import FileResponse, Http404
+from django.db.models import Q
+from django.shortcuts import redirect, render
 from django.urls import path, reverse
 from django.utils.decorators import method_decorator
 from django.utils.html import format_html, format_html_join
@@ -15,6 +19,14 @@ from unfold.admin import ModelAdmin
 from audit.models import ManagerAction
 from orders.intake import STEP_DEFS
 from orders.models import FileReference, IntakeAnswer, Order, SyntheticDataConsent
+from orders.services import (
+    OrderAcceptanceNotFound,
+    OrderAcceptanceRetryConflict,
+    OrderAcceptanceStale,
+    OrderAcceptanceUnavailable,
+    accept_order,
+    format_tehran_datetime,
+)
 from payments.models import PaymentAttempt
 
 SOURCE_ANSWER_PURPOSES = {
@@ -44,16 +56,28 @@ class OrderReviewAdmin(ModelAdmin):
         *list_display,
         "researcher_name", "degree", "intake_answers", "source_documents",
         "consent_evidence", "selected_quote", "deposit_funding",
+        "delivery_deadline",
     )
     readonly_fields = fields
     search_fields = ("reference", "title")
     list_select_related = ("customer",)
 
     def get_queryset(self, request):
-        return super().get_queryset(request).filter(state="awaiting_review")
+        queryset = super().get_queryset(request)
+        resolver = request.resolver_match
+        if resolver is not None and resolver.url_name == "orders_order_change":
+            return queryset.filter(
+                Q(state="awaiting_review") | Q(state="accepted")
+            )
+        return queryset.filter(state="awaiting_review")
 
     def get_urls(self):
         return [
+            path(
+                "<int:order_id>/accept/",
+                self.admin_site.admin_view(self.accept_order_view),
+                name="orders_order_accept",
+            ),
             path(
                 "<int:order_id>/documents/<int:document_id>/",
                 self.admin_site.admin_view(self.download_document),
@@ -61,6 +85,143 @@ class OrderReviewAdmin(ModelAdmin):
             ),
             *super().get_urls(),
         ]
+
+    @admin.display(description="Delivery deadline")
+    def delivery_deadline(self, obj):
+        if obj.due_at is None:
+            return "-"
+        return format_tehran_datetime(obj.due_at)
+
+    def render_change_form(
+        self, request, context, add=False, change=False, form_url="", obj=None
+    ):
+        if obj is not None:
+            context = {
+                **context,
+                "accept_url": reverse(
+                    "admin:orders_order_accept",
+                    args=[obj.pk],
+                ),
+            }
+        return super().render_change_form(
+            request, context, add, change, form_url, obj
+        )
+
+    def accept_order_view(self, request, order_id):
+        opts = self.opts
+        codename = get_permission_codename("change", opts)
+        if not request.user.has_perm(f"{opts.app_label}.{codename}"):
+            raise PermissionDenied
+        order = Order.objects.filter(pk=order_id).first()
+        if order is None:
+            raise Http404
+        template = "admin/orders/order/accept_order.html"
+
+        def render_page(*, status=200, error=None, version=None, key=None):
+            return render(
+                request,
+                template,
+                {
+                    "title": "Accept Order",
+                    "order": order,
+                    "expected_version": (
+                        version if version is not None else order.version
+                    ),
+                    "correlation_key": key or uuid4().hex,
+                    "deadline": (
+                        format_tehran_datetime(order.due_at)
+                        if order.due_at is not None
+                        else ""
+                    ),
+                    "error": error,
+                },
+                status=status,
+            )
+
+        if request.method != "POST":
+            return render_page()
+        version_raw = next(
+            (
+                value
+                for value in (
+                    request.POST.get("expected_version"),
+                    request.POST.get("version"),
+                    request.POST.get("reviewed_version"),
+                )
+                if value
+            ),
+            "",
+        ).strip()
+        if not version_raw.isascii() or not version_raw.isdigit() or int(version_raw) < 1:
+            return render_page(
+                status=400,
+                error="Reviewed version must be a positive whole number.",
+                version=order.version,
+            )
+        key = next(
+            (
+                value
+                for value in (
+                    request.POST.get("correlation_key"),
+                    request.POST.get("retry_key"),
+                    request.POST.get("idempotency_key"),
+                    request.headers.get("Idempotency-Key"),
+                )
+                if value
+            ),
+            "",
+        )
+        if not key:
+            key = uuid4().hex
+        if len(key) > 64:
+            return render_page(
+                status=400,
+                error="Retry key must be at most 64 characters.",
+                version=order.version,
+            )
+        try:
+            accepted = accept_order(
+                order.pk,
+                reviewed_version=int(version_raw),
+                actor=request.user,
+                correlation_key=key,
+            )
+        except OrderAcceptanceNotFound:
+            raise Http404
+        except OrderAcceptanceStale as exc:
+            latest = exc.order
+            return render_page(
+                status=409,
+                error=(
+                    "Order changed since review. "
+                    f"Latest version is {latest.version}."
+                ),
+                version=latest.version,
+                key=key,
+            )
+        except OrderAcceptanceUnavailable as exc:
+            latest = exc.order
+            if exc.reason == "deposit_unpaid":
+                error = "Order has no settled Deposit and cannot be accepted."
+            else:
+                error = "Order is not awaiting review."
+            return render_page(
+                status=409,
+                error=error,
+                version=latest.version,
+                key=key,
+            )
+        except OrderAcceptanceRetryConflict:
+            return render_page(
+                status=409,
+                error="Retry key belongs to a different acceptance.",
+                version=order.version,
+                key=key,
+            )
+        messages.success(request, "Order accepted.")
+        return redirect(
+            reverse("admin:orders_order_change", args=[accepted.pk])
+        )
 
     @admin.display(description="Intake answers")
     def intake_answers(self, obj):
