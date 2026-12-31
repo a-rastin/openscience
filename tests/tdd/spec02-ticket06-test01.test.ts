@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import pg from "pg";
 import { expect, test } from "vitest";
 import { runOutbox } from "../harness/outbox";
@@ -66,9 +69,21 @@ test("A lost Valkey job waits for lease expiry then a new job resumes the same f
         4,
       ],
     );
+    const releaseBytes = Buffer.from("PK\x03\x04release-830601");
+    mkdirSync(state.privateDocumentRoot, { recursive: true });
+    const releasePath = join(state.privateDocumentRoot, "PRIVATE-DOC-830601");
+    writeFileSync(releasePath, releaseBytes);
     await client.query(
-      "INSERT INTO orders_filereference (order_id, reference) VALUES ($1, $2)",
-      [insertedOrder.rows[0].id, "PRIVATE-DOC-830601"],
+      `INSERT INTO orders_filereference
+         (order_id, reference, purpose, available, storage_path, checksum, size, version)
+       VALUES ($1, $2, 'archive', TRUE, $3, $4, $5, 4)`,
+      [
+        insertedOrder.rows[0].id,
+        "PRIVATE-DOC-830601",
+        releasePath,
+        createHash("sha256").update(releaseBytes).digest("hex"),
+        releaseBytes.length,
+      ],
     );
     await client.query(
       "UPDATE outbox_outboxwork SET completed_at = NOW() WHERE completed_at IS NULL AND effect_key NOT LIKE '%830601%'",
@@ -141,11 +156,12 @@ test("A lost Valkey job waits for lease expiry then a new job resumes the same f
     const afterWork = await (
       await fetch(`${state.telegramApiBaseUrl}/__control`)
     ).json();
-    expect(afterWork.documents).toHaveLength(1);
-    expect(afterWork.documents[0]).toMatchObject({
-      chatId: customerId,
-      document: "PRIVATE-DOC-830601",
-    });
+    expect(afterWork.documents).toEqual([]);
+    expect(afterWork.documentUploads).toHaveLength(1);
+    expect(afterWork.documentUploads[0]).toMatchObject({ chatId: customerId });
+    expect(
+      Buffer.from(afterWork.documentUploads[0].contentBase64, "base64"),
+    ).toEqual(releaseBytes);
 
     const order = await client.query(
       "SELECT title, version FROM orders_order WHERE reference = $1",

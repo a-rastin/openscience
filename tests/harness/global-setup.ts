@@ -211,6 +211,7 @@ export default async function setup(): Promise<() => Promise<void>> {
   let telegramStarTransactionsInFlight = 0;
   let telegramResponseMode = "success";
   let telegramRetryAfter = 30;
+  let telegramMessageDate = Math.floor(Date.now() / 1000);
   let telegramSequence: string[] = [];
   let telegramInFlight = 0;
   const nextTelegramAction = () => {
@@ -316,6 +317,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramStarTransactionsInFlight = 0;
             telegramResponseMode = "success";
             telegramRetryAfter = 30;
+            telegramMessageDate = Math.floor(Date.now() / 1000);
             telegramSequence = [];
             telegramInFlight = 0;
             try {
@@ -373,6 +375,18 @@ export default async function setup(): Promise<() => Promise<void>> {
           }
           if (typeof payload.retryAfter === "number") {
             telegramRetryAfter = payload.retryAfter;
+          }
+          if ("messageDate" in payload) {
+            if (payload.messageDate === null || payload.messageDate === undefined) {
+              telegramMessageDate = Math.floor(Date.now() / 1000);
+            } else if (typeof payload.messageDate === "number") {
+              telegramMessageDate = Math.floor(payload.messageDate);
+            } else if (typeof payload.messageDate === "string") {
+              const parsed = Date.parse(payload.messageDate);
+              if (!Number.isNaN(parsed)) {
+                telegramMessageDate = Math.floor(parsed / 1000);
+              }
+            }
           }
           if (Array.isArray(payload.starTransactions)) {
             telegramStarTransactions.length = 0;
@@ -544,6 +558,7 @@ export default async function setup(): Promise<() => Promise<void>> {
                 ok: true,
                 result: {
                   message_id: telegramMessages.length + telegramDocuments.length + telegramDocumentUploads.length,
+                  date: telegramMessageDate,
                   chat: { id: Number(chatId) },
                   document: { file_id: `upload-${telegramDocumentUploads.length}`, file_name: file.fileName },
                 },
@@ -560,6 +575,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               ok: true,
               result: {
                 message_id: telegramMessages.length + telegramDocuments.length,
+                date: telegramMessageDate,
                 chat: { id: Number(chatId) },
                 document,
               },

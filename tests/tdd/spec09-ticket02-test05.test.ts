@@ -244,10 +244,14 @@ test("Withdrawn or quarantined documents produce no outgoing bytes and failed mi
     ]);
     expect(releaseWorker.code, releaseWorker.stderr).toBe(0);
     const afterRelease = await controlState();
-    expect(afterRelease.documentUploads).toEqual([]);
-    expect(afterRelease.documents).toEqual([
-      { chatId: senderId, document: deliveryOutput.reference },
-    ]);
+    expect(afterRelease.documents).toEqual([]);
+    expect(afterRelease.documentUploads).toHaveLength(1);
+    expect(afterRelease.documentUploads[0]).toMatchObject({
+      chatId: senderId,
+    });
+    expect(
+      Buffer.from(afterRelease.documentUploads[0].contentBase64, "base64"),
+    ).toEqual(deliveryPdf);
     const releaseStored = await client.query(
       "SELECT status FROM outbox_outboxwork WHERE id = $1",
       [releaseWorkId],
@@ -257,7 +261,7 @@ test("Withdrawn or quarantined documents produce no outgoing bytes and failed mi
       "SELECT state FROM orders_order WHERE id = $1",
       [orderId],
     );
-    expect(orderState.rows[0].state).toBe("paid_awaiting_delivery");
+    expect(orderState.rows[0].state).toBe("delivered");
   } finally {
     await client.query(
       `DELETE FROM outbox_outboxwork WHERE payload->>'order_reference' = $1`,
