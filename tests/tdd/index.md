@@ -273,3 +273,4 @@
 | `spec07-bug02-test01` | Already-attributed Customer link openings return the existing attribution without loading the invitation graph |
 | `spec08-ticket01-test01` | The Manager sees each settled Order once while its Customer sees awaiting review in Order history |
 | `spec08-ticket01-test02` | The Manager sees the current Order version, latest answers and selected Quote with its settled funding |
+| `spec08-ticket01-test03` | Manager review shows the applicable thesis evidence and audits each authorized source download |
