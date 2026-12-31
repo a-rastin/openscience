@@ -301,3 +301,4 @@
 | `spec08-ticket06-test03` | A mixed Deposit timeout restores the credit and shows 325 pending verification without replaying the refund |
 | `spec08-ticket06-test04` | Refund reconciliation completes confirmed charges, retries unapplied charges and ignores unrelated evidence |
 | `spec08-ticket06-test05` | Refund marks complete only at exactly 425 with Manager evidence and Customer result but no fulfillment |
+| `spec08-ticket06-test06` | A mixed Deposit timeout after Telegram applies the refund reconciles once with Manager and Customer views |
