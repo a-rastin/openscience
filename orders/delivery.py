@@ -285,8 +285,10 @@ def retrieve_order_archive(
     ).first()
     if document is None:
         raise OrderFileNotFound()
-    if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
+    if document.purpose == "":
         return {"status": "ignored"}
+    if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
+        raise OrderFileUnavailable("release_ineligible")
     if order.state not in DELIVERY_ELIGIBLE_STATES:
         raise OrderFileUnavailable("release_ineligible")
     work = (
@@ -328,6 +330,8 @@ def retrieve_order_archive(
     if result.status in {"pending", "exhausted"}:
         if not reason:
             return {"status": "pending"}
+        if reason in {"release_archive_unavailable", "document_unavailable"}:
+            raise OrderFileUnavailable(reason)
         raise OrderFileSendPending(reason)
     if result.status == "uncertain":
         raise OrderFileSendPending(reason or "telegram_outcome_uncertain")

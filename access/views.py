@@ -644,10 +644,16 @@ def _dispatch_update(data, sender_id, customer):
                         }
                         else "delivery_unavailable"
                     )
+                    message = (
+                        "دریافت فایل ممکن نشد. لطفاً دوباره تلاش کنید."
+                        if reason == "document_unavailable"
+                        else "امکان ارسال فایل این سفارش وجود ندارد."
+                    )
                     return Response(
                         {
                             "reason": reason,
                             "action": "open_order_detail",
+                            "message": message,
                         },
                         status=409,
                     )
