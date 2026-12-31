@@ -370,6 +370,44 @@ def _register_document(args):
     return 0
 
 
+def _export_deletions(_args):
+    from orders.recovery import export_deletion_records
+
+    print(json.dumps({"records": export_deletion_records()}))
+    return 0
+
+
+def _reapply_deletions(args):
+    from orders.recovery import (
+        deletion_recovery_issues,
+        reapply_deletion_records,
+    )
+
+    with open(args.records_file, encoding="utf-8") as handle:
+        records = json.load(handle)
+    reapplied = reapply_deletion_records(records)
+    print(
+        json.dumps(
+            {
+                "applied": len(reapplied),
+                "issues": deletion_recovery_issues(),
+            }
+        )
+    )
+    return 0
+
+
+def _recovery_issues(args):
+    from orders.recovery import deletion_recovery_issues
+
+    records = None
+    if args.records_file:
+        with open(args.records_file, encoding="utf-8") as handle:
+            records = json.load(handle)
+    print(json.dumps({"issues": deletion_recovery_issues(records)}))
+    return 0
+
+
 def _manager_session(args):
     from django.contrib.auth import get_user_model
     from django.contrib.sessions.backends.db import SessionStore
@@ -480,6 +518,17 @@ def main():
     manager_session = subparsers.add_parser("manager-session")
     manager_session.add_argument("--username", required=True)
     manager_session.set_defaults(handler=_manager_session)
+
+    export_deletions = subparsers.add_parser("export-deletions")
+    export_deletions.set_defaults(handler=_export_deletions)
+
+    reapply_deletions = subparsers.add_parser("reapply-deletions")
+    reapply_deletions.add_argument("--records-file", required=True)
+    reapply_deletions.set_defaults(handler=_reapply_deletions)
+
+    recovery_issues = subparsers.add_parser("recovery-issues")
+    recovery_issues.add_argument("--records-file", default=None)
+    recovery_issues.set_defaults(handler=_recovery_issues)
 
     args = parser.parse_args()
     return args.handler(args)
