@@ -2,7 +2,6 @@ import json
 import secrets
 from collections.abc import Mapping
 
-from django.db import IntegrityError, transaction
 from django.db.models import Q
 from rest_framework.exceptions import APIException, ParseError
 from rest_framework.response import Response
@@ -30,9 +29,19 @@ from orders.intake import (
     resume_intake,
     start_intake,
 )
-from orders.models import FileReference, IntakeAnswer, IntakeDraft, Order
-from orders.services import STATE_LABELS, order_detail, title_is_editable
-from outbox.services import commit_obligation
+from orders.models import FileReference, IntakeDraft, Order, TitleEditPrompt
+from orders.services import (
+    STATE_LABELS,
+    TitleEditConflict,
+    TitleEditInvalid,
+    TitleEditLocked,
+    TitleEditNotFound,
+    TitleEditRetryConflict,
+    begin_title_edit_prompt,
+    edit_order_title,
+    order_detail,
+    submit_title_edit_prompt,
+)
 from payments import services as payments
 from quotes import services as quotes
 from referrals import services as referrals
@@ -249,6 +258,36 @@ def _order_version_body(order):
         "title": order.title,
         "version": order.version,
     }
+
+
+def _title_edit_response(operation):
+    try:
+        result = operation()
+    except TitleEditNotFound:
+        raise OrderNotFound()
+    except TitleEditInvalid:
+        raise InvalidTitleEdit()
+    except TitleEditLocked as exc:
+        return Response(
+            {
+                "reason": "title_locked",
+                "action": "open_order_detail",
+                "order": _order_version_body(exc.order),
+            },
+            status=409,
+        )
+    except TitleEditConflict as exc:
+        return Response(
+            {
+                "reason": "order_version_conflict",
+                "action": "open_order_detail",
+                "order": _order_version_body(exc.order),
+            },
+            status=409,
+        )
+    except TitleEditRetryConflict:
+        raise RetryKeyConflict()
+    return Response(result)
 
 
 class InvalidTitleEdit(APIException):
@@ -803,6 +842,12 @@ def _dispatch_update(data, sender_id, customer):
                     or int(version_text) < 1
                 ):
                     raise InvalidTitleEdit("invalid_order_version")
+                if "title" not in data:
+                    return _title_edit_response(
+                        lambda: begin_title_edit_prompt(
+                            customer, reference, int(version_text)
+                        )
+                    )
                 title = data.get("title")
                 if (
                     not isinstance(title, str)
@@ -813,106 +858,15 @@ def _dispatch_update(data, sender_id, customer):
                 retry_key = data.get("retry_key")
                 if not isinstance(retry_key, str) or not retry_key:
                     raise InvalidRetryKey()
-                mutation_input = {
-                    "reference": reference,
-                    "version": int(version_text),
-                    "title": title,
-                }
-                try:
-                    with transaction.atomic():
-                        order = (
-                            Order.objects.select_for_update()
-                            .filter(customer=customer, reference=reference)
-                            .first()
-                        )
-                        if order is None:
-                            raise OrderNotFound()
-                        existing = MutationRetry.objects.filter(
-                            customer=customer,
-                            action="edit_title",
-                            retry_key=retry_key,
-                        ).first()
-                        if existing is not None:
-                            if existing.input != mutation_input:
-                                raise RetryKeyConflict()
-                            return Response(
-                                existing.result,
-                                status=existing.result_status,
-                            )
-                        if not title_is_editable(order):
-                            return Response(
-                                {
-                                    "reason": "title_locked",
-                                    "action": "open_order_detail",
-                                    "order": _order_version_body(order),
-                                },
-                                status=409,
-                            )
-                        if order.version != int(version_text):
-                            return Response(
-                                {
-                                    "reason": "order_version_conflict",
-                                    "action": "open_order_detail",
-                                    "order": _order_version_body(order),
-                                },
-                                status=409,
-                            )
-                        order.title = title
-                        order.version += 1
-                        order.save(update_fields=["title", "version"])
-                        draft = IntakeDraft.objects.filter(order=order).first()
-                        if draft is not None:
-                            IntakeAnswer.objects.update_or_create(
-                                draft=draft,
-                                field="title",
-                                defaults={"value": title},
-                            )
-                        work = commit_obligation(
-                            work_type="notification",
-                            effect_key=(
-                                f"notification:title_edit:"
-                                f"{order.reference}:v{order.version}"
-                            ),
-                            target_version=order.version,
-                            payload={
-                                "order_reference": order.reference,
-                                "customer_id": customer.id,
-                                "telegram_id": customer.telegram_id,
-                                "text": (
-                                    f"عنوان سفارش شما به «{order.title}» "
-                                    "به‌روزرسانی شد."
-                                ),
-                            },
-                        )
-                        pending_work_ids = [work.id]
-                        result = {
-                            **order_detail(customer, reference),
-                            "pending_work_ids": pending_work_ids,
-                        }
-                        MutationRetry.objects.create(
-                            customer=customer,
-                            action="edit_title",
-                            retry_key=retry_key,
-                            input=mutation_input,
-                            result=result,
-                            result_status=200,
-                            pending_work_ids=pending_work_ids,
-                        )
-                    return Response(result)
-                except IntegrityError:
-                    existing = MutationRetry.objects.filter(
-                        customer=customer,
-                        action="edit_title",
+                return _title_edit_response(
+                    lambda: edit_order_title(
+                        customer,
+                        reference,
+                        int(version_text),
+                        title,
                         retry_key=retry_key,
-                    ).first()
-                    if existing is None:
-                        raise
-                    if existing.input != mutation_input:
-                        raise RetryKeyConflict()
-                    return Response(
-                        existing.result,
-                        status=existing.result_status,
                     )
+                )
             if not Order.objects.filter(
                 customer=customer, reference=referenced
             ).exists():
@@ -989,6 +943,28 @@ def _dispatch_update(data, sender_id, customer):
             return _menu_response()
         if telegram_document is None and text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
+        if (
+            telegram_document is None
+            and not file_reference
+            and not has_intake_replay
+            and not text.startswith("/")
+            and text
+            and (
+                TitleEditPrompt.objects.filter(customer=customer).exists()
+                or retries.filter(action="edit_title").exists()
+            )
+        ):
+            retry_key = _require_retry_key(data)
+
+            def title_prompt_operation():
+                result = submit_title_edit_prompt(
+                    customer, text, retry_key=retry_key
+                )
+                if result is None:
+                    raise TitleEditNotFound()
+                return result
+
+            return _title_edit_response(title_prompt_operation)
         has_active_intake = IntakeDraft.objects.filter(
             customer=customer, status="active"
         ).exists()
