@@ -17,8 +17,19 @@ from django.views.decorators.http import require_GET
 from unfold.admin import ModelAdmin
 
 from audit.models import ManagerAction
+from orders.documents import (
+    MirrorRetryConflict,
+    MirrorRetryNotFound,
+    retry_document_mirror,
+)
 from orders.intake import STEP_DEFS
-from orders.models import FileReference, IntakeAnswer, Order, SyntheticDataConsent
+from orders.models import (
+    DocumentMirror,
+    FileReference,
+    IntakeAnswer,
+    Order,
+    SyntheticDataConsent,
+)
 from orders.services import (
     OrderAcceptanceNotFound,
     OrderAcceptanceRetryConflict,
@@ -505,6 +516,173 @@ class OrderReviewAdmin(ModelAdmin):
         if funding is not None:
             amount, credit, stars = funding
             return f"{amount} Stars · {credit} Wallet credits · {stars} external Stars"
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+
+@admin.register(DocumentMirror)
+class DocumentMirrorAdmin(ModelAdmin):
+    list_display = (
+        "id",
+        "order_reference",
+        "purpose",
+        "version",
+        "channel_id",
+        "message_id",
+        "work_status",
+        "attempt_count",
+        "failure_reason",
+        "retry_link",
+    )
+    list_filter = ("work__status",)
+    search_fields = (
+        "file_reference__order__reference",
+        "work__effect_key",
+        "file_reference__purpose",
+    )
+    readonly_fields = (
+        "order_reference",
+        "purpose",
+        "version",
+        "channel_id",
+        "message_id",
+        "sent_at",
+        "work_status",
+        "attempt_count",
+        "failure_reason",
+        "work",
+        "file_reference",
+        "created_at",
+    )
+    fields = readonly_fields
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).select_related(
+            "file_reference", "file_reference__order", "work"
+        )
+
+    def get_urls(self):
+        return [
+            path(
+                "<int:mirror_id>/retry/",
+                self.admin_site.admin_view(self.retry_view),
+                name="orders_documentmirror_retry",
+            ),
+            *super().get_urls(),
+        ]
+
+    @admin.display(description="Order")
+    def order_reference(self, obj):
+        return obj.file_reference.order.reference
+
+    @admin.display(description="Purpose")
+    def purpose(self, obj):
+        return obj.file_reference.purpose
+
+    @admin.display(description="Version")
+    def version(self, obj):
+        return obj.file_reference.version
+
+    @admin.display(description="Status")
+    def work_status(self, obj):
+        return obj.work.status
+
+    @admin.display(description="Attempts")
+    def attempt_count(self, obj):
+        return obj.work.attempt_count
+
+    @admin.display(description="Failure reason")
+    def failure_reason(self, obj):
+        return obj.work.failure_reason or "-"
+
+    @admin.display(description="Retry")
+    def retry_link(self, obj):
+        if (
+            obj.work.completed_at is not None
+            or obj.work.outcome is not None
+            or obj.message_id is not None
+        ):
+            return "-"
+        url = reverse(
+            "admin:orders_documentmirror_retry",
+            args=[obj.pk],
+            current_app=self.admin_site.name,
+        )
+        return format_html('<a href="{}">Retry</a>', url)
+
+    def retry_view(self, request, mirror_id):
+        opts = self.opts
+        codename = get_permission_codename("change", opts)
+        if not request.user.has_perm(f"{opts.app_label}.{codename}"):
+            raise PermissionDenied
+        mirror = (
+            DocumentMirror.objects.select_related(
+                "file_reference", "file_reference__order", "work"
+            )
+            .filter(pk=mirror_id)
+            .first()
+        )
+        if mirror is None:
+            raise Http404
+        template = "admin/orders/documentmirror/retry_mirror.html"
+        error = None
+        status = 200
+        correlation_key = request.POST.get("correlation_key", "").strip()
+        if request.method == "POST":
+            if not correlation_key or len(correlation_key) > 64:
+                error = "Retry key must be between 1 and 64 characters."
+                status = 400
+            else:
+                try:
+                    retry_document_mirror(
+                        mirror.pk,
+                        actor=request.user,
+                        correlation_key=correlation_key,
+                    )
+                except MirrorRetryNotFound:
+                    raise Http404
+                except MirrorRetryConflict as exc:
+                    if str(exc) == "mirror_completed":
+                        error = "This mirror is already completed."
+                    elif str(exc) == "document_unavailable":
+                        error = "The private document is no longer available."
+                    else:
+                        error = "This mirror cannot be retried."
+                    status = 409
+                else:
+                    messages.success(request, "Document mirror queued for retry.")
+                    return redirect(
+                        reverse(
+                            "admin:orders_documentmirror_changelist",
+                            current_app=self.admin_site.name,
+                        )
+                    )
+            mirror = (
+                DocumentMirror.objects.select_related(
+                    "file_reference", "file_reference__order", "work"
+                )
+                .filter(pk=mirror.pk)
+                .first()
+            )
+        return render(
+            request,
+            template,
+            {
+                "title": "Retry document mirror",
+                "mirror": mirror,
+                "work": mirror.work,
+                "correlation_key": correlation_key or uuid4().hex,
+                "error": error,
+            },
+            status=status,
+        )
 
     def has_add_permission(self, request):
         return False

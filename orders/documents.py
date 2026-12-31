@@ -10,7 +10,10 @@ from django.conf import settings
 from django.db import transaction
 from django.utils.crypto import salted_hmac
 
+from audit.models import ManagerAction
 from orders.models import DocumentMirror, FileReference
+from outbox import clock
+from outbox.models import OutboxWork
 from outbox.services import commit_obligation
 from outbox.telegram import TelegramAdapter, TelegramError
 
@@ -171,6 +174,88 @@ def _quarantine(content):
                 os.unlink(temp_name)
             except OSError:
                 pass
+
+
+class MirrorRetryNotFound(Exception):
+    pass
+
+
+class MirrorRetryConflict(Exception):
+    pass
+
+
+def retry_document_mirror(mirror_id, *, actor, correlation_key):
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise MirrorRetryConflict("invalid_correlation_key")
+    with transaction.atomic():
+        mirror = (
+            DocumentMirror.objects.select_for_update()
+            .select_related("file_reference")
+            .filter(pk=mirror_id)
+            .first()
+        )
+        if mirror is None:
+            raise MirrorRetryNotFound()
+        work = OutboxWork.objects.select_for_update().get(pk=mirror.work_id)
+        if (
+            work.completed_at is not None
+            or work.outcome is not None
+            or mirror.message_id is not None
+        ):
+            raise MirrorRetryConflict("mirror_completed")
+        if work.status not in {"exhausted", "pending"}:
+            raise MirrorRetryConflict("mirror_not_retryable")
+        if not mirror.file_reference.available:
+            raise MirrorRetryConflict("document_unavailable")
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is not None:
+            if (
+                existing.operation != "retry_document_mirror"
+                or existing.target_id != str(mirror.pk)
+            ):
+                raise MirrorRetryConflict("retry_key_conflict")
+            return mirror
+        before = {
+            "status": work.status,
+            "attempt_count": work.attempt_count,
+            "failure_reason": work.failure_reason,
+        }
+        work.status = "pending"
+        work.attempt_count = 0
+        work.failure_reason = ""
+        work.outcome = None
+        work.completed_at = None
+        work.next_retry_at = clock.now()
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "status",
+                "attempt_count",
+                "failure_reason",
+                "outcome",
+                "completed_at",
+                "next_retry_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        ManagerAction.objects.create(
+            manager=actor,
+            target_type="document_mirror",
+            target_id=str(mirror.pk),
+            operation="retry_document_mirror",
+            correlation_key=correlation_key,
+            before=before,
+            after={"status": "pending", "attempt_count": 0},
+        )
+        return mirror
 
 
 def register_telegram_document(
