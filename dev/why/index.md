@@ -23,7 +23,7 @@ One line per topic file; load only the topics needed.
 ## 9
 
 ## A
-- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, Customer/Order ownership checks, Order history keyset cursors, Order detail state projection, Tehran Solar Hijri dates, versioned title-edit conflicts, safe Persian error prompts, Persian navigation, terms/support configuration, denial controls, Referrals routing and first-eligible invitation attribution that rejects cycles under a participating-Customer lock order and keeps the first-Deposit cutoff across refund and restart.
+- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, Customer/Order ownership checks, Order history keyset cursors, Order detail state projection, Tehran Solar Hijri dates, versioned title-edit conflicts and stored reply prompts open through review, Manager Acceptance locking the reviewed version with the frozen Quote deadline and atomic audit, Manager Decline locking the reviewed version with per-source refund portions and atomic audit/work, safe Persian error prompts, Persian navigation, terms/support configuration, denial controls, Referrals routing and first-eligible invitation attribution that rejects cycles under a participating-Customer lock order and keeps the first-Deposit cutoff across refund and restart.
 
 ## B
 
@@ -54,7 +54,7 @@ One line per topic file; load only the topics needed.
 ## N
 
 ## O
-- [outbox.md](outbox.md): transactional obligation commit with unique effect keys, skip-locked due-work leasing, queue-failure lease release, ID-only dispatch, worker-side Telegram delivery, claim-token fencing with outcome-before-completion, eligibility rechecks, uncertain-outcome handling, persisted retry backoff and exhaustion, read-only Manager work visibility and per-portion refund reconciliation.
+- [outbox.md](outbox.md): transactional obligation commit with unique effect keys, skip-locked due-work leasing, queue-failure lease release, ID-only dispatch, worker-side Telegram delivery, claim-token fencing with outcome-before-completion, eligibility rechecks, uncertain-outcome handling, persisted retry backoff and exhaustion, read-only Manager work visibility, per-portion refund reconciliation, Wallet refund portions restoring original allocations while receipt-linked refunds remain pending, uncertain refund reconciliation against original Telegram charges before retry, and exact-Deposit totals required to mark refunded.
 
 ## P
 - [payments.md](payments.md): charge-ID payment evidence deduplication per kind, conflict preservation and empty-identifier handling, atomic single-effect Deposit settlement with preserved funding evidence, permanent first-Deposit invitation cutoff, pending attempts with deduplicated reconciliation cases, read-only Manager views, top-up checkout that funds externally and settles into a receipt-linked unrestricted grant, atomic Final Payment settlement with version-bound release and per-Order Referral Reward links, and externally funded Revision fee settlement that awaits Manager confirmation.

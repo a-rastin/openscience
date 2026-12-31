@@ -46,6 +46,20 @@ class TelegramAdapter:
             },
         )
 
+    def get_star_transactions(self, offset=0, limit=100):
+        response = self._post(
+            "getStarTransactions", {"offset": offset, "limit": limit}
+        )
+        result = response.get("result") if isinstance(response, dict) else None
+        transactions = (
+            result.get("transactions") if isinstance(result, dict) else None
+        )
+        if not isinstance(transactions, list):
+            raise TelegramError(
+                "invalid star transactions", reason="telegram_rejected"
+            )
+        return transactions
+
     def download_file(self, file_id, limit):
         try:
             info = self._post("getFile", {"file_id": file_id})["result"]

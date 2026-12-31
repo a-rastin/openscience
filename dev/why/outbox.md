@@ -65,10 +65,10 @@ Before acting, the worker reads the referenced Order and skips work whose target
 **Id:** b9c4bb2f-d219-4d8e-a558-7a19a86c445c
 **Type:** decision
 **Type:** constraint
-**Status:** active
+**Status:** superseded
 **Evidence:** confirmed
 **Source:** spec-02 implementation decisions; ticket-06 acceptance criteria; spec-02 risk on worker death after Telegram acts; commits a15b5e4, 940f91f, 1e16d2f
-**Revisit when:** controlled resend or reconciliation workflows for uncertain releases and refunds are added, or Telegram provides idempotent delivery guarantees
+**Revisit when:** already superseded for uncertain refunds by the Telegram charge reconciliation entry below; uncertain file releases remain outside automatic replay
 
 When a Telegram call raises, the worker records `status="uncertain"` and `outcome={"state": "uncertain"}`, clears the lease and claim token, and leaves `completed_at` null. Dispatch leases only `pending` rows, so uncertain work is not automatically requeued and a later worker invocation leaves it untouched. An uncertain file release sends no document and leaves Order state and Revision fields unchanged; an uncertain refund stays out of automatic replay.
 
@@ -121,3 +121,47 @@ A refund obligation materializes one `RefundPortion` per portion key and charge 
 **Reason:** Managers need to identify exhausted effects and uncertain refunds without opening private payloads or editing financial state by hand. A read-only projection keeps invariants enforced by the worker and `record_refund_evidence` seam while safely exposing operational state.
 
 **Rejected alternative:** expose raw payloads or exception messages in the admin, or allow hand editing of work status. Raw payloads and exception text can leak private document data, payment identifiers or secrets; direct edits bypass claim fencing and refund-portion evidence and can trigger duplicate external effects.
+
+## Wallet refund portions restore original allocations before receipt-linked refunds
+
+**Id:** f03024c2-c3c1-4e67-a23d-02fab029e1a0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-05 acceptance criteria; commits 1315b67, 126ee8b, 7078687
+**Revisit when:** Wallet reversal stops recording per-allocation compensating entries, or receipt-linked external refunds can be processed alongside Wallet work
+
+A declined Deposit's Wallet refund portions are restored through the existing per-allocation Wallet reversal before any Telegram work. Each portion posts one compensating ledger entry linked to its original grant and allocation, records that entry as its completion evidence in the same transaction, and replays without adding credit. Receipt-linked external portions stay pending without a Telegram call, and the work remains pending until every portion completes.
+
+**Reason:** restoring each original allocation preserves its grant and offering scope while the per-allocation ledger link proves exactly which credit was returned; binding the reversal and portion evidence in one transaction keeps a failed write from leaving credit restored without completion evidence. Keeping receipt-linked portions out of the Wallet pass lets the current ticket complete Wallet-only refunds and expose the still-pending external amount separately, while a later receipt-refund worker can finish those portions without redoing the completed Wallet work.
+
+**Rejected alternative:** credit the Customer's total refund as one customer-level adjustment, attach Telegram refund calls to every pending portion in this pass, or wait for all sources to succeed before committing any Wallet restoration. A single adjustment would lose the original allocation and grant scope, receipt-linked portions do not yet have a receipt-refund path in this ticket, and waiting for external work would prevent a fully Wallet-funded or partially Wallet-funded Deposit from recording its restored credit while Stars remain pending.
+
+## Uncertain refunds reconcile against original Telegram charges before retry
+
+**Id:** f416b6f4-d8cc-4603-9456-e189e5bba856
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-06 acceptance criteria; commits e1caf98, ea090f8, f46d674
+
+When a later worker invocation loads an `uncertain` refund whose completion time is null, it calls Telegram `getStarTransactions` before resending instead of leaving the work untouched or refunding blindly. For each uncertain or in-flight receipt portion, `classify_refund_transactions` looks only at transactions with the original Telegram charge ID: a negative entry matching the refund amount marks the portion `completed` with that transaction as confirmation evidence without another refund request; original positive-only transactions confirm `not_applied`, record `verified_not_refunded` and reopen the work so the next pass may retry; missing, unrelated or conflicting transactions leave the portion uncertain. Refund payer, charge ID and amount come from the original `PaymentReceipt`, falling back to the payload only for non-receipt charges, so the original payer is refunded even after membership loss. Confirmed transient failures record `pending_retry` on the portion and leave work pending for durable retry scheduling, and exhausted work stays pending with its failure reason and attempt count visible to Managers.
+
+**Reason:** a timeout or crash does not reveal whether Telegram applied a refund. Resending automatically can refund twice, while treating every uncertain outcome as terminal can strand a refund Telegram never applied; querying the original charge lets the worker distinguish applied from not applied using provider evidence. Binding the target to the original receipt keeps the financial effect matched to the payer, charge and amount that created the Deposit regardless of later membership or account changes. Keeping transient failures pending with attempt visibility separates known failures eligible for retry from unknown outcomes awaiting verification, and lets Managers see exhaustion without discarding the unresolved portion.
+
+**Rejected alternative:** automatically resend after any timeout, treat uncertainty as terminal, or complete a portion from any negative transaction matching the amount without checking the original charge ID. Blind resending can duplicate an applied refund, treating uncertainty as terminal can hide an unapplied refund indefinitely, and ignoring the charge ID would let unrelated Telegram evidence complete or reopen the wrong portion.
+
+## Refund completion requires completed portions to total the Deposit
+
+**Id:** 957c1796-931c-4681-b234-5d432e1c09f1
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-06 acceptance criteria; commits f5e813d, a67dca0
+
+A refund work completes only when every portion is `completed` and their amounts sum to both the declared Deposit total in the work payload and the linked Deposit obligation amount. When completed portions do not total the Deposit, the work stays pending with `refund_total_mismatch` instead of completing and marking the obligation `refunded`; `mark_refunded_obligation` enforces the same totals under row lock.
+
+**Reason:** spec-08 marks a Deposit refunded only when completed portions equal the Deposit. A completed portion set whose total is short or over indicates a missing or mismatched source portion rather than a settled refund, so completing the work or changing the obligation then would report a full refund that did not happen. Checking both the declared total and the obligation amount catches a missing portion even when the portion rows themselves sum consistently.
+
+**Rejected alternative:** mark refunded whenever all existing portions are complete, or trust the obligation amount alone without the declared Deposit total. All-complete ignores a missing or truncated portion set, and dropping the declared-total check lets a later source change make the recorded portions silently disagree with the Deposit amount being refunded.
