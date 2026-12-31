@@ -593,9 +593,10 @@ def test_retrieval_sends_pending_version_once_and_order_detail_offers_it(
     assert retrieval_buttons == [
         {
             "text": "دریافت فایل",
-            "action": f"file:{order.reference}:{document.reference}",
+            "action": f"file:{document.pk}",
         }
     ]
+    assert 1 <= len(retrieval_buttons[0]["action"].encode("utf-8")) <= 64
 
     result = retrieve_order_archive(
         customer,
