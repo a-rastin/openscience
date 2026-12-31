@@ -274,3 +274,31 @@
 | `spec08-ticket01-test01` | The Manager sees each settled Order once while its Customer sees awaiting review in Order history |
 | `spec08-ticket01-test02` | The Manager sees the current Order version, latest answers and selected Quote with its settled funding |
 | `spec08-ticket01-test03` | Manager review shows the applicable thesis evidence and audits each authorized source download |
+| `spec08-ticket02-test01` | Editing the title during intake keeps earlier answers and the current step after restart and remains available through Price Offer presentation |
+| `spec08-ticket02-test02` | Title edits while awaiting Deposit and review keep the Rush Quote, funding and both Customer and Manager views current |
+| `spec08-ticket02-test03` | Title edits require membership, ownership, thesis proposal writing and an editable state without changing rejected Orders |
+| `spec08-ticket02-test04` | Racing two title edits from one version commits one change, returns the latest version to the loser and replays or rejects the winning key safely |
+| `spec08-ticket02-test05` | Title edit prompt asks in Persian and returns to the current intake step |
+| `spec08-ticket02-test06` | The edit prompt returns to the current intake step, rejects stale prompts and returns Order detail after review |
+| `spec08-ticket03-test01` | A Manager accepts a reviewed Rush Order with a deadline 72 hours later shown in Tehran Solar Hijri time |
+| `spec08-ticket03-test02` | Order acceptance requires a Manager, rejects unpaid Orders and returns the latest version for stale reviews |
+| `spec08-ticket03-test03` | Racing a title edit against acceptance requires fresh review when the edit wins and locks the title when acceptance wins |
+| `spec08-ticket03-test04` | An identical acceptance retry returns the original commitment while a fresh key cannot move the deadline or duplicate audit |
+| `spec08-ticket03-test05` | Audit failure rolls back acceptance and leaves the Order editable in review |
+| `spec08-ticket04-test01` | A Manager declines a settled Order from the dashboard and the Customer sees a declined Order with a pending refund |
+| `spec08-ticket04-test02` | Decline requires a Manager, rejects unpaid and accepted Orders, and returns the latest review version without opening a refund |
+| `spec08-ticket04-test03` | Declining records one pending portion per original Wallet allocation or Telegram receipt and enforces source uniqueness |
+| `spec08-ticket04-test04` | Replaying a decline returns the original decision and a fresh key creates no duplicate work, portions or audit |
+| `spec08-ticket04-test05` | Audit or work persistence failure rolls back the decline, refund portions and audit atomically |
+| `spec08-ticket04-test06` | Racing acceptance and decline on one version commits exactly one decision, audit and its side effect |
+| `spec08-ticket05-test01` | A declined Wallet-funded Deposit restores each grant's credit once, keeps the original spends and completes without a Telegram refund |
+| `spec08-ticket05-test02` | Wallet restoration and completion evidence roll back together on write failure, then retry and replay restore nothing extra |
+| `spec08-ticket05-test03` | Mixed Deposit Wallet work restores only the 100 credit and leaves 325 external Stars pending with separate Manager progress |
+| `spec08-ticket05-test04` | Order Manager detail shows the restored Wallet amount and its ledger evidence |
+| `spec08-ticket05-test05` | Manager refund pages render the restored amount and ledger entry evidence |
+| `spec08-ticket06-test01` | A declined Stars-only Deposit refunds the original payer after membership loss once with confirmation evidence |
+| `spec08-ticket06-test02` | Confirmed transient refund failures stay pending and retry after queue loss while exhausted attempts show to the Manager |
+| `spec08-ticket06-test03` | A mixed Deposit timeout restores the credit and shows 325 pending verification without replaying the refund |
+| `spec08-ticket06-test04` | Refund reconciliation completes confirmed charges, retries unapplied charges and ignores unrelated evidence |
+| `spec08-ticket06-test05` | Refund marks complete only at exactly 425 with Manager evidence and Customer result but no fulfillment |
+| `spec08-ticket06-test06` | A mixed Deposit timeout after Telegram applies the refund reconciles once with Manager and Customer views |

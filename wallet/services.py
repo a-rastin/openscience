@@ -55,6 +55,14 @@ class CreditReversal:
     balance: WalletBalance
 
 
+@dataclass(frozen=True)
+class AllocationReversal:
+    allocation_id: int
+    reversed: int
+    ledger_entry_id: int
+    balance: WalletBalance
+
+
 class InvalidGrant(ValueError):
     pass
 
@@ -664,6 +672,55 @@ def reverse_installment_credit(customer, attempt_reference, *, retry_key):
         return CreditReversal(
             attempt_reference=attempt_reference,
             reversed=reversed_total,
+            balance=wallet_balance(locked),
+        )
+
+
+def reverse_allocation_credit(customer, allocation_id, *, retry_key):
+    if (
+        not isinstance(retry_key, str)
+        or not retry_key
+        or len(retry_key) > 255
+    ):
+        raise InvalidReservation("retry_key must be a non-empty string")
+    with transaction.atomic():
+        locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        allocation = (
+            WalletAllocation.objects.select_for_update()
+            .select_related("grant")
+            .filter(pk=allocation_id)
+            .first()
+        )
+        if allocation is None:
+            raise InvalidReservation("allocation not found")
+        if allocation.grant.customer_id != locked.pk:
+            raise AllocationConflict(
+                "allocation belongs to a different customer"
+            )
+        if allocation.status != "spent":
+            raise AllocationConflict("cannot reverse unspent allocation")
+        existing = WalletLedgerEntry.objects.filter(
+            customer=locked,
+            allocation=allocation,
+            amount__gt=0,
+        ).first()
+        if existing is not None:
+            return AllocationReversal(
+                allocation_id=allocation.pk,
+                reversed=0,
+                ledger_entry_id=existing.pk,
+                balance=wallet_balance(locked),
+            )
+        entry = WalletLedgerEntry.objects.create(
+            customer=locked,
+            grant_id=allocation.grant_id,
+            allocation=allocation,
+            amount=allocation.amount,
+        )
+        return AllocationReversal(
+            allocation_id=allocation.pk,
+            reversed=allocation.amount,
+            ledger_entry_id=entry.pk,
             balance=wallet_balance(locked),
         )
 

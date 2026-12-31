@@ -222,7 +222,7 @@ Order history pages newest-first by `created_at` then `pk`. The next-page button
 **Source:** ticket-06 acceptance criteria; system design; commits 4f63899, b14d8a1, 55212b1
 **Revisit when:** Payments, Delivery, or Revisions own records that Order detail must read, or installment and deadline facts move out of Orders
 
-`orders.services.order_detail` reads the Customer-owned Order and derives installment status and permitted actions directly from `Order.state`: Deposit is settled outside intake/awaiting_deposit, Final Payment is settled in paid_awaiting_delivery/delivered, title editing is offered only in awaiting_review for thesis_proposal, and Final Payment is offered only in ready_for_final_payment. Delivery and Revision deadlines render only when the stored accepted_at/due_at or revision_confirmed_at/revision_due_at pair is present.
+`orders.services.order_detail` reads the Customer-owned Order and derives installment status and permitted actions directly from `Order.state`: Deposit is settled outside intake/awaiting_deposit, Final Payment is settled in paid_awaiting_delivery/delivered, Final Payment is offered only in ready_for_final_payment, and title editing was originally offered only in awaiting_review for thesis_proposal; spec-08 ticket-02 later opened it in intake, awaiting_selection, awaiting_deposit and awaiting_review unless the draft was discarded. Delivery and Revision deadlines render only when the stored accepted_at/due_at or revision_confirmed_at/revision_due_at pair is present.
 
 **Reason:** ticket-06 must show current state, installment status, deadlines, and permitted actions while Payments, Delivery, and Revisions have no implemented interfaces yet. Keeping the detail view a read projection of Orders columns leaves settlement, deadline calculation, and file release to those owning modules instead of duplicating their rules during spec-01. Deriving status and action availability from state is inferred from the implementation rather than stated verbatim in the criteria.
 
@@ -248,16 +248,58 @@ Order history pages newest-first by `created_at` then `pk`. The next-page button
 **Id:** 35850b1c-ab6d-4b51-8e81-1547f1a811c3
 **Type:** decision
 **Type:** workaround
-**Status:** active
+**Status:** superseded
 **Evidence:** confirmed
 **Source:** spec-01 system design; ticket-06 and spec-02 ticket-03 acceptance criteria; commits b14d8a1, 44c3658, e3cc623, 358b9ad, 806aaaa, 5ed2c55, d9575ec
-**Revisit when:** Order actions move to a shared mutation endpoint with explicit retry keys, title editing extends past review, or versionless prompt callbacks are no longer in Telegram chats
+**Revisit when:** already superseded for editable states, versionless prompt callbacks and retry-key handling by the entry below; row locking, version conflicts and versionless title mutation rejection remain active
 
 `edit_title` callbacks embed the Order version in opaque callback data (`edit_title:<reference>:<version>`). The handler locks the owned Order with `select_for_update()` in a transaction, rejects edits outside awaiting_review/thesis_proposal with 409 `title_locked`, rejects a stale version with 409 `order_version_conflict`, and returns the latest authorized Order title and version with the `open_order_detail` action. Current-version edits validate a non-empty title up to 255 characters and increment the version. Any callback carrying a `title` without a valid version (missing separator, non-numeric, or less than 1) returns 400 `invalid_order_version` without writing, while a prompt-only versionless `edit_title:<reference>` callback without a title still returns the generic acknowledgement after ownership is confirmed.
 
 **Reason:** a button replayed after another edit or Manager Acceptance must not overwrite a newer title, and embedding the last-seen version in callback data carries it without server-side conversation state. Locking the row serializes a title edit against concurrent edits and acceptance, including edits submitted under distinct retry keys, while 409 responses carry the latest version so the bot can refresh from detail. A versionless prompt callback is not a mutation, so acknowledging it preserves older keyboards already delivered; accepting a title edit without a version would allow an unversioned mutation to bypass conflict detection.
 
 **Rejected alternative:** let the latest edit win, keep the last-seen version in server-side session state, reject the versionless prompt callback too, or accept versionless edits. Last-write-wins would silently replace a title changed since the button was shown; session state would not travel with forwarded buttons or survive restarts; rejecting prompt-only legacy callbacks would turn older delivered keyboards into validation errors, while accepting title edits without a version leaves edits unprotected against stale views.
+
+## Title edits stay open through review with a stored reply prompt
+
+**Id:** b0f2a629-ac8d-47f7-854b-c84929681586
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-02 acceptance criteria; commits b80220b, c89cdaf, 1f5161a, a656a11
+
+Thesis proposal titles are editable in `intake`, `awaiting_selection`, `awaiting_deposit` and `awaiting_review` unless the Order has a discarded draft. A title mutation locks the Order, requires ownership, membership and the current version, updates `Order.title`, its version and the linked `IntakeAnswer` together, commits the title notification and stores the result under the retry key. A callback without a title opens a Persian prompt recorded in `TitleEditPrompt` for the Customer with the Order and version; the following plain reply applies the edit and returns either the active intake's current step or Order detail.
+
+**Reason:** the Customer must be able to correct a title during intake, after selecting a Price Offer and through review while keeping prior answers, current step, Quote and funding intact, and both the Customer and Manager must see the same latest title. Updating the intake answer with the Order keeps resumed intake consistent with history and review. Persisting the prompt on the Customer lets a reply after a restart or a retried update target the same Order version while the mutation retry record handles replay and changed input. Locking discarded drafts keeps an abandoned form from mutating a title.
+
+**Rejected alternative:** alternatives unknown — the recorded commits and criteria do not show whether a separate stored prompt row was weighed against conversation state held elsewhere.
+
+## Manager Acceptance locks the reviewed Order version and freezes the Quote duration
+
+**Id:** 54508842-81f1-49e8-b88e-689b8169a838
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-03 acceptance criteria; commits 6b66fcd, b9cc601, ea16b49
+
+`accept_order` locks the Order row, requires Manager change permission, an `awaiting_review` state, a settled Deposit and the reviewed version. It sets `accepted` and increments `version`, stores `accepted_at` in UTC and `due_at` as the fixed Quote duration in 24-hour days later, clears pending title prompts and writes the redacted `accept_order` Manager audit entry in the same transaction. Stale reviews return the latest version and title for fresh review, identical retries return the original commitment, fresh keys after acceptance are rejected, and an audit failure rolls back the acceptance so the Order remains editable in review.
+
+**Reason:** the Manager must commit only to the version and title actually reviewed, and the selected Quote owns the duration so catalog repricing before or after acceptance cannot change the promised deadline. Writing state, deadline and audit together prevents an untracked acceptance, while binding retries to the correlation key keeps a replayed accept from moving the deadline or creating a second audit entry.
+
+**Rejected alternative:** accept without the reviewed version or recompute the deadline from current catalog rates. Spec-08 identifies accepting an unseen title as a risk, and fixed Quotes exist so later catalog changes cannot alter obligations; whether a separate retry store besides the Manager audit correlation key was considered is unknown.
+
+## Manager Decline locks the reviewed Order version and opens per-source refund work
+
+**Id:** 1eecaf87-616b-42f2-9ede-f8e7e0b11426
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-04 acceptance criteria; commits bd270b7, 340853e, 1c5759d, 85be653, 7a185b0
+
+`decline_order` locks the Order row, requires an `awaiting_review` state, a settled Deposit obligation and the reviewed version; the admin page enforces Manager change permission. It sets `declined`, increments `version`, deletes pending title-edit prompts, records one pending `RefundPortion` per spent `WalletAllocation` linked to that original allocation and one for the `PaymentReceipt` linked to its original charge ID and amount, commits one `refund` outbox request keyed `refund:<order.reference>:v<version>` and a redacted `decline_order` Manager audit entry in the same transaction. Unique constraints enforce one portion per allocation and per receipt. Stale reviews return the latest state and version, identical retries return the original decision, changed input and fresh keys after decline are rejected, and audit or work failure rolls back the Order change, portions and work so the Order remains editable in review.
+
+**Reason:** a Deposit can be funded by several restricted Wallet grants and an external Telegram charge, and the later refund tickets must restore each original source without repeating completed portions. Linking each portion to its original allocation or receipt preserves source identity and amount for idempotent per-portion refunds, while locking the Order and binding the reviewed version make acceptance and decline mutually exclusive and stop a stale decision from declining a title the Manager did not see. Committing the decision, audit entry, portions and durable work together prevents a declined Order with no refund record or an untracked decision.
+
+**Rejected alternative:** recompute refund amounts from current balances at refund time, or commit decline and refund work separately. Current balances can change after settlement and lose the original funding sources, and separate transactions could leave a declined Order without durable refund work or an audit entry without the decision behind it. Whether a pre-allocated refund ledger was weighed against embedding portion specs in the outbox payload is unknown.
 
 ## Error prompts render only known reasons and whitelisted fields
 

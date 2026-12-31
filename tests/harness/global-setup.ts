@@ -149,6 +149,8 @@ export default async function setup(): Promise<() => Promise<void>> {
     userId: string;
     telegramPaymentChargeId: string;
   }> = [];
+  const telegramStarTransactions: Array<Record<string, unknown>> = [];
+  let telegramStarTransactionCalls = 0;
   const celeryQueue: Array<Record<string, unknown>> = [];
   let queueUnavailable = false;
   let telegramSendDelayMs = 0;
@@ -237,6 +239,8 @@ export default async function setup(): Promise<() => Promise<void>> {
               telegramFiles.set(id, Buffer.from(String(content), "base64"));
             }
             telegramRefunds.length = 0;
+            telegramStarTransactions.length = 0;
+            telegramStarTransactionCalls = 0;
             celeryQueue.length = 0;
             queueUnavailable = false;
             telegramSendDelayMs = 0;
@@ -256,6 +260,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               messages: telegramMessages,
               documents: telegramDocuments,
               refunds: telegramRefunds,
+              starTransactionCalls: telegramStarTransactionCalls,
               queue: celeryQueue,
               inFlight: telegramInFlight,
             });
@@ -296,6 +301,16 @@ export default async function setup(): Promise<() => Promise<void>> {
           }
           if (typeof payload.retryAfter === "number") {
             telegramRetryAfter = payload.retryAfter;
+          }
+          if (Array.isArray(payload.starTransactions)) {
+            telegramStarTransactions.length = 0;
+            for (const item of payload.starTransactions) {
+              if (item && typeof item === "object") {
+                telegramStarTransactions.push(
+                  item as Record<string, unknown>,
+                );
+              }
+            }
           }
           if (payload.clearMessages === true) telegramMessages.length = 0;
           send(200, { ok: true });
@@ -425,6 +440,23 @@ export default async function setup(): Promise<() => Promise<void>> {
           } finally {
             telegramInFlight -= 1;
           }
+          return;
+        }
+        if (url.pathname.endsWith("/getStarTransactions")) {
+          const body =
+            request.method === "POST" ? await readRequestBody(request) : {};
+          telegramStarTransactionCalls += 1;
+          const offset = Number(body.offset ?? 0) || 0;
+          const limit = Number(body.limit ?? 100) || 100;
+          send(200, {
+            ok: true,
+            result: {
+              transactions: telegramStarTransactions.slice(
+                offset,
+                offset + limit,
+              ),
+            },
+          });
           return;
         }
         if (url.pathname.endsWith("/refundStarPayment")) {
