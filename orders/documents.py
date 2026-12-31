@@ -83,7 +83,7 @@ class DocumentStorageError(Exception):
 
 
 def _document_kind(content):
-    if content.lstrip().startswith(tuple(prefix for prefix in EXECUTABLE_PREFIXES)):
+    if content.startswith(EXECUTABLE_PREFIXES) or content[:64].lstrip().startswith(b"#!"):
         return None
     if content.startswith(b"%PDF-") and content.rstrip().endswith(b"%%EOF"):
         return "pdf"
@@ -214,6 +214,7 @@ def register_telegram_document(
         f"{order.pk}:{purpose}:{version}:{revision_key}:{retry_key}",
         algorithm="sha256",
     ).hexdigest()
+    checksum = hashlib.sha256(content).hexdigest()
     root = Path(settings.PRIVATE_DOCUMENT_ROOT)
     path = root / reference
     temp_name = None
@@ -227,7 +228,7 @@ def register_telegram_document(
         os.replace(temp_name, path)
         temp_name = None
         stored = path.read_bytes()
-        if len(stored) != size or hashlib.sha256(stored).hexdigest() != hashlib.sha256(content).hexdigest():
+        if len(stored) != size or hashlib.sha256(stored).hexdigest() != checksum:
             raise OSError("stored document verification failed")
     except OSError:
         if temp_name:
@@ -242,7 +243,7 @@ def register_telegram_document(
         purpose=purpose,
         storage_path=str(path),
         size=size,
-        checksum=hashlib.sha256(content).hexdigest(),
+        checksum=checksum,
         version=version,
         revision=revision,
     )
