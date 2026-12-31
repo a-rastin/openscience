@@ -189,18 +189,18 @@ class OrderReviewAdmin(ModelAdmin):
         except OrderAcceptanceNotFound:
             raise Http404
         except OrderAcceptanceStale as exc:
-            latest = exc.order
+            order = exc.order
             return render_page(
                 status=409,
                 error=(
                     "Order changed since review. "
-                    f"Latest version is {latest.version}."
+                    f"Latest version is {order.version}."
                 ),
-                version=latest.version,
+                version=order.version,
                 key=key,
             )
         except OrderAcceptanceUnavailable as exc:
-            latest = exc.order
+            order = exc.order
             if exc.reason == "deposit_unpaid":
                 error = "Order has no settled Deposit and cannot be accepted."
             else:
@@ -208,10 +208,11 @@ class OrderReviewAdmin(ModelAdmin):
             return render_page(
                 status=409,
                 error=error,
-                version=latest.version,
+                version=order.version,
                 key=key,
             )
         except OrderAcceptanceRetryConflict:
+            order = Order.objects.filter(pk=order.pk).first() or order
             return render_page(
                 status=409,
                 error="Retry key belongs to a different acceptance.",
