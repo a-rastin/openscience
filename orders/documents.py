@@ -461,11 +461,8 @@ def _validate_delivery_archive(content, offering):
                     raise DeliveryArchiveError("invalid_archive")
                 names.add(name)
                 mode = entry.external_attr >> 16
-                if stat.S_ISLNK(mode):
-                    raise DeliveryArchiveError("invalid_archive")
-                if mode and not (
-                    stat.S_ISREG(mode) or stat.S_ISDIR(mode)
-                ):
+                file_type = stat.S_IFMT(mode)
+                if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
                     raise DeliveryArchiveError("invalid_archive")
                 if entry.flag_bits & 0x1:
                     raise DeliveryArchiveError("invalid_archive")
