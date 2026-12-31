@@ -282,3 +282,4 @@
 | `spec08-ticket02-test06` | The edit prompt returns to the current intake step, rejects stale prompts and returns Order detail after review |
 | `spec08-ticket03-test01` | A Manager accepts a reviewed Rush Order with a deadline 72 hours later shown in Tehran Solar Hijri time |
 | `spec08-ticket03-test02` | Order acceptance requires a Manager, rejects unpaid Orders and returns the latest version for stale reviews |
+| `spec08-ticket03-test03` | Racing a title edit against acceptance requires fresh review when the edit wins and locks the title when acceptance wins |
