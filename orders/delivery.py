@@ -184,9 +184,14 @@ def _final_payment_paid(order):
 
 
 def _validate_release_locked(
-    order, document_reference, target_version, recipient_telegram_id=None
+    order,
+    document_reference,
+    target_version,
+    recipient_telegram_id=None,
+    *,
+    historical=False,
 ):
-    if order.version != target_version:
+    if not historical and order.version != target_version:
         raise DeliveryRejected("target_version_changed")
     if order.state not in DELIVERY_ELIGIBLE_STATES:
         raise DeliveryRejected("release_ineligible")
@@ -213,7 +218,13 @@ def _validate_release_locked(
         raise DeliveryDeferred("release_archive_unavailable")
     if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
         raise DeliveryRejected("release_ineligible")
-    if document.version != target_version:
+    if historical:
+        if document.version > order.version or target_version not in {
+            document.version,
+            order.version,
+        }:
+            raise DeliveryRejected("target_version_changed")
+    elif document.version != target_version:
         raise DeliveryRejected("target_version_changed")
     try:
         content = _load_verified_bytes(document)
@@ -415,7 +426,11 @@ def deliver_order_archive(
                     existing, _synthetic_response(existing), True
                 )
         document, content = _validate_release_locked(
-            order, document_reference, target_version, recipient_telegram_id
+            order,
+            document_reference,
+            target_version,
+            recipient_telegram_id,
+            historical=kind in {"redelivery", "resend"},
         )
         unresolved = list(
             unresolved_attempts(
@@ -633,6 +648,7 @@ def resend_delivery_attempt(
             attempt.file_reference.reference,
             attempt.version,
             attempt.recipient_telegram_id,
+            historical=True,
         )
         checker = membership_check or require_channel_membership
         try:
@@ -822,7 +838,7 @@ def _retrieve_archive(document, *, telegram=None, now=None):
             deliver_order_archive(
                 order_reference=order.reference,
                 document_reference=document.reference,
-                target_version=order.version,
+                target_version=document.version,
                 recipient_telegram_id=order.customer.telegram_id,
                 work=None,
                 telegram=telegram or TelegramAdapter(),
