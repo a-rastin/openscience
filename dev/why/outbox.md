@@ -121,3 +121,18 @@ A refund obligation materializes one `RefundPortion` per portion key and charge 
 **Reason:** Managers need to identify exhausted effects and uncertain refunds without opening private payloads or editing financial state by hand. A read-only projection keeps invariants enforced by the worker and `record_refund_evidence` seam while safely exposing operational state.
 
 **Rejected alternative:** expose raw payloads or exception messages in the admin, or allow hand editing of work status. Raw payloads and exception text can leak private document data, payment identifiers or secrets; direct edits bypass claim fencing and refund-portion evidence and can trigger duplicate external effects.
+
+## Wallet refund portions restore original allocations before receipt-linked refunds
+
+**Id:** f03024c2-c3c1-4e67-a23d-02fab029e1a0
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-05 acceptance criteria; commits 1315b67, 126ee8b, 7078687
+**Revisit when:** Wallet reversal stops recording per-allocation compensating entries, or receipt-linked external refunds can be processed alongside Wallet work
+
+A declined Deposit's Wallet refund portions are restored through the existing per-allocation Wallet reversal before any Telegram work. Each portion posts one compensating ledger entry linked to its original grant and allocation, records that entry as its completion evidence in the same transaction, and replays without adding credit. Receipt-linked external portions stay pending without a Telegram call, and the work remains pending until every portion completes.
+
+**Reason:** restoring each original allocation preserves its grant and offering scope while the per-allocation ledger link proves exactly which credit was returned; binding the reversal and portion evidence in one transaction keeps a failed write from leaving credit restored without completion evidence. Keeping receipt-linked portions out of the Wallet pass lets the current ticket complete Wallet-only refunds and expose the still-pending external amount separately, while a later receipt-refund worker can finish those portions without redoing the completed Wallet work.
+
+**Rejected alternative:** credit the Customer's total refund as one customer-level adjustment, attach Telegram refund calls to every pending portion in this pass, or wait for all sources to succeed before committing any Wallet restoration. A single adjustment would lose the original allocation and grant scope, receipt-linked portions do not yet have a receipt-refund path in this ticket, and waiting for external work would prevent a fully Wallet-funded or partially Wallet-funded Deposit from recording its restored credit while Stars remain pending.
