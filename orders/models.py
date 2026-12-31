@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 from django.db.models.functions import Now
 from django.utils import timezone
@@ -48,6 +49,173 @@ class FileReference(models.Model):
     )
     checksum = models.CharField(max_length=64, blank=True, default="", db_default="")
     size = models.PositiveIntegerField(null=True, blank=True)
+    version = models.PositiveIntegerField(default=1, db_default=1)
+    revision = models.ForeignKey(
+        "revisions.Revision",
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="documents",
+    )
+
+
+class DeliverySend(models.Model):
+    order = models.ForeignKey(
+        Order, on_delete=models.CASCADE, related_name="delivery_sends"
+    )
+    file_reference = models.ForeignKey(
+        FileReference, on_delete=models.CASCADE, related_name="delivery_sends"
+    )
+    work = models.ForeignKey(
+        "outbox.OutboxWork",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="delivery_sends",
+    )
+    version = models.PositiveIntegerField()
+    recipient_telegram_id = models.BigIntegerField()
+    message_id = models.BigIntegerField()
+    sent_at = models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class DeliveryAttempt(models.Model):
+    KINDS = (
+        ("initial", "Initial"),
+        ("resend", "Controlled resend"),
+        ("redelivery", "Redelivery"),
+    )
+    STATUSES = (
+        ("in_flight", "In flight"),
+        ("uncertain", "Uncertain"),
+        ("confirmed", "Confirmed"),
+        ("failed", "Failed"),
+    )
+
+    order = models.ForeignKey(
+        Order, on_delete=models.CASCADE, related_name="delivery_attempts"
+    )
+    file_reference = models.ForeignKey(
+        FileReference,
+        on_delete=models.CASCADE,
+        related_name="delivery_attempts",
+    )
+    work = models.ForeignKey(
+        "outbox.OutboxWork",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="delivery_attempts",
+    )
+    source_attempt = models.ForeignKey(
+        "self",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="resend_attempts",
+    )
+    kind = models.CharField(max_length=16, choices=KINDS, default="initial")
+    version = models.PositiveIntegerField()
+    recipient_telegram_id = models.BigIntegerField()
+    status = models.CharField(
+        max_length=16, choices=STATUSES, default="in_flight"
+    )
+    message_id = models.BigIntegerField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    failure_reason = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
+    outcome = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+
+class DocumentDeletion(models.Model):
+    file_reference = models.OneToOneField(
+        FileReference,
+        on_delete=models.PROTECT,
+        related_name="deletion",
+    )
+    deleted_at = models.DateTimeField()
+    deleted_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.PROTECT,
+        null=True,
+        blank=True,
+        related_name="document_deletions",
+    )
+    reason = models.TextField(blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class DeletionCleanupTask(models.Model):
+    TARGET_TYPES = (
+        ("private_bytes", "Private bytes"),
+        ("channel_copy", "Channel copy"),
+    )
+    STATUSES = (
+        ("pending", "Pending"),
+        ("unresolved", "Unresolved"),
+        ("completed", "Completed"),
+    )
+
+    deletion = models.ForeignKey(
+        DocumentDeletion,
+        on_delete=models.CASCADE,
+        related_name="cleanup_tasks",
+    )
+    key = models.CharField(max_length=255)
+    target_type = models.CharField(max_length=32, choices=TARGET_TYPES)
+    channel_id = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    message_id = models.BigIntegerField(null=True, blank=True)
+    status = models.CharField(
+        max_length=16, choices=STATUSES, default="pending"
+    )
+    attempts = models.PositiveIntegerField(default=0)
+    failure_reason = models.CharField(
+        max_length=64, blank=True, default="", db_default=""
+    )
+    evidence = models.JSONField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["deletion", "key"],
+                name="unique_deletion_cleanup_target",
+            ),
+        ]
+
+
+class RetentionReview(models.Model):
+    period_start = models.DateTimeField()
+    period_end = models.DateTimeField()
+    reviewed_at = models.DateTimeField()
+    items = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+
+class DocumentMirror(models.Model):
+    file_reference = models.OneToOneField(
+        FileReference,
+        on_delete=models.CASCADE,
+        related_name="mirror",
+    )
+    work = models.OneToOneField(
+        "outbox.OutboxWork",
+        on_delete=models.PROTECT,
+        related_name="document_mirror",
+    )
+    channel_id = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    message_id = models.BigIntegerField(null=True, blank=True)
+    sent_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class IntakeDraft(models.Model):

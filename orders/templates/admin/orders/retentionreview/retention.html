@@ -1,0 +1,64 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Document retention</h1>
+<p>
+  Periodic review of retained documents and private channel copies. Reviewing
+  never expires Customer access on its own. Removing channel copies does not
+  remove files already downloaded by recipients.
+</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="{{ review_url }}">
+  {% csrf_token %}
+  <button type="submit">Run retention review</button>
+</form>
+<table>
+  <thead>
+    <tr>
+      <th>Order</th>
+      <th>Purpose</th>
+      <th>Version</th>
+      <th>Available</th>
+      <th>Channel copy</th>
+      <th>Cleanup</th>
+      <th>Actions</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for document in documents %}
+    <tr>
+      <td>{{ document.order_reference }}</td>
+      <td>{{ document.purpose }}</td>
+      <td>{{ document.version }}</td>
+      <td>{% if document.available %}available{% else %}blocked{% endif %}</td>
+      <td>{{ document.channel_copy_status }}</td>
+      <td>{{ document.cleanup_status }}</td>
+      <td>
+        {% if document.available %}
+        <a href="{{ document.download_url }}">Download</a>
+        <form method="post" action="{{ document.delete_url }}">
+          {% csrf_token %}
+          <input type="hidden" name="correlation_key" value="{{ document.file_id }}-delete-{{ document.version }}">
+          <input name="reason" placeholder="Deletion reason">
+          <button type="submit">Delete</button>
+        </form>
+        {% endif %}
+        {% if document.retry_url %}
+        <form method="post" action="{{ document.retry_url }}">
+          {% csrf_token %}
+          <input type="hidden" name="correlation_key" value="{{ document.deletion_id }}-retry-{{ document.version }}">
+          <button type="submit">Retry cleanup</button>
+        </form>
+        {% endif %}
+      </td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+<h2>Retention reviews</h2>
+<ul>
+  {% for review in reviews %}
+  <li>{{ review.reviewed_at|date:"c" }} - {{ review.period_start|date:"c" }} to {{ review.period_end|date:"c" }} - {{ review.items|length }} documents</li>
+  {% endfor %}
+</ul>
+{% endblock %}

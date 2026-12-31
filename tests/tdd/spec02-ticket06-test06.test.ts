@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import pg from "pg";
 import { expect, test } from "vitest";
 import { runOutbox } from "../harness/outbox";
@@ -76,9 +79,24 @@ test("An ambiguous Telegram outcome records uncertainty leaving release pending 
         1,
       ],
     );
+    const releaseBytes = Buffer.from("PK\x03\x04uncertain-830606");
+    mkdirSync(state.privateDocumentRoot, { recursive: true });
+    const releasePath = join(
+      state.privateDocumentRoot,
+      "PRIVATE-DOC-UNCERTAIN-830606",
+    );
+    writeFileSync(releasePath, releaseBytes);
     await client.query(
-      "INSERT INTO orders_filereference (order_id, reference) VALUES ($1, $2)",
-      [insertedReleaseOrder.rows[0].id, "PRIVATE-DOC-UNCERTAIN-830606"],
+      `INSERT INTO orders_filereference
+         (order_id, reference, purpose, available, storage_path, checksum, size, version)
+       VALUES ($1, $2, 'archive', TRUE, $3, $4, $5, 2)`,
+      [
+        insertedReleaseOrder.rows[0].id,
+        "PRIVATE-DOC-UNCERTAIN-830606",
+        releasePath,
+        createHash("sha256").update(releaseBytes).digest("hex"),
+        releaseBytes.length,
+      ],
     );
     await client.query(
       "INSERT INTO orders_order (customer_id, reference, title, researcher_name, state, offering, version) VALUES ($1, $2, $3, $4, $5, $6, $7)",
@@ -156,11 +174,12 @@ test("An ambiguous Telegram outcome records uncertainty leaving release pending 
     ]);
     expect(releaseWorker.code, releaseWorker.stderr).toBe(0);
     let telegram = await controlState();
-    expect(telegram.documents).toHaveLength(1);
-    expect(telegram.documents[0]).toMatchObject({
-      chatId: customerId,
-      document: "PRIVATE-DOC-UNCERTAIN-830606",
-    });
+    expect(telegram.documents).toEqual([]);
+    expect(telegram.documentUploads).toHaveLength(1);
+    expect(telegram.documentUploads[0]).toMatchObject({ chatId: customerId });
+    expect(
+      Buffer.from(telegram.documentUploads[0].contentBase64, "base64"),
+    ).toEqual(releaseBytes);
     let row = await client.query(
       `SELECT status, outcome, completed_at, lease_expires_at, claim_token
        FROM outbox_outboxwork WHERE id = $1`,
@@ -237,7 +256,8 @@ test("An ambiguous Telegram outcome records uncertainty leaving release pending 
     expect(replayRelease.code, replayRelease.stderr).toBe(0);
     telegram = await controlState();
     expect(telegram.refunds).toHaveLength(1);
-    expect(telegram.documents).toHaveLength(1);
+    expect(telegram.documents).toEqual([]);
+    expect(telegram.documentUploads).toHaveLength(1);
 
     const releaseAfter = await client.query(
       `SELECT state, version, revision_confirmed_at, revision_due_at

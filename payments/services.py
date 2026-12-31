@@ -963,6 +963,7 @@ def _delivery_archive_for(order, *, lock=False):
         order=order,
         available=True,
         purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+        revision__isnull=True,
     ).order_by("-id")
     if lock:
         files = files.select_for_update()
@@ -1016,6 +1017,7 @@ def _settle_final_payment_locked(
         reference=release_reference,
         available=True,
         purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+        revision__isnull=True,
     ).exists()
     payload = {
         "order_reference": order.reference,

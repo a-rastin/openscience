@@ -2,6 +2,7 @@ import json
 import secrets
 from collections.abc import Mapping
 
+from django.conf import settings
 from django.db.models import Q
 from rest_framework.exceptions import APIException, ParseError
 from rest_framework.response import Response
@@ -11,7 +12,11 @@ from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
-from access.membership import require_channel_membership
+from access.membership import (
+    ChannelMembershipRequired,
+    MembershipCheckUnavailable,
+    require_channel_membership,
+)
 from access.models import Configuration, MutationRetry, OrderHistoryCursor
 from catalog.models import Offering
 from catalog.services import prices_view
@@ -29,6 +34,7 @@ from orders.intake import (
     resume_intake,
     start_intake,
 )
+from orders import delivery as deliveries
 from orders.models import FileReference, IntakeDraft, Order, TitleEditPrompt
 from orders.services import (
     STATE_LABELS,
@@ -400,10 +406,22 @@ def _require_retry_key(data):
     return retry_key
 
 
+DOCUMENT_ERROR_MESSAGES = {
+    "document_too_large": "حجم فایل بیشتر از ۲۰ مگابایت است. لطفاً فایل کوچک‌تری بفرستید.",
+    "invalid_document": "فایل معتبر نیست. لطفاً سند دیگری بفرستید.",
+    "document_unavailable": "دریافت فایل ممکن نشد. لطفاً فایل را دوباره بفرستید.",
+}
+
+
 def _intake_state_error(state, reason):
     conflict = reason in {"intake_version_conflict", "intake_step_mismatch"}
+    body = {**state, "reason": reason, "action": "resume_intake"}
+    if reason in DOCUMENT_ERROR_MESSAGES:
+        body["message"] = (
+            f"{DOCUMENT_ERROR_MESSAGES[reason]}\n{state['message']}"
+        )
     return Response(
-        {**state, "reason": reason, "action": "resume_intake"},
+        body,
         status=409 if conflict else 400,
     )
 
@@ -602,13 +620,65 @@ def _dispatch_update(data, sender_id, customer):
                 order_reference, file_separator, file_reference = (
                     referenced.partition(":")
                 )
-                if not file_separator or not FileReference.objects.filter(
-                    order__customer=customer,
-                    order__reference=order_reference,
-                    reference=file_reference,
-                ).exists():
+                if not file_separator:
                     raise OrderNotFound()
-                return Response({"message": "درخواست شما دریافت شد."})
+                try:
+                    result = deliveries.retrieve_order_archive(
+                        customer, order_reference, file_reference
+                    )
+                except deliveries.OrderFileNotFound:
+                    raise OrderNotFound()
+                except deliveries.DeliveryWaitingForMembership:
+                    raise ChannelMembershipRequired(
+                        settings.PUBLIC_CHANNEL_JOIN_URL
+                    )
+                except deliveries.DeliveryMembershipUnavailable:
+                    raise MembershipCheckUnavailable()
+                except deliveries.OrderFileUnavailable as exc:
+                    reason = (
+                        "document_unavailable"
+                        if exc.reason
+                        in {
+                            "release_archive_unavailable",
+                            "document_unavailable",
+                            "document_deleted",
+                        }
+                        else "delivery_unavailable"
+                    )
+                    message = (
+                        "دریافت فایل ممکن نشد. لطفاً دوباره تلاش کنید."
+                        if reason == "document_unavailable"
+                        else "امکان ارسال فایل این سفارش وجود ندارد."
+                    )
+                    return Response(
+                        {
+                            "reason": reason,
+                            "action": "open_order_detail",
+                            "message": message,
+                        },
+                        status=409,
+                    )
+                except deliveries.OrderFileSendPending:
+                    return Response(
+                        {
+                            "reason": "temporary_failure",
+                            "action": "retry_with_same_request",
+                        },
+                        status=503,
+                    )
+                if result["status"] == "ignored":
+                    return Response({"message": "درخواست شما دریافت شد."})
+                if result["status"] == "pending":
+                    return Response(
+                        {"message": "فایل سفارش در حال ارسال است."}
+                    )
+                if result["status"] == "already_delivered":
+                    return Response(
+                        {"message": "این فایل قبلاً برای شما ارسال شده است."}
+                    )
+                return Response(
+                    {"message": "فایل سفارش در چت خصوصی ارسال شد."}
+                )
             if action == "order":
                 detail = order_detail(customer, referenced)
                 if detail is None:

@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 
 import pytest
 
@@ -25,10 +26,11 @@ NOW = datetime.datetime(2027, 1, 1, 12, 0, tzinfo=datetime.UTC)
 class RecordingTelegram:
     def __init__(self):
         self.documents = []
+        self.uploads = []
 
-    def send_document(self, chat_id, document):
-        self.documents.append((chat_id, document))
-        return {"message_id": 1}
+    def send_document_bytes(self, chat_id, filename, content, *, caption=None):
+        self.uploads.append((chat_id, filename, content, caption))
+        return {"ok": True, "result": {"message_id": 1, "date": 1800000000}}
 
     def send_message(self, chat_id, text):
         raise AssertionError("unexpected message send")
@@ -51,7 +53,7 @@ def member_checks(monkeypatch):
     return checked
 
 
-def make_final_payment(telegram_id, *, version=5):
+def make_final_payment(telegram_id, root, *, version=5):
     customer = Customer.objects.create(
         telegram_id=telegram_id, display_name=f"مشتری {telegram_id}"
     )
@@ -74,11 +76,19 @@ def make_final_payment(telegram_id, *, version=5):
     PaymentObligation.objects.create(
         quote=quote, kind="final_payment", amount=425, status="unpaid"
     )
+    content = f"%PDF-1.4\narchive {telegram_id}\n%%EOF\n".encode()
+    root.mkdir(parents=True, exist_ok=True)
+    path = root / f"archive-{telegram_id}"
+    path.write_bytes(content)
     archive = FileReference.objects.create(
         order=order,
         reference=f"archive-{telegram_id}",
         purpose="archive",
         available=True,
+        storage_path=str(path),
+        checksum=hashlib.sha256(content).hexdigest(),
+        size=len(content),
+        version=version,
     )
     grant = WalletGrant.objects.create(
         customer=customer,
@@ -94,9 +104,12 @@ def make_final_payment(telegram_id, *, version=5):
 
 @pytest.mark.django_db
 def test_payment_is_preserved_and_surfaces_recoverable_delivery_when_bound_archive_becomes_unavailable(
-    member_checks,
+    member_checks, settings, tmp_path
 ):
-    customer, order, archive = make_final_payment(960832)
+    settings.PRIVATE_DOCUMENT_ROOT = tmp_path / "private-documents"
+    customer, order, archive = make_final_payment(
+        960832, settings.PRIVATE_DOCUMENT_ROOT
+    )
     started = start_final_payment(customer, order.reference)
     attempt = PaymentAttempt.objects.get(customer=customer)
     payload = started["invoice"]["payload"]
@@ -157,7 +170,7 @@ def test_payment_is_preserved_and_surfaces_recoverable_delivery_when_bound_archi
 
     telegram = RecordingTelegram()
     deferred = process_outbox_work(work.id, telegram=telegram, now=NOW)
-    assert telegram.documents == []
+    assert telegram.uploads == []
     assert deferred.status == "pending"
     assert deferred.completed_at is None
     assert deferred.failure_reason == "release_archive_unavailable"
@@ -170,7 +183,16 @@ def test_payment_is_preserved_and_surfaces_recoverable_delivery_when_bound_archi
         telegram=telegram,
         now=deferred.next_retry_at + datetime.timedelta(seconds=1),
     )
-    assert telegram.documents == [(customer.telegram_id, archive.reference)]
+    assert telegram.uploads == [
+        (
+            customer.telegram_id,
+            f"{order.reference}.zip",
+            (settings.PRIVATE_DOCUMENT_ROOT / archive.reference).read_bytes(),
+            None,
+        )
+    ]
     assert recovered.status == "completed"
     assert recovered.failure_reason == ""
     assert member_checks == [customer.telegram_id]
+    order.refresh_from_db()
+    assert order.state == "delivered"

@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import pg from "pg";
 import { expect, test } from "vitest";
 import { runOutbox } from "../harness/outbox";
@@ -67,15 +70,33 @@ test("The worker skips obsolete versions, waits for membership on revoked access
         5,
       ],
     );
-    await client.query(
-      "INSERT INTO orders_filereference (order_id, reference) VALUES ($1, $2), ($1, $3), ($1, $4)",
-      [
-        order.rows[0].id,
-        "PRIVATE-DOC-OBSOLETE-830604",
-        "PRIVATE-DOC-UNAUTHORIZED-830604",
-        "PRIVATE-DOC-COMPLETED-830604",
-      ],
-    );
+    const completedBytes = Buffer.from("PK\x03\x04completed-830604");
+    mkdirSync(state.privateDocumentRoot, { recursive: true });
+    for (const [reference, version] of [
+      ["PRIVATE-DOC-OBSOLETE-830604", 5],
+      ["PRIVATE-DOC-UNAUTHORIZED-830604", 6],
+      ["PRIVATE-DOC-COMPLETED-830604", 6],
+    ] as Array<[string, number]>) {
+      const content =
+        reference === "PRIVATE-DOC-COMPLETED-830604"
+          ? completedBytes
+          : Buffer.from(`PK\x03\x04${reference}`);
+      const storagePath = join(state.privateDocumentRoot, reference);
+      writeFileSync(storagePath, content);
+      await client.query(
+        `INSERT INTO orders_filereference
+           (order_id, reference, purpose, available, storage_path, checksum, size, version)
+         VALUES ($1, $2, 'archive', TRUE, $3, $4, $5, $6)`,
+        [
+          order.rows[0].id,
+          reference,
+          storagePath,
+          createHash("sha256").update(content).digest("hex"),
+          content.length,
+          version,
+        ],
+      );
+    }
     await client.query(
       "UPDATE outbox_outboxwork SET completed_at = NOW() WHERE completed_at IS NULL AND effect_key NOT LIKE '%830604%'",
     );
@@ -141,6 +162,7 @@ test("The worker skips obsolete versions, waits for membership on revoked access
     expect(obsolete.code, obsolete.stderr).toBe(0);
     let telegram = await controlState();
     expect(telegram.documents).toEqual([]);
+    expect(telegram.documentUploads).toEqual([]);
     let row = await client.query(
       `SELECT status, outcome, completed_at, lease_expires_at
        FROM outbox_outboxwork WHERE id = $1`,
@@ -201,11 +223,12 @@ test("The worker skips obsolete versions, waits for membership on revoked access
     ]);
     expect(completed.code, completed.stderr).toBe(0);
     telegram = await controlState();
-    expect(telegram.documents).toHaveLength(1);
-    expect(telegram.documents[0]).toMatchObject({
-      chatId: customerId,
-      document: "PRIVATE-DOC-COMPLETED-830604",
-    });
+    expect(telegram.documents).toEqual([]);
+    expect(telegram.documentUploads).toHaveLength(1);
+    expect(telegram.documentUploads[0]).toMatchObject({ chatId: customerId });
+    expect(
+      Buffer.from(telegram.documentUploads[0].contentBase64, "base64"),
+    ).toEqual(completedBytes);
 
     const completedRow = await client.query(
       `SELECT status, outcome, attempt_count, completed_at
@@ -225,7 +248,8 @@ test("The worker skips obsolete versions, waits for membership on revoked access
     ]);
     expect(replay.code, replay.stderr).toBe(0);
     telegram = await controlState();
-    expect(telegram.documents).toHaveLength(1);
+    expect(telegram.documents).toEqual([]);
+    expect(telegram.documentUploads).toHaveLength(1);
     const afterReplay = await client.query(
       `SELECT status, outcome, attempt_count, completed_at
        FROM outbox_outboxwork WHERE id = $1`,

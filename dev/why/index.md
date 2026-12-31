@@ -31,6 +31,7 @@ One line per topic file; load only the topics needed.
 - [catalog.md](catalog.md): insert-only catalog seeding that preserves edits, partial uniqueness for Degree-less rate rows, and transactional versioned rate edits with read-only Manager action history.
 
 ## D
+- [documents.md](documents.md): byte-level upload validation with quarantine outside normal access, verified private storage with deterministic retry keys, retryable storage failures that leave intake unadvanced, independent staff-channel mirrors of exact validated bytes with audited single re-arm retry and availability/version rechecks, delivery archive validation, format completeness, quarantine and row-locked versioned registration with mirror and audit evidence, original-archive-only readiness and settlement binding with atomic required notice and audit, one shared paid-delivery seam for queued release and retrieval with byte-verified sending, Telegram-timestamped delivery evidence and membership-waiting retry, explicit uncertain delivery attempts that block replay or retrieval until an audited controlled resend or checked redelivery while the first confirmed original delivery keeps Revision eligibility, and periodic retention review that never expires access alongside authorized atomic deletion records, retryable verified cleanup of private bytes and channel copies, and restore-time reapplication of deletion records.
 
 ## E
 
