@@ -287,6 +287,20 @@ Thesis proposal titles are editable in `intake`, `awaiting_selection`, `awaiting
 
 **Rejected alternative:** accept without the reviewed version or recompute the deadline from current catalog rates. Spec-08 identifies accepting an unseen title as a risk, and fixed Quotes exist so later catalog changes cannot alter obligations; whether a separate retry store besides the Manager audit correlation key was considered is unknown.
 
+## Manager Decline locks the reviewed Order version and opens per-source refund work
+
+**Id:** 1eecaf87-616b-42f2-9ede-f8e7e0b11426
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-04 acceptance criteria; commits bd270b7, 340853e, 1c5759d, 85be653, 7a185b0
+
+`decline_order` locks the Order row, requires an `awaiting_review` state, a settled Deposit obligation and the reviewed version; the admin page enforces Manager change permission. It sets `declined`, increments `version`, deletes pending title-edit prompts, records one pending `RefundPortion` per spent `WalletAllocation` linked to that original allocation and one for the `PaymentReceipt` linked to its original charge ID and amount, commits one `refund` outbox request keyed `refund:<order.reference>:v<version>` and a redacted `decline_order` Manager audit entry in the same transaction. Unique constraints enforce one portion per allocation and per receipt. Stale reviews return the latest state and version, identical retries return the original decision, changed input and fresh keys after decline are rejected, and audit or work failure rolls back the Order change, portions and work so the Order remains editable in review.
+
+**Reason:** a Deposit can be funded by several restricted Wallet grants and an external Telegram charge, and the later refund tickets must restore each original source without repeating completed portions. Linking each portion to its original allocation or receipt preserves source identity and amount for idempotent per-portion refunds, while locking the Order and binding the reviewed version make acceptance and decline mutually exclusive and stop a stale decision from declining a title the Manager did not see. Committing the decision, audit entry, portions and durable work together prevents a declined Order with no refund record or an untracked decision.
+
+**Rejected alternative:** recompute refund amounts from current balances at refund time, or commit decline and refund work separately. Current balances can change after settlement and lose the original funding sources, and separate transactions could leave a declined Order without durable refund work or an audit entry without the decision behind it. Whether a pre-allocated refund ledger was weighed against embedding portion specs in the outbox payload is unknown.
+
 ## Error prompts render only known reasons and whitelisted fields
 
 **Id:** a18a6663-6926-48e2-93c6-e6a316941976
