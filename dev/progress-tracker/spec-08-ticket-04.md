@@ -12,7 +12,7 @@
 
 ## Test evidence
 
-The six PostgreSQL Vitest scenarios and two pytest rollback scenarios cover the decline acceptance criteria. The targeted pytest rollback scenarios passed in isolation (2 tests); the Vitest scenarios could not run in this environment because `.venv/bin/python` and Docker are unavailable. The full pytest suite reported 124 passed and 3 failed: the pre-existing `tests/tdd/spec04-ticket08-test05.py` cp1252 failure and both ticket-05 rollback cases when run after earlier tests (they pass in isolation).
+The five Vitest scenarios and two pytest rollback scenarios cover the decline acceptance criteria. All new Vitest scenarios and the existing spec-08 Vitest suite passed against isolated PostgreSQL (17 files, 17 tests). The two ticket-04 rollback scenarios passed in isolation and with the full suite; the full pytest suite reported 126 passed and only the pre-existing Windows cp1252 failure in `tests/tdd/spec04-ticket08-test05.py`.
 
 | Scenario | Verified behavior | Test → implementation |
 | --- | --- | --- |
@@ -23,6 +23,7 @@ The six PostgreSQL Vitest scenarios and two pytest rollback scenarios cover the 
 | [`spec08-ticket04-test05.py`](../../tests/tdd/spec08-ticket04-test05.py) | Audit failure and work failure each roll back the Order state/version, audit, work and portions, leaving the Order editable, and a later retry with the original key succeeds with one audit, one refund work and two portions. | `85be653` → `bd270b7` |
 | [`spec08-ticket04-test06.test.ts`](../../tests/tdd/spec08-ticket04-test06.test.ts) | Racing acceptance and decline on one version commits exactly one decision with its audit entry and side effect: decline first opens a refund and rejects acceptance, while acceptance first sets a deadline and rejects decline without a refund. | `7a185b0` → `bd270b7` |
 
+- `npm test -- tests/tdd/spec08-*.test.ts` passed (17 files, 17 tests), including `spec08-ticket04-test01`, `02`, `03`, `04`, and `06`.
 - `python -m pytest -q tests/tdd/spec08-ticket04-test05.py` passed (2 tests).
+- `python -m pytest -q` reported 126 passed and only the pre-existing `tests/tdd/spec04-ticket08-test05.py` Windows encoding failure.
 - `python manage.py makemigrations --check --dry-run --settings=openscience.test_settings` reported no migration drift.
-- `npm test` Vitest scenarios could not run because the harness requires `.venv/bin/python` and Docker/PostgreSQL, which are unavailable in this environment.
