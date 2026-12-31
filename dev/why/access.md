@@ -273,6 +273,20 @@ Thesis proposal titles are editable in `intake`, `awaiting_selection`, `awaiting
 
 **Rejected alternative:** alternatives unknown — the recorded commits and criteria do not show whether a separate stored prompt row was weighed against conversation state held elsewhere.
 
+## Manager Acceptance locks the reviewed Order version and freezes the Quote duration
+
+**Id:** 54508842-81f1-49e8-b88e-689b8169a838
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-08 implementation decisions; ticket-03 acceptance criteria; commits 6b66fcd, b9cc601, ea16b49
+
+`accept_order` locks the Order row, requires Manager change permission, an `awaiting_review` state, a settled Deposit and the reviewed version. It sets `accepted` and increments `version`, stores `accepted_at` in UTC and `due_at` as the fixed Quote duration in 24-hour days later, clears pending title prompts and writes the redacted `accept_order` Manager audit entry in the same transaction. Stale reviews return the latest version and title for fresh review, identical retries return the original commitment, fresh keys after acceptance are rejected, and an audit failure rolls back the acceptance so the Order remains editable in review.
+
+**Reason:** the Manager must commit only to the version and title actually reviewed, and the selected Quote owns the duration so catalog repricing before or after acceptance cannot change the promised deadline. Writing state, deadline and audit together prevents an untracked acceptance, while binding retries to the correlation key keeps a replayed accept from moving the deadline or creating a second audit entry.
+
+**Rejected alternative:** accept without the reviewed version or recompute the deadline from current catalog rates. Spec-08 identifies accepting an unseen title as a risk, and fixed Quotes exist so later catalog changes cannot alter obligations; whether a separate retry store besides the Manager audit correlation key was considered is unknown.
+
 ## Error prompts render only known reasons and whitelisted fields
 
 **Id:** a18a6663-6926-48e2-93c6-e6a316941976

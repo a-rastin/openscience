@@ -23,7 +23,7 @@ One line per topic file; load only the topics needed.
 ## 9
 
 ## A
-- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, Customer/Order ownership checks, Order history keyset cursors, Order detail state projection, Tehran Solar Hijri dates, versioned title-edit conflicts and stored reply prompts open through review, safe Persian error prompts, Persian navigation, terms/support configuration, denial controls, Referrals routing and first-eligible invitation attribution that rejects cycles under a participating-Customer lock order and keeps the first-Deposit cutoff across refund and restart.
+- [access.md](access.md): membership gating, payment and refund routing, `/paysupport` reachability, private chat requirement, Customer/Order ownership checks, Order history keyset cursors, Order detail state projection, Tehran Solar Hijri dates, versioned title-edit conflicts and stored reply prompts open through review, Manager Acceptance locking the reviewed version with the frozen Quote deadline and atomic audit, safe Persian error prompts, Persian navigation, terms/support configuration, denial controls, Referrals routing and first-eligible invitation attribution that rejects cycles under a participating-Customer lock order and keeps the first-Deposit cutoff across refund and restart.
 
 ## B
 
