@@ -18,8 +18,11 @@ from unfold.admin import ModelAdmin
 
 from audit.models import ManagerAction
 from orders.documents import (
+    DeliveryArchiveError,
+    DocumentStorageError,
     MirrorRetryConflict,
     MirrorRetryNotFound,
+    register_delivery_archive,
     retry_document_mirror,
 )
 from orders.intake import STEP_DEFS
@@ -46,10 +49,24 @@ from orders.services import (
 from outbox.refunds import evidence_summary as get_refund_evidence_summary
 from outbox.refunds import refund_progress as get_refund_progress
 from payments.models import PaymentAttempt
+from revisions.models import Revision
 
 SOURCE_ANSWER_PURPOSES = {
     field: field for field, definition in STEP_DEFS.items() if definition["kind"] == "file"
 } | {"comments_file": "comments"}
+
+
+def _synthetic_data_consent(order):
+    if order.offering != "thesis":
+        return None
+    consent = getattr(order, "synthetic_data_consent", None)
+    if consent is None or consent.customer_id != order.customer_id:
+        return None
+    if IntakeAnswer.objects.filter(
+        draft__order=order, field__in=("findings", "data"), value="yes",
+    ).exists():
+        return None
+    return consent
 
 
 def _source_documents(order):
@@ -108,6 +125,11 @@ class OrderReviewAdmin(ModelAdmin):
                 self.admin_site.admin_view(self.download_document),
                 name="orders_order_download_document",
             ),
+            path(
+                "<int:order_id>/archive/",
+                self.admin_site.admin_view(self.upload_archive_view),
+                name="orders_order_upload_archive",
+            ),
             *super().get_urls(),
         ]
 
@@ -164,9 +186,215 @@ class OrderReviewAdmin(ModelAdmin):
                     "admin:orders_order_decline",
                     args=[obj.pk],
                 ),
+                "upload_archive_url": (
+                    reverse(
+                        "admin:orders_order_upload_archive",
+                        args=[obj.pk],
+                    )
+                    if obj.state
+                    in {
+                        "accepted",
+                        "ready_for_final_payment",
+                        "paid_awaiting_delivery",
+                        "delivered",
+                    }
+                    else None
+                ),
             }
         return super().render_change_form(
             request, context, add, change, form_url, obj
+        )
+
+    def upload_archive_view(self, request, order_id):
+        opts = self.opts
+        codename = get_permission_codename("change", opts)
+        if not request.user.has_perm(f"{opts.app_label}.{codename}"):
+            raise PermissionDenied
+        order = Order.objects.filter(pk=order_id).first()
+        if order is None:
+            raise Http404
+        template = "admin/orders/order/upload_archive.html"
+        consent = _synthetic_data_consent(order)
+        confirmed_revisions = list(
+            Revision.objects.filter(order=order, status="confirmed")
+            .order_by("id")
+        )
+
+        def render_page(*, status=200, error=None, version=None, key=None):
+            return render(
+                request,
+                template,
+                {
+                    "title": "Upload delivery archive",
+                    "order": order,
+                    "consent": consent,
+                    "revisions": confirmed_revisions,
+                    "expected_version": (
+                        version if version is not None else order.version
+                    ),
+                    "correlation_key": key or uuid4().hex,
+                    "error": error,
+                },
+                status=status,
+            )
+
+        if request.method != "POST":
+            return render_page()
+        version_raw = next(
+            (
+                value
+                for value in (
+                    request.POST.get("expected_version"),
+                    request.POST.get("version"),
+                    request.POST.get("reviewed_version"),
+                )
+                if value
+            ),
+            "",
+        ).strip()
+        if not version_raw.isascii() or not version_raw.isdigit() or int(version_raw) < 1:
+            return render_page(
+                status=400,
+                error="Reviewed version must be a positive whole number.",
+                version=order.version,
+            )
+        key = next(
+            (
+                value
+                for value in (
+                    request.POST.get("correlation_key"),
+                    request.POST.get("retry_key"),
+                    request.POST.get("idempotency_key"),
+                    request.headers.get("Idempotency-Key"),
+                )
+                if value
+            ),
+            "",
+        )
+        if not key:
+            key = uuid4().hex
+        if len(key) > 64:
+            return render_page(
+                status=400,
+                error="Retry key must be at most 64 characters.",
+                version=order.version,
+            )
+        revision_id_raw = next(
+            (
+                value
+                for value in (
+                    request.POST.get("revision_id"),
+                    request.POST.get("revision"),
+                )
+                if value
+            ),
+            "",
+        ).strip()
+        revision = None
+        if revision_id_raw:
+            if not revision_id_raw.isascii() or not revision_id_raw.isdigit():
+                return render_page(
+                    status=400,
+                    error="Revision must be a whole number.",
+                    version=order.version,
+                    key=key,
+                )
+            revision = Revision.objects.filter(pk=int(revision_id_raw)).first()
+            if revision is None:
+                raise Http404
+        upload = request.FILES.get("archive") or request.FILES.get("file")
+        if upload is None:
+            return render_page(
+                status=400,
+                error="Choose a ZIP archive to upload.",
+                version=order.version,
+                key=key,
+            )
+        try:
+            register_delivery_archive(
+                order.pk,
+                content=upload.read(),
+                filename=upload.name,
+                expected_version=int(version_raw),
+                actor=request.user,
+                correlation_key=key,
+                revision=revision,
+            )
+        except DeliveryArchiveError as exc:
+            if exc.reason == "unauthorized":
+                raise PermissionDenied
+            if exc.reason == "archive_too_large":
+                return render_page(
+                    status=400,
+                    error=(
+                        "حجم فایل بیشتر از ۵۰ مگابایت است. "
+                        "لطفاً فایل کوچک‌تری بفرستید."
+                    ),
+                    version=order.version,
+                    key=key,
+                )
+            if exc.reason == "archive_stale_version":
+                latest = exc.order or order
+                return render_page(
+                    status=409,
+                    error=(
+                        "Order changed since review. "
+                        f"Latest version is {latest.version}."
+                    ),
+                    version=latest.version,
+                    key=key,
+                )
+            if exc.reason == "revision_not_confirmed":
+                return render_page(
+                    status=409,
+                    error="Revision is not confirmed.",
+                    version=order.version,
+                    key=key,
+                )
+            if exc.reason == "order_not_accepted":
+                return render_page(
+                    status=409,
+                    error="Order is not accepted for delivery.",
+                    version=order.version,
+                    key=key,
+                )
+            if exc.reason == "archive_exists":
+                return render_page(
+                    status=409,
+                    error="A delivery archive already exists for this version.",
+                    version=order.version,
+                    key=key,
+                )
+            if exc.reason == "archive_retry_conflict":
+                return render_page(
+                    status=409,
+                    error="Retry key belongs to a different archive upload.",
+                    version=order.version,
+                    key=key,
+                )
+            if exc.reason == "order_not_found":
+                raise Http404
+            error = (
+                "The archive is incomplete or unsafe."
+                if exc.reason in {"invalid_archive", "incomplete_archive"}
+                else "The archive upload was rejected."
+            )
+            return render_page(
+                status=400,
+                error=error,
+                version=order.version,
+                key=key,
+            )
+        except DocumentStorageError:
+            return render_page(
+                status=503,
+                error="The archive could not be stored. Retry the same upload.",
+                version=order.version,
+                key=key,
+            )
+        messages.success(request, "Delivery archive registered.")
+        return redirect(
+            reverse("admin:orders_order_change", args=[order.pk])
         )
 
     def accept_order_view(self, request, order_id):
@@ -437,14 +665,8 @@ class OrderReviewAdmin(ModelAdmin):
 
     @admin.display(description="Synthetic Data consent")
     def consent_evidence(self, obj):
-        if obj.offering != "thesis":
-            return None
-        consent = getattr(obj, "synthetic_data_consent", None)
-        if consent is None or consent.customer_id != obj.customer_id:
-            return None
-        if IntakeAnswer.objects.filter(
-            draft__order=obj, field__in=("findings", "data"), value="yes",
-        ).exists():
+        consent = _synthetic_data_consent(obj)
+        if consent is None:
             return None
         return format_html(
             '<p>{}</p><p>Version {} · {} - {} · <time datetime="{}">{}</time></p>',

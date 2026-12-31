@@ -11,13 +11,27 @@ from django.db import transaction
 from django.utils.crypto import salted_hmac
 
 from audit.models import ManagerAction
-from orders.models import DocumentMirror, FileReference
+from orders.models import (
+    DELIVERY_ARCHIVE_PURPOSES,
+    DocumentMirror,
+    FileReference,
+    Order,
+)
 from outbox import clock
 from outbox.models import OutboxWork
 from outbox.services import commit_obligation
 from outbox.telegram import TelegramAdapter, TelegramError
 
 MAX_UPLOAD_SIZE = 20_000_000
+MAX_ARCHIVE_SIZE = 50_000_000
+MAX_ARCHIVE_EXPANSION = 100_000_000
+SLIDE_OFFERINGS = {
+    "thesis_proposal",
+    "research_proposal",
+    "proposal_editing",
+    "thesis",
+    "thesis_editing",
+}
 OFFICE_PARTS = {"word/document.xml", "xl/workbook.xml", "ppt/presentation.xml"}
 EXECUTABLE_PREFIXES = (
     b"MZ",
@@ -85,6 +99,13 @@ class DocumentError(Exception):
 
 class DocumentStorageError(Exception):
     pass
+
+
+class DeliveryArchiveError(Exception):
+    def __init__(self, reason, *, order=None):
+        super().__init__(reason)
+        self.reason = reason
+        self.order = order
 
 
 def _document_kind(content):
@@ -348,3 +369,127 @@ def register_telegram_document(
         )
         DocumentMirror.objects.create(file_reference=file_reference, work=work)
     return reference
+
+
+def _store_private_archive(reference, content):
+    checksum = hashlib.sha256(content).hexdigest()
+    root = Path(settings.PRIVATE_DOCUMENT_ROOT)
+    path = root / reference
+    temp_name = None
+    try:
+        root.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=root, delete=False) as upload:
+            temp_name = upload.name
+            upload.write(content)
+            upload.flush()
+            os.fsync(upload.fileno())
+        os.replace(temp_name, path)
+        temp_name = None
+        stored = path.read_bytes()
+        if len(stored) != len(content) or hashlib.sha256(stored).hexdigest() != checksum:
+            raise OSError("stored archive verification failed")
+    except OSError:
+        if temp_name:
+            try:
+                os.unlink(temp_name)
+            except OSError:
+                pass
+        raise DocumentStorageError() from None
+    return path, checksum
+
+
+def _archive_kind_ok(content):
+    if not content.startswith(b"PK\x03\x04"):
+        return False
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as archive:
+            return archive.infolist() != []
+    except (ValueError, zipfile.BadZipFile, OSError, EOFError, RuntimeError):
+        return False
+
+
+def register_delivery_archive(
+    order_id,
+    *,
+    content,
+    filename,
+    expected_version,
+    actor,
+    correlation_key,
+    revision=None,
+):
+    if (
+        not getattr(actor, "is_authenticated", False)
+        or not getattr(actor, "is_active", False)
+        or not getattr(actor, "is_staff", False)
+        or not actor.has_perm("orders.change_order")
+    ):
+        raise DeliveryArchiveError("unauthorized")
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise DeliveryArchiveError("invalid_retry_key")
+    if (
+        isinstance(expected_version, bool)
+        or not isinstance(expected_version, int)
+        or expected_version < 1
+    ):
+        raise DeliveryArchiveError("invalid_version")
+    if not isinstance(content, (bytes, bytearray)) or not isinstance(filename, str):
+        raise DeliveryArchiveError("invalid_archive")
+    if not filename.strip().lower().endswith(".zip") or not _archive_kind_ok(content):
+        raise DeliveryArchiveError("invalid_archive")
+
+    with transaction.atomic():
+        order = Order.objects.select_for_update().filter(pk=order_id).first()
+        if order is None:
+            raise DeliveryArchiveError("order_not_found")
+        if revision is not None:
+            if (
+                getattr(revision, "pk", None) is None
+                or revision.order_id != order.pk
+                or revision.status != "confirmed"
+            ):
+                raise DeliveryArchiveError("revision_not_confirmed", order=order)
+            if order.state not in {
+                "accepted",
+                "ready_for_final_payment",
+                "paid_awaiting_delivery",
+                "delivered",
+            }:
+                raise DeliveryArchiveError("order_not_accepted", order=order)
+        elif order.state != "accepted":
+            raise DeliveryArchiveError("order_not_accepted", order=order)
+        if order.version != expected_version:
+            raise DeliveryArchiveError("archive_stale_version", order=order)
+        existing_archive = FileReference.objects.filter(
+            order=order,
+            purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+            revision=revision,
+        ).exists()
+        if existing_archive:
+            raise DeliveryArchiveError("archive_exists", order=order)
+
+        revision_key = revision.pk if revision is not None else ""
+        reference = salted_hmac(
+            "orders.delivery_archive",
+            f"{order.pk}:{expected_version}:{revision_key}:{correlation_key}",
+            algorithm="sha256",
+        ).hexdigest()
+        path, checksum = _store_private_archive(reference, bytes(content))
+        new_version = order.version + 1
+        file_reference = FileReference.objects.create(
+            order=order,
+            reference=reference,
+            purpose="archive",
+            storage_path=str(path),
+            size=len(content),
+            checksum=checksum,
+            version=new_version,
+            revision=revision,
+        )
+        order.version = new_version
+        order.save(update_fields=["version"])
+    return file_reference

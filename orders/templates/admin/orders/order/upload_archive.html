@@ -1,0 +1,44 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Upload delivery archive</h1>
+<p>Order: {{ order.reference }} - {{ order.title }}</p>
+<p>State: {{ order.state }} - Version: {{ order.version }}</p>
+{% if consent %}
+<fieldset class="module aligned">
+  <h2>Synthetic Data consent</h2>
+  <p>{{ consent.wording }}</p>
+  <p>Version {{ consent.wording_version }} · <time datetime="{{ consent.accepted_at.isoformat }}">{{ consent.accepted_at.isoformat }}</time></p>
+</fieldset>
+{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post" enctype="multipart/form-data">
+  {% csrf_token %}
+  <p>
+    <label for="id_expected_version">Reviewed version</label>
+    <input id="id_expected_version" name="expected_version" value="{{ expected_version }}">
+  </p>
+  <p>
+    <label for="id_correlation_key">Retry key</label>
+    <input id="id_correlation_key" name="correlation_key" value="{{ correlation_key }}">
+  </p>
+  {% if revisions %}
+  <p>
+    <label for="id_revision_id">Confirmed Revision</label>
+    <select id="id_revision_id" name="revision_id">
+      <option value="">Original delivery</option>
+      {% for revision in revisions %}
+      <option value="{{ revision.pk }}">{{ revision.reference }}</option>
+      {% endfor %}
+    </select>
+  </p>
+  {% endif %}
+  <p>
+    <label for="id_archive">ZIP archive</label>
+    <input id="id_archive" type="file" name="archive" accept=".zip">
+  </p>
+  <input type="hidden" name="version" value="{{ expected_version }}">
+  <input type="hidden" name="retry_key" value="{{ correlation_key }}">
+  <button type="submit">Upload archive</button>
+</form>
+{% endblock %}

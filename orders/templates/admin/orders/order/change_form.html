@@ -15,4 +15,14 @@
   </div>
 </fieldset>
 {% endif %}
+{% if upload_archive_url %}
+<fieldset class="module aligned">
+  <h2>Delivery</h2>
+  <div class="form-row">
+    <div>
+      <a href="{{ upload_archive_url }}">Upload delivery archive</a>
+    </div>
+  </div>
+</fieldset>
+{% endif %}
 {% endblock %}
