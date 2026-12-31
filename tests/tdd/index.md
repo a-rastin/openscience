@@ -323,3 +323,4 @@
 | `spec09-ticket03-test04` | All six offerings require main PDF and DOCX, slide offerings require separate PDF and HTML slides, and paper accepts just its two files |
 | `spec09-ticket03-test05` | The original ZIP is verified in private storage with one mirror and a redacted audit while a revised archive keeps its own version and Revision link |
 | `spec09-ticket03-test06` | Racing two uploads for one version lets one archive win while identical retries return it and replacements cannot change bytes or schedule another copy |
+| `spec09-ticket03-test07` | Manager consent view guards, archive safety and format checks, mirror and audit evidence, revision links, retries and unique version constraint work at the Django seam |

@@ -23,7 +23,7 @@ test("A Manager uploads a complete accepted Order ZIP while unauthorized, unacce
       `INSERT INTO orders_order
        (customer_id, reference, title, researcher_name, state, offering, version, intake_completed)
        VALUES ($1, 'archive-order-990301', 'Archive title 990301', 'Researcher 990301',
-               'accepted', 'thesis_proposal', 1, TRUE)
+               'accepted', 'thesis', 1, TRUE)
        RETURNING id::int AS id`,
       [customerId],
     );
@@ -35,7 +35,7 @@ test("A Manager uploads a complete accepted Order ZIP while unauthorized, unacce
        VALUES ($1, $2, $3, 3, '2027-01-05T08:30:00Z')`,
       [orderId, customerId, wording],
     );
-    const archive = validArchive("thesis_proposal");
+    const archive = validArchive("thesis");
 
     const path = `/admin/orders/order/${orderId}/archive/`;
     expect((await fetchAdminPage(state, path)).status).toBe(302);
