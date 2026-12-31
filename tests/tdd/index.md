@@ -279,3 +279,4 @@
 | `spec08-ticket02-test03` | Title edits require membership, ownership, thesis proposal writing and an editable state without changing rejected Orders |
 | `spec08-ticket02-test04` | Racing two title edits from one version commits one change, returns the latest version to the loser and replays or rejects the winning key safely |
 | `spec08-ticket02-test05` | Title edit prompt asks in Persian and returns to the current intake step |
+| `spec08-ticket02-test06` | The edit prompt returns to the current intake step, rejects stale prompts and returns Order detail after review |
