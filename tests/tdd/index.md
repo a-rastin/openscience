@@ -293,3 +293,4 @@
 | `spec08-ticket04-test06` | Racing acceptance and decline on one version commits exactly one decision, audit and its side effect |
 | `spec08-ticket05-test01` | A declined Wallet-funded Deposit restores each grant's credit once, keeps the original spends and completes without a Telegram refund |
 | `spec08-ticket05-test02` | Wallet restoration and completion evidence roll back together on write failure, then retry and replay restore nothing extra |
+| `spec08-ticket05-test03` | Mixed Deposit Wallet work restores only the 100 credit and leaves 325 external Stars pending with separate Manager progress |
