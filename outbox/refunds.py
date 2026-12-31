@@ -206,13 +206,21 @@ def record_refund_evidence(
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         if work.work_type != "refund":
             raise ValueError("work is not a refund")
-        if claim_token is not None and work.claim_token != claim_token:
-            return None
+        if claim_token is not None:
+            if work.claim_token != claim_token:
+                return None
+        elif work.status != "uncertain":
+            return work
         ensure_refund_portions(work)
         portion = RefundPortion.objects.select_for_update().get(
             work=work, portion_key=portion_key
         )
         if portion.status == "completed" or work.completed_at is not None:
+            return work
+        if outcome == "unsuccessful" and portion.status not in {
+            "uncertain",
+            "in_flight",
+        }:
             return work
         if outcome == "completed":
             portion.status = "completed"
