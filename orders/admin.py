@@ -374,11 +374,12 @@ class OrderReviewAdmin(ModelAdmin):
                 )
             if exc.reason == "order_not_found":
                 raise Http404
-            error = (
-                "The archive is incomplete or unsafe."
-                if exc.reason in {"invalid_archive", "incomplete_archive"}
-                else "The archive upload was rejected."
-            )
+            if exc.reason == "incomplete_archive":
+                error = "The archive is missing required files."
+            elif exc.reason == "invalid_archive":
+                error = "The archive is not valid or is unsafe."
+            else:
+                error = "The archive upload was rejected."
             return render_page(
                 status=400,
                 error=error,
