@@ -6,7 +6,7 @@ import {
   postAdminMultipart,
 } from "../harness/admin";
 import { readHarnessState } from "../harness/state";
-import { validArchive } from "./spec09-ticket03-fixtures";
+import { cleanupOrder, validArchive } from "./spec09-ticket03-fixtures";
 
 test("A Manager uploads a complete accepted Order ZIP while unauthorized, unaccepted, unconfirmed Revision and stale submissions are rejected and consent is shown", async () => {
   const state = readHarnessState();
@@ -179,17 +179,17 @@ test("A Manager uploads a complete accepted Order ZIP while unauthorized, unacce
         order_version: 2,
       },
     ]);
+    await cleanupOrder(client, orderId, "archive-order-990301");
+    await cleanupOrder(client, unacceptedId, "archive-unaccepted-990301");
+    await cleanupOrder(client, staleOrder.rows[0].id, "archive-stale-990301");
     await client.query(
-      `DELETE FROM audit_manageraction WHERE target_id = $1 AND target_type = 'order'`,
-      [String(orderId)],
-    );
-    await client.query(
-      "DELETE FROM outbox_outboxwork WHERE payload->>'order_reference' IN (SELECT reference FROM orders_order WHERE id IN ($1, $2, $3))",
-      [orderId, unacceptedId, staleOrder.rows[0].id],
-    );
-    await client.query(
-      "DELETE FROM orders_order WHERE id IN ($1, $2, $3)",
-      [orderId, unacceptedId, staleOrder.rows[0].id],
+      "DELETE FROM audit_manageraction WHERE correlation_key IN ($1, $2, $3, $4)",
+      [
+        "accepted-990301",
+        "unauthorized-990301",
+        "unaccepted-990301",
+        "stale-990301",
+      ],
     );
   } finally {
     await client.end();

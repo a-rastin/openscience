@@ -6,7 +6,12 @@ import {
   postAdminMultipart,
 } from "../harness/admin";
 import { readHarnessState } from "../harness/state";
-import { buildZip, docx, pdfOfSize } from "./spec09-ticket03-fixtures";
+import {
+  buildZip,
+  cleanupOrder,
+  docx,
+  pdfOfSize,
+} from "./spec09-ticket03-fixtures";
 
 function archiveOfSize(size: number): Buffer {
   const overhead = buildZip([
@@ -118,13 +123,8 @@ test("A 50,000,000-byte ZIP is accepted while 50,000,001 bytes is rejected with 
       },
     ]);
 
-    for (const id of [acceptedId, rejectedId]) {
-      await client.query(
-        "DELETE FROM outbox_outboxwork WHERE payload->>'order_reference' IN (SELECT reference FROM orders_order WHERE id = $1)",
-        [id],
-      );
-      await client.query("DELETE FROM orders_order WHERE id = $1", [id]);
-    }
+    await cleanupOrder(client, acceptedId, "archive-size-ok-990302");
+    await cleanupOrder(client, rejectedId, "archive-size-over-990302");
     await client.query(
       "DELETE FROM audit_manageraction WHERE correlation_key IN ($1, $2)",
       ["size-ok-990302", "size-over-990302"],

@@ -1,3 +1,4 @@
+import type pg from "pg";
 import { deflateRawSync } from "node:zlib";
 
 const CRC_TABLE = (() => {
@@ -139,4 +140,29 @@ export function validArchive(offering = "paper"): Buffer {
     );
   }
   return buildZip(entries);
+}
+
+export async function cleanupOrder(
+  client: pg.Client,
+  orderId: number,
+  reference: string,
+): Promise<void> {
+  await client.query(
+    `DELETE FROM orders_documentmirror
+     WHERE file_reference_id IN (
+       SELECT id FROM orders_filereference WHERE order_id = $1
+     )`,
+    [orderId],
+  );
+  await client.query("DELETE FROM orders_filereference WHERE order_id = $1", [
+    orderId,
+  ]);
+  await client.query(
+    "DELETE FROM outbox_outboxwork WHERE payload->>'order_reference' = $1",
+    [reference],
+  );
+  await client.query("DELETE FROM revisions_revision WHERE order_id = $1", [
+    orderId,
+  ]);
+  await client.query("DELETE FROM orders_order WHERE id = $1", [orderId]);
 }

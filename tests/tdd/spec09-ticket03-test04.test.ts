@@ -6,7 +6,14 @@ import {
   postAdminMultipart,
 } from "../harness/admin";
 import { readHarnessState } from "../harness/state";
-import { buildZip, docx, html, pdf, validArchive } from "./spec09-ticket03-fixtures";
+import {
+  buildZip,
+  cleanupOrder,
+  docx,
+  html,
+  pdf,
+  validArchive,
+} from "./spec09-ticket03-fixtures";
 
 const OFFERINGS = [
   "thesis_proposal",
@@ -146,11 +153,7 @@ test("All six offerings require main PDF and DOCX, slide offerings require separ
         { purpose: "archive", version: 2, available: true, order_version: 2 },
       ]);
 
-      await client.query(
-        "DELETE FROM outbox_outboxwork WHERE payload->>'order_reference' = $1",
-        [reference],
-      );
-      await client.query("DELETE FROM orders_order WHERE id = $1", [orderId]);
+      await cleanupOrder(client, orderId, reference);
       await client.query(
         "DELETE FROM audit_manageraction WHERE target_id = $1 AND target_type = 'order'",
         [String(orderId)],

@@ -321,3 +321,4 @@
 | `spec09-ticket03-test02` | A 50,000,000-byte ZIP is accepted while 50,000,001 bytes is rejected with a Persian smaller-file request and no side effects |
 | `spec09-ticket03-test03` | Unsafe archives are rejected and quarantined without creating archives, mirrors or work |
 | `spec09-ticket03-test04` | All six offerings require main PDF and DOCX, slide offerings require separate PDF and HTML slides, and paper accepts just its two files |
+| `spec09-ticket03-test05` | The original ZIP is verified in private storage with one mirror and a redacted audit while a revised archive keeps its own version and Revision link |
