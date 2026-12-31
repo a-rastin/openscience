@@ -242,7 +242,7 @@ def order_detail(customer, reference):
             buttons.append(
                 {
                     "text": "دریافت فایل",
-                    "action": f"file:{order.reference}:{archive.reference}",
+                    "action": f"file:{archive.pk}",
                 }
             )
     if buttons:

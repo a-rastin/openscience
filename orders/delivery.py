@@ -652,25 +652,12 @@ def resend_delivery_attempt(
     return result
 
 
-def retrieve_order_archive(
-    customer, order_reference, file_reference, *, telegram=None, now=None
-):
+def _retrieve_archive(document, *, telegram=None, now=None):
     from outbox import clock
     from outbox import worker as outbox_worker
     from outbox.worker import process_outbox_work
 
-    order = (
-        Order.objects.select_related("customer")
-        .filter(customer=customer, reference=order_reference)
-        .first()
-    )
-    if order is None:
-        raise OrderFileNotFound()
-    document = FileReference.objects.filter(
-        order=order, reference=file_reference
-    ).first()
-    if document is None:
-        raise OrderFileNotFound()
+    order = document.order
     if document.purpose == "":
         return {"status": "ignored"}
     if DocumentDeletion.objects.filter(file_reference=document).exists():
@@ -760,3 +747,33 @@ def retrieve_order_archive(
     if work.status == "skipped":
         raise OrderFileUnavailable(reason or "release_ineligible")
     raise OrderFileUnavailable("release_ineligible")
+
+
+def retrieve_order_archive(
+    customer, order_reference, file_reference, *, telegram=None, now=None
+):
+    document = (
+        FileReference.objects.select_related("order")
+        .filter(
+            order__customer=customer,
+            order__reference=order_reference,
+            reference=file_reference,
+        )
+        .first()
+    )
+    if document is None:
+        raise OrderFileNotFound()
+    return _retrieve_archive(document, telegram=telegram, now=now)
+
+
+def retrieve_order_archive_by_id(
+    customer, archive_id, *, telegram=None, now=None
+):
+    document = (
+        FileReference.objects.select_related("order")
+        .filter(pk=archive_id, order__customer=customer)
+        .first()
+    )
+    if document is None:
+        raise OrderFileNotFound()
+    return _retrieve_archive(document, telegram=telegram, now=now)
