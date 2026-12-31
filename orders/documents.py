@@ -78,6 +78,10 @@ class DocumentError(Exception):
     pass
 
 
+class DocumentStorageError(Exception):
+    pass
+
+
 def _document_kind(content):
     if content.lstrip().startswith(tuple(prefix for prefix in EXECUTABLE_PREFIXES)):
         return None
@@ -219,7 +223,7 @@ def register_telegram_document(order, purpose, document, *, retry_key):
                 os.unlink(temp_name)
             except OSError:
                 pass
-        raise DocumentError("document_unavailable") from None
+        raise DocumentStorageError() from None
     FileReference.objects.create(
         order=order,
         reference=reference,
