@@ -611,6 +611,37 @@ def register_delivery_archive(
             version=new_version,
             revision=revision,
         )
+        work = commit_obligation(
+            work_type="document_mirror",
+            effect_key=f"document_mirror:{reference}",
+            target_version=new_version,
+            payload={
+                "order_reference": order.reference,
+                "document_reference": reference,
+                "version": new_version,
+                "purpose": "archive",
+            },
+        )
+        DocumentMirror.objects.create(file_reference=file_reference, work=work)
+        revision_id = revision.pk if revision is not None else None
+        ManagerAction.objects.create(
+            manager=actor,
+            target_type="order",
+            target_id=str(order.pk),
+            operation="register_delivery_archive",
+            correlation_key=correlation_key,
+            before={
+                "state": order.state,
+                "version": expected_version,
+                "revision_id": revision_id,
+            },
+            after={
+                "version": new_version,
+                "revision_id": revision_id,
+                "checksum": checksum,
+                "size": len(content),
+            },
+        )
         order.version = new_version
         order.save(update_fields=["version"])
     return file_reference
