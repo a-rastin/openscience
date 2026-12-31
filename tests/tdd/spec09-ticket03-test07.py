@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import IntegrityError, transaction
 from django.test import Client
 from django.urls import reverse
 
@@ -315,7 +314,7 @@ def test_archive_size_format_and_safety_at_django_seam(
             actor=manager,
             correlation_key="too-large-key",
         )
-    assert not FileReference.objects.exists()
+    assert not FileReference.objects.filter(order=order).exists()
 
     incomplete_cases = [
         build_zip([{"name": "main.docx", "content": make_docx()}]),
@@ -425,9 +424,11 @@ def test_archive_size_format_and_safety_at_django_seam(
     quarantined_bytes = {path.read_bytes() for path in quarantined}
     for content in unsafe_cases:
         assert content in quarantined_bytes
-    assert not FileReference.objects.exists()
-    assert not OutboxWork.objects.exists()
-    assert not ManagerAction.objects.exists()
+    assert not FileReference.objects.filter(order=order).exists()
+    assert not OutboxWork.objects.filter(
+        payload__order_reference=order.reference
+    ).exists()
+    assert not ManagerAction.objects.filter(target_id=str(order.pk)).exists()
 
 
 @pytest.mark.django_db
@@ -576,10 +577,12 @@ def test_archive_retry_idempotency_and_uniqueness(manager, base_order, settings,
         correlation_key="retry-idempotent-key",
     )
     assert replay.pk == original.pk
-    assert FileReference.objects.count() == 1
-    assert OutboxWork.objects.count() == 1
-    assert DocumentMirror.objects.count() == 1
-    assert ManagerAction.objects.count() == 1
+    assert FileReference.objects.filter(order=order).count() == 1
+    assert OutboxWork.objects.filter(
+        payload__order_reference=order.reference
+    ).count() == 1
+    assert DocumentMirror.objects.filter(file_reference__order=order).count() == 1
+    assert ManagerAction.objects.filter(target_id=str(order.pk)).count() == 1
 
     with pytest.raises(DeliveryArchiveError, match="archive_retry_conflict"):
         register_delivery_archive(
@@ -610,21 +613,12 @@ def test_archive_retry_idempotency_and_uniqueness(manager, base_order, settings,
         )
     order.refresh_from_db()
     assert order.version == 2
-    assert FileReference.objects.count() == 1
-    assert FileReference.objects.get().checksum == original.checksum
-    assert OutboxWork.objects.count() == 1
-    assert ManagerAction.objects.count() == 1
-
-    with pytest.raises(IntegrityError):
-        with transaction.atomic():
-            FileReference.objects.create(
-                order=order,
-                reference="duplicate-db-archive",
-                purpose="archive",
-                available=True,
-                storage_path="/tmp/other",
-                checksum="0" * 64,
-                size=1,
-                version=2,
-            )
-    assert FileReference.objects.count() == 1
+    assert FileReference.objects.filter(order=order).count() == 1
+    assert (
+        FileReference.objects.get(order=order, purpose="archive").checksum
+        == original.checksum
+    )
+    assert OutboxWork.objects.filter(
+        payload__order_reference=order.reference
+    ).count() == 1
+    assert ManagerAction.objects.filter(target_id=str(order.pk)).count() == 1

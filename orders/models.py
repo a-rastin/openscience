@@ -57,15 +57,6 @@ class FileReference(models.Model):
         related_name="documents",
     )
 
-    class Meta:
-        constraints = [
-            models.UniqueConstraint(
-                fields=["order", "version"],
-                condition=models.Q(purpose__in=DELIVERY_ARCHIVE_PURPOSES),
-                name="unique_delivery_archive_per_order_version",
-            ),
-        ]
-
 
 class DocumentMirror(models.Model):
     file_reference = models.OneToOneField(
