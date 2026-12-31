@@ -42,9 +42,15 @@ from orders.services import (
     OrderDeclineRetryConflict,
     OrderDeclineStale,
     OrderDeclineUnavailable,
+    OrderReadinessNotFound,
+    OrderReadinessRetryConflict,
+    OrderReadinessStale,
+    OrderReadinessUnauthorized,
+    OrderReadinessUnavailable,
     accept_order,
     decline_order,
     format_tehran_datetime,
+    mark_order_ready,
 )
 from outbox.refunds import evidence_summary as get_refund_evidence_summary
 from outbox.refunds import refund_progress as get_refund_progress
@@ -130,6 +136,11 @@ class OrderReviewAdmin(ModelAdmin):
                 self.admin_site.admin_view(self.upload_archive_view),
                 name="orders_order_upload_archive",
             ),
+            path(
+                "<int:order_id>/ready/",
+                self.admin_site.admin_view(self.mark_ready_view),
+                name="orders_order_mark_ready",
+            ),
             *super().get_urls(),
         ]
 
@@ -198,6 +209,20 @@ class OrderReviewAdmin(ModelAdmin):
                         "paid_awaiting_delivery",
                         "delivered",
                     }
+                    else None
+                ),
+                "mark_ready_url": (
+                    reverse(
+                        "admin:orders_order_mark_ready",
+                        args=[obj.pk],
+                    )
+                    if obj.state == "accepted"
+                    and FileReference.objects.filter(
+                        order=obj,
+                        purpose__in=("archive", "delivery", "delivery_archive"),
+                        revision__isnull=True,
+                        available=True,
+                    ).exists()
                     else None
                 ),
             }
@@ -396,6 +421,128 @@ class OrderReviewAdmin(ModelAdmin):
         messages.success(request, "Delivery archive registered.")
         return redirect(
             reverse("admin:orders_order_change", args=[order.pk])
+        )
+
+    def mark_ready_view(self, request, order_id):
+        opts = self.opts
+        codename = get_permission_codename("change", opts)
+        if not request.user.has_perm(f"{opts.app_label}.{codename}"):
+            raise PermissionDenied
+        order = Order.objects.filter(pk=order_id).first()
+        if order is None:
+            raise Http404
+        template = "admin/orders/order/mark_ready.html"
+
+        def render_page(*, status=200, error=None, version=None, key=None):
+            return render(
+                request,
+                template,
+                {
+                    "title": "Mark original files ready",
+                    "order": order,
+                    "expected_version": (
+                        version if version is not None else order.version
+                    ),
+                    "correlation_key": key or uuid4().hex,
+                    "error": error,
+                },
+                status=status,
+            )
+
+        if request.method != "POST":
+            return render_page()
+        version_raw = next(
+            (
+                value
+                for value in (
+                    request.POST.get("expected_version"),
+                    request.POST.get("version"),
+                    request.POST.get("reviewed_version"),
+                )
+                if value
+            ),
+            "",
+        ).strip()
+        if (
+            not version_raw.isascii()
+            or not version_raw.isdigit()
+            or int(version_raw) < 1
+        ):
+            return render_page(
+                status=400,
+                error="Reviewed version must be a positive whole number.",
+                version=order.version,
+            )
+        key = next(
+            (
+                value
+                for value in (
+                    request.POST.get("correlation_key"),
+                    request.POST.get("retry_key"),
+                    request.POST.get("idempotency_key"),
+                    request.headers.get("Idempotency-Key"),
+                )
+                if value
+            ),
+            "",
+        )
+        if not key:
+            key = uuid4().hex
+        if len(key) > 64:
+            return render_page(
+                status=400,
+                error="Retry key must be at most 64 characters.",
+                version=order.version,
+            )
+        try:
+            ready = mark_order_ready(
+                order.pk,
+                reviewed_version=int(version_raw),
+                actor=request.user,
+                correlation_key=key,
+            )
+        except OrderReadinessUnauthorized:
+            raise PermissionDenied
+        except OrderReadinessNotFound:
+            raise Http404
+        except OrderReadinessStale as exc:
+            order = exc.order
+            return render_page(
+                status=409,
+                error=(
+                    "Order changed since review. "
+                    f"Latest version is {order.version}."
+                ),
+                version=order.version,
+                key=key,
+            )
+        except OrderReadinessUnavailable as exc:
+            order = exc.order
+            if exc.reason == "archive_unavailable":
+                error = "No available original delivery archive exists."
+            else:
+                error = (
+                    "Order is not accepted. "
+                    f"Latest state is {order.state}. "
+                    f"Latest version is {order.version}."
+                )
+            return render_page(
+                status=409,
+                error=error,
+                version=order.version,
+                key=key,
+            )
+        except OrderReadinessRetryConflict:
+            order = Order.objects.filter(pk=order.pk).first() or order
+            return render_page(
+                status=409,
+                error="Retry key belongs to a different readiness action.",
+                version=order.version,
+                key=key,
+            )
+        messages.success(request, "Original files marked ready.")
+        return redirect(
+            reverse("admin:orders_order_change", args=[ready.pk])
         )
 
     def accept_order_view(self, request, order_id):

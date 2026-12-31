@@ -22,6 +22,11 @@
     <div>
       <a href="{{ upload_archive_url }}">Upload delivery archive</a>
     </div>
+    {% if mark_ready_url %}
+    <div>
+      <a href="{{ mark_ready_url }}">Mark original files ready</a>
+    </div>
+    {% endif %}
   </div>
 </fieldset>
 {% endif %}
