@@ -553,30 +553,30 @@ def retry_deletion_cleanup(
             )
             if not matches:
                 raise RetentionConflict("retry_key_conflict")
-            return deletion
-        outstanding = [
-            task
-            for task in deletion.cleanup_tasks.all()
-            if task.status != "completed"
-        ]
-        if not outstanding:
-            return deletion
-        ManagerAction.objects.create(
-            manager=actor,
-            target_type="document_deletion",
-            target_id=str(deletion.pk),
-            operation="retry_deletion_cleanup",
-            correlation_key=correlation_key,
-            before={
-                "outstanding": len(outstanding),
-                "statuses": sorted(
-                    {task.status for task in outstanding}
-                ),
-            },
-            after={
-                "file_reference_id": deletion.file_reference_id,
-                "retry": True,
-            },
-        )
+        else:
+            outstanding = [
+                task
+                for task in deletion.cleanup_tasks.all()
+                if task.status != "completed"
+            ]
+            if not outstanding:
+                return deletion
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="document_deletion",
+                target_id=str(deletion.pk),
+                operation="retry_deletion_cleanup",
+                correlation_key=correlation_key,
+                before={
+                    "outstanding": len(outstanding),
+                    "statuses": sorted(
+                        {task.status for task in outstanding}
+                    ),
+                },
+                after={
+                    "file_reference_id": deletion.file_reference_id,
+                    "retry": True,
+                },
+            )
     process_deletion_cleanup(deletion.pk, telegram=telegram, now=now)
     return DocumentDeletion.objects.get(pk=deletion.pk)
