@@ -332,3 +332,4 @@
 | `spec09-ticket05-test01` | Paid release waits for membership and an inconclusive membership check retries without sending bytes |
 | `spec09-ticket05-test02` | Rejoined Customer retrieves the pending version once while concurrent retrieval and queued release cannot duplicate the initial send |
 | `spec09-ticket05-test03` | Release and retrieval reject unauthorized, mismatched, unpaid, non-delivery, unavailable and tampered files without sending bytes |
+| `spec09-ticket05-test04` | Definite send failure keeps paid release pending without evidence and a failed staff mirror does not block Customer delivery |
