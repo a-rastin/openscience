@@ -299,3 +299,4 @@
 | `spec08-ticket06-test01` | A declined Stars-only Deposit refunds the original payer after membership loss once with confirmation evidence |
 | `spec08-ticket06-test02` | Confirmed transient refund failures stay pending and retry after queue loss while exhausted attempts show to the Manager |
 | `spec08-ticket06-test03` | A mixed Deposit timeout restores the credit and shows 325 pending verification without replaying the refund |
+| `spec08-ticket06-test04` | Refund reconciliation completes confirmed charges, retries unapplied charges and ignores unrelated evidence |
