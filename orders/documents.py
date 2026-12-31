@@ -2,6 +2,7 @@ import hashlib
 import io
 import os
 import secrets
+import stat
 import tempfile
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -398,14 +399,126 @@ def _store_private_archive(reference, content):
     return path, checksum
 
 
-def _archive_kind_ok(content):
-    if not content.startswith(b"PK\x03\x04"):
+def _is_editable_docx(content):
+    if _document_kind(content) != "office":
         return False
     try:
         with zipfile.ZipFile(io.BytesIO(content)) as archive:
-            return archive.infolist() != []
+            return "word/document.xml" in archive.namelist()
     except (ValueError, zipfile.BadZipFile, OSError, EOFError, RuntimeError):
         return False
+
+
+def _is_html(content):
+    if content.startswith(EXECUTABLE_PREFIXES) or content[:64].lstrip().startswith(b"#!"):
+        return False
+    try:
+        text = content.decode("utf-8-sig").lstrip().lower()
+    except UnicodeDecodeError:
+        return False
+    return text.startswith("<!doctype html") or text.startswith("<html")
+
+
+def _validate_delivery_archive(content, offering):
+    if not content.startswith(b"PK\x03\x04"):
+        raise DeliveryArchiveError("invalid_archive")
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(content))
+    except (ValueError, zipfile.BadZipFile, OSError, EOFError, RuntimeError):
+        raise DeliveryArchiveError("invalid_archive") from None
+    files = []
+    names = set()
+    expanded = 0
+    try:
+        with archive:
+            for entry in archive.infolist():
+                name = entry.filename
+                if (
+                    not isinstance(name, str)
+                    or not name
+                    or "\x00" in name
+                    or name.startswith("/")
+                    or name.startswith("\\")
+                    or "\\" in name
+                ):
+                    raise DeliveryArchiveError("invalid_archive")
+                parts = name.split("/")
+                if ".." in parts or ":" in parts[0]:
+                    raise DeliveryArchiveError("invalid_archive")
+                if name in names:
+                    raise DeliveryArchiveError("invalid_archive")
+                names.add(name)
+                mode = entry.external_attr >> 16
+                if stat.S_ISLNK(mode):
+                    raise DeliveryArchiveError("invalid_archive")
+                if mode and not (
+                    stat.S_ISREG(mode) or stat.S_ISDIR(mode)
+                ):
+                    raise DeliveryArchiveError("invalid_archive")
+                if entry.flag_bits & 0x1:
+                    raise DeliveryArchiveError("invalid_archive")
+                if entry.is_dir():
+                    continue
+                chunks = []
+                try:
+                    with archive.open(entry) as handle:
+                        while True:
+                            chunk = handle.read(65536)
+                            if not chunk:
+                                break
+                            expanded += len(chunk)
+                            if expanded > MAX_ARCHIVE_EXPANSION:
+                                raise DeliveryArchiveError("invalid_archive")
+                            chunks.append(chunk)
+                except DeliveryArchiveError:
+                    raise
+                except (
+                    RuntimeError,
+                    zipfile.BadZipFile,
+                    NotImplementedError,
+                    OSError,
+                    EOFError,
+                    ValueError,
+                ):
+                    raise DeliveryArchiveError("invalid_archive") from None
+                data = b"".join(chunks)
+                if len(data) != entry.file_size:
+                    raise DeliveryArchiveError("invalid_archive")
+                files.append((name, data))
+    except DeliveryArchiveError:
+        raise
+    except (ValueError, zipfile.BadZipFile, OSError, EOFError, RuntimeError):
+        raise DeliveryArchiveError("invalid_archive") from None
+
+    pdf_checksums = []
+    docxes = []
+    htmls = []
+    for name, data in files:
+        suffix = PurePosixPath(name).suffix.lower()
+        if suffix == ".pdf":
+            if _document_kind(data) != "pdf":
+                raise DeliveryArchiveError("invalid_archive")
+            pdf_checksums.append(hashlib.sha256(data).hexdigest())
+        elif suffix == ".docx":
+            if not _is_editable_docx(data):
+                raise DeliveryArchiveError("invalid_archive")
+            docxes.append(name)
+        elif suffix in {".html", ".htm"}:
+            if not _is_html(data):
+                raise DeliveryArchiveError("invalid_archive")
+            htmls.append(name)
+        else:
+            raise DeliveryArchiveError("invalid_archive")
+
+    if offering not in {"paper", *SLIDE_OFFERINGS}:
+        raise DeliveryArchiveError("incomplete_archive")
+    if not pdf_checksums or not docxes:
+        raise DeliveryArchiveError("incomplete_archive")
+    if offering in SLIDE_OFFERINGS:
+        if not htmls:
+            raise DeliveryArchiveError("incomplete_archive")
+        if len(pdf_checksums) < 2 or len(set(pdf_checksums)) < 2:
+            raise DeliveryArchiveError("incomplete_archive")
 
 
 def register_delivery_archive(
@@ -441,8 +554,6 @@ def register_delivery_archive(
         raise DeliveryArchiveError("invalid_archive")
     if len(content) > MAX_ARCHIVE_SIZE:
         raise DeliveryArchiveError("archive_too_large")
-    if not filename.strip().lower().endswith(".zip") or not _archive_kind_ok(content):
-        raise DeliveryArchiveError("invalid_archive")
 
     with transaction.atomic():
         order = Order.objects.select_for_update().filter(pk=order_id).first()
@@ -473,6 +584,14 @@ def register_delivery_archive(
         ).exists()
         if existing_archive:
             raise DeliveryArchiveError("archive_exists", order=order)
+        try:
+            if not filename.strip().lower().endswith(".zip"):
+                raise DeliveryArchiveError("invalid_archive")
+            _validate_delivery_archive(bytes(content), order.offering)
+        except DeliveryArchiveError as exc:
+            if exc.reason == "invalid_archive":
+                _quarantine(bytes(content))
+            raise
 
         revision_key = revision.pk if revision is not None else ""
         reference = salted_hmac(
