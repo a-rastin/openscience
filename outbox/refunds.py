@@ -100,6 +100,91 @@ def _portion_summary(work):
     ]
 
 
+def declared_refund_total(work):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    total = payload.get("deposit_amount")
+    if (
+        isinstance(total, bool)
+        or not isinstance(total, int)
+        or total <= 0
+    ):
+        return None
+    return total
+
+
+def classify_refund_transactions(transactions, *, charge_id, amount):
+    if not isinstance(transactions, list):
+        return "inconclusive", None
+    if not isinstance(charge_id, str) or not charge_id:
+        return "inconclusive", None
+    if (
+        isinstance(amount, bool)
+        or not isinstance(amount, int)
+        or amount <= 0
+    ):
+        return "inconclusive", None
+    matched = []
+    for transaction in transactions:
+        if not isinstance(transaction, dict):
+            continue
+        if transaction.get("id") != charge_id:
+            continue
+        value = transaction.get("amount")
+        if isinstance(value, bool) or not isinstance(value, int):
+            return "inconclusive", None
+        matched.append(transaction)
+    for transaction in matched:
+        if transaction["amount"] == -amount:
+            return "applied", transaction
+    if any(transaction["amount"] < 0 for transaction in matched):
+        return "inconclusive", None
+    originals = [
+        transaction
+        for transaction in matched
+        if transaction["amount"] == amount
+    ]
+    if originals and all(
+        transaction["amount"] == amount for transaction in matched
+    ):
+        return "not_applied", originals[-1]
+    return "inconclusive", None
+
+
+def mark_refunded_obligation(work):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    obligation_id = payload.get("deposit_obligation_id")
+    if (
+        isinstance(obligation_id, bool)
+        or not isinstance(obligation_id, int)
+        or obligation_id < 1
+    ):
+        return
+    from payments.models import PaymentObligation
+
+    obligation = (
+        PaymentObligation.objects.select_for_update()
+        .filter(pk=obligation_id)
+        .first()
+    )
+    if obligation is None:
+        return
+    portions = list(RefundPortion.objects.filter(work=work))
+    declared_total = declared_refund_total(work)
+    if (
+        portions
+        and all(portion.status == "completed" for portion in portions)
+        and sum(portion.amount for portion in portions) == obligation.amount
+        and (
+            declared_total is None
+            or sum(portion.amount for portion in portions)
+            == declared_total
+        )
+        and obligation.status != "refunded"
+    ):
+        obligation.status = "refunded"
+        obligation.save(update_fields=["status"])
+
+
 def record_refund_evidence(
     work_id,
     *,
@@ -127,12 +212,19 @@ def record_refund_evidence(
             portion.save(
                 update_fields=["status", "evidence", "updated_at"]
             )
-            remaining = list(
-                RefundPortion.objects.filter(work=work).exclude(
-                    status="completed"
-                )
+            portions = list(RefundPortion.objects.filter(work=work))
+            remaining = [
+                item for item in portions if item.status != "completed"
+            ]
+            declared_total = declared_refund_total(work)
+            completed_total = sum(
+                item.amount
+                for item in portions
+                if item.status == "completed"
             )
-            if not remaining:
+            if not remaining and (
+                declared_total is None or completed_total == declared_total
+            ):
                 work.status = "completed"
                 work.outcome = {
                     "state": "succeeded",
@@ -142,6 +234,13 @@ def record_refund_evidence(
                 }
                 work.failure_reason = ""
                 work.completed_at = now
+                work.lease_expires_at = None
+                work.claim_token = None
+            elif not remaining:
+                work.status = "pending"
+                work.outcome = None
+                work.failure_reason = "refund_total_mismatch"
+                work.next_retry_at = now
                 work.lease_expires_at = None
                 work.claim_token = None
             elif any(p.status == "uncertain" for p in remaining):
@@ -156,6 +255,8 @@ def record_refund_evidence(
                 work.lease_expires_at = None
                 work.claim_token = None
             work.save()
+            if work.status == "completed":
+                mark_refunded_obligation(work)
             return work
         portion.status = "failed"
         portion.evidence = evidence or {"state": "unsuccessful"}

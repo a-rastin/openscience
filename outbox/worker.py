@@ -11,7 +11,12 @@ from access.membership import (
 from orders.models import DELIVERY_ARCHIVE_PURPOSES, FileReference, Order
 from outbox import clock
 from outbox.models import OutboxWork, RefundPortion
-from outbox.refunds import ensure_refund_portions
+from outbox.refunds import (
+    classify_refund_transactions,
+    ensure_refund_portions,
+    mark_refunded_obligation,
+    record_refund_evidence,
+)
 from outbox.telegram import TelegramAdapter, TelegramError
 
 RELEASE_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
@@ -105,32 +110,7 @@ def complete_work(work_id, *, token, now):
 
 
 def _mark_refunded_obligation(work):
-    payload = work.payload if isinstance(work.payload, dict) else {}
-    obligation_id = payload.get("deposit_obligation_id")
-    if (
-        isinstance(obligation_id, bool)
-        or not isinstance(obligation_id, int)
-        or obligation_id < 1
-    ):
-        return
-    from payments.models import PaymentObligation
-
-    obligation = (
-        PaymentObligation.objects.select_for_update()
-        .filter(pk=obligation_id)
-        .first()
-    )
-    if obligation is None:
-        return
-    portions = list(RefundPortion.objects.filter(work=work))
-    if (
-        portions
-        and all(portion.status == "completed" for portion in portions)
-        and sum(portion.amount for portion in portions) == obligation.amount
-        and obligation.status != "refunded"
-    ):
-        obligation.status = "refunded"
-        obligation.save(update_fields=["status"])
+    mark_refunded_obligation(work)
 
 
 def _check_eligibility(work):
@@ -643,6 +623,59 @@ def _reconcile_uncertain_refund(work_id, *, telegram, now):
         return work
     if not isinstance(transactions, list):
         return work
+    reopened = False
+    for portion in targets:
+        _telegram_id, charge_id, amount = _telegram_refund_target(
+            work, portion
+        )
+        outcome, transaction = classify_refund_transactions(
+            transactions, charge_id=charge_id, amount=amount
+        )
+        source = (
+            "telegram_receipt"
+            if portion.payment_receipt_id is not None
+            else "telegram_charge"
+        )
+        if outcome == "applied":
+            record_refund_evidence(
+                work.id,
+                portion_key=portion.portion_key,
+                outcome="completed",
+                evidence={
+                    "state": "succeeded",
+                    "source": source,
+                    "telegram_payment_charge_id": charge_id,
+                    "amount": amount,
+                    "confirmation": {
+                        "method": "get_star_transactions",
+                        "transaction": transaction,
+                    },
+                },
+                now=now,
+            )
+        elif outcome == "not_applied":
+            record_refund_evidence(
+                work.id,
+                portion_key=portion.portion_key,
+                outcome="unsuccessful",
+                evidence={
+                    "state": "verified_not_refunded",
+                    "source": source,
+                    "telegram_payment_charge_id": charge_id,
+                    "amount": amount,
+                    "verification": {
+                        "method": "get_star_transactions",
+                        "transaction": transaction,
+                    },
+                },
+                now=now,
+            )
+            reopened = True
+    work = OutboxWork.objects.get(pk=work_id)
+    if reopened and work.status == "pending" and work.completed_at is None:
+        return process_outbox_work(
+            work_id, telegram=telegram, now=now
+        )
     return work
 
 
