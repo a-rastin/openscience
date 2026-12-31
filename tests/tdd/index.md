@@ -334,3 +334,4 @@
 | `spec09-ticket05-test03` | Release and retrieval reject unauthorized, mismatched, unpaid, non-delivery, unavailable and tampered files without sending bytes |
 | `spec09-ticket05-test04` | Definite send failure keeps paid release pending without evidence and a failed staff mirror does not block Customer delivery |
 | `spec09-ticket05-test05` | Sent ZIP matches the Manager upload and confirmed delivery records Telegram evidence and timestamp without replay duplication |
+| `spec09-ticket05-test06` | Delivery evidence, failover retry, rejected targets, membership waiting and retrieval work at the Django seam |
