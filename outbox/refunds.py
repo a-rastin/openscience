@@ -112,7 +112,9 @@ def declared_refund_total(work):
     return total
 
 
-def classify_refund_transactions(transactions, *, charge_id, amount):
+def classify_refund_transactions(
+    transactions, *, charge_id, amount, history_complete=True
+):
     if not isinstance(transactions, list):
         return "inconclusive", None
     if not isinstance(charge_id, str) or not charge_id:
@@ -143,8 +145,10 @@ def classify_refund_transactions(transactions, *, charge_id, amount):
         for transaction in matched
         if transaction["amount"] == amount
     ]
-    if originals and all(
-        transaction["amount"] == amount for transaction in matched
+    if (
+        originals
+        and all(transaction["amount"] == amount for transaction in matched)
+        and history_complete
     ):
         return "not_applied", originals[-1]
     return "inconclusive", None
