@@ -27,6 +27,7 @@ class OutboxWork(models.Model):
     target_version = models.PositiveIntegerField()
     payload = models.JSONField(default=dict)
     attempt_count = models.PositiveIntegerField(default=0)
+    verification_attempt_count = models.PositiveIntegerField(default=0)
     next_retry_at = models.DateTimeField(default=clock.now)
     lease_expires_at = models.DateTimeField(null=True, blank=True)
     claim_token = models.CharField(max_length=64, null=True, blank=True)

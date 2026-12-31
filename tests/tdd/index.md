@@ -301,4 +301,8 @@
 | `spec08-ticket06-test03` | A mixed Deposit timeout restores the credit and shows 325 pending verification without replaying the refund |
 | `spec08-ticket06-test04` | Refund reconciliation completes confirmed charges, retries unapplied charges and ignores unrelated evidence |
 | `spec08-ticket06-test05` | Refund marks complete only at exactly 425 with Manager evidence and Customer result but no fulfillment |
+| `spec08-bug01-test01` | Uncertain refund verification is scheduled through the production dispatcher with independent backoff and leasing |
+| `spec08-bug01-test02` | An uncertain refund recovers through the production dispatcher after verification backoff |
 | `spec08-ticket06-test06` | A mixed Deposit timeout after Telegram applies the refund reconciles once with Manager and Customer views |
+| `spec08-bug03-test01` | Stale unsuccessful refund evidence cannot overwrite an in-flight refund claim |
+| `spec08-bug03-test02` | Concurrent reconciliation workers with delayed Telegram responses cannot overwrite an in-flight refund claim |

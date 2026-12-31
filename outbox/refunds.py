@@ -112,7 +112,9 @@ def declared_refund_total(work):
     return total
 
 
-def classify_refund_transactions(transactions, *, charge_id, amount):
+def classify_refund_transactions(
+    transactions, *, charge_id, amount, history_complete=True
+):
     if not isinstance(transactions, list):
         return "inconclusive", None
     if not isinstance(charge_id, str) or not charge_id:
@@ -143,8 +145,10 @@ def classify_refund_transactions(transactions, *, charge_id, amount):
         for transaction in matched
         if transaction["amount"] == amount
     ]
-    if originals and all(
-        transaction["amount"] == amount for transaction in matched
+    if (
+        originals
+        and all(transaction["amount"] == amount for transaction in matched)
+        and history_complete
     ):
         return "not_applied", originals[-1]
     return "inconclusive", None
@@ -192,6 +196,8 @@ def record_refund_evidence(
     outcome,
     evidence=None,
     now=None,
+    claim_token=None,
+    hold_claim=False,
 ):
     if outcome not in {"completed", "unsuccessful"}:
         raise ValueError("invalid refund evidence outcome")
@@ -200,11 +206,21 @@ def record_refund_evidence(
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         if work.work_type != "refund":
             raise ValueError("work is not a refund")
+        if claim_token is not None:
+            if work.claim_token != claim_token:
+                return None
+        elif work.status != "uncertain":
+            return work
         ensure_refund_portions(work)
         portion = RefundPortion.objects.select_for_update().get(
             work=work, portion_key=portion_key
         )
         if portion.status == "completed" or work.completed_at is not None:
+            return work
+        if outcome == "unsuccessful" and portion.status not in {
+            "uncertain",
+            "in_flight",
+        }:
             return work
         if outcome == "completed":
             portion.status = "completed"
@@ -234,26 +250,30 @@ def record_refund_evidence(
                 }
                 work.failure_reason = ""
                 work.completed_at = now
-                work.lease_expires_at = None
-                work.claim_token = None
+                if not hold_claim:
+                    work.lease_expires_at = None
+                    work.claim_token = None
             elif not remaining:
                 work.status = "pending"
                 work.outcome = None
                 work.failure_reason = "refund_total_mismatch"
                 work.next_retry_at = now
-                work.lease_expires_at = None
-                work.claim_token = None
+                if not hold_claim:
+                    work.lease_expires_at = None
+                    work.claim_token = None
             elif any(p.status == "uncertain" for p in remaining):
                 work.status = "uncertain"
                 work.outcome = {"state": "uncertain"}
-                work.lease_expires_at = None
-                work.claim_token = None
+                if not hold_claim:
+                    work.lease_expires_at = None
+                    work.claim_token = None
             else:
                 work.status = "pending"
                 work.outcome = None
                 work.next_retry_at = now
-                work.lease_expires_at = None
-                work.claim_token = None
+                if not hold_claim:
+                    work.lease_expires_at = None
+                    work.claim_token = None
             work.save()
             if work.status == "completed":
                 mark_refunded_obligation(work)
@@ -265,8 +285,9 @@ def record_refund_evidence(
         work.outcome = None
         work.failure_reason = "refund_unsuccessful"
         work.next_retry_at = now
-        work.lease_expires_at = None
-        work.claim_token = None
+        if not hold_claim:
+            work.lease_expires_at = None
+            work.claim_token = None
         work.save()
         return work
 
