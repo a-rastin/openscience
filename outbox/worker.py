@@ -99,7 +99,38 @@ def complete_work(work_id, *, token, now):
                 "claim_token",
             ]
         )
+        if work.work_type == "refund":
+            _mark_refunded_obligation(work)
         return work
+
+
+def _mark_refunded_obligation(work):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    obligation_id = payload.get("deposit_obligation_id")
+    if (
+        isinstance(obligation_id, bool)
+        or not isinstance(obligation_id, int)
+        or obligation_id < 1
+    ):
+        return
+    from payments.models import PaymentObligation
+
+    obligation = (
+        PaymentObligation.objects.select_for_update()
+        .filter(pk=obligation_id)
+        .first()
+    )
+    if obligation is None:
+        return
+    portions = list(RefundPortion.objects.filter(work=work))
+    if (
+        portions
+        and all(portion.status == "completed" for portion in portions)
+        and sum(portion.amount for portion in portions) == obligation.amount
+        and obligation.status != "refunded"
+    ):
+        obligation.status = "refunded"
+        obligation.save(update_fields=["status"])
 
 
 def _check_eligibility(work):
@@ -359,6 +390,24 @@ def _mark_portion_completed(work_id, *, token, portion_key, response):
         return work
 
 
+def _mark_wallet_portion_completed(work_id, *, token, portion_key, evidence):
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.completed_at is not None
+            or work.status != "pending"
+            or work.claim_token != token
+        ):
+            return None
+        portion = RefundPortion.objects.select_for_update().get(
+            work=work, portion_key=portion_key
+        )
+        portion.status = "completed"
+        portion.evidence = evidence
+        portion.save(update_fields=["status", "evidence", "updated_at"])
+        return work
+
+
 def _refund_outcome(portions, *, response=None):
     return {
         "state": "succeeded",
@@ -375,22 +424,59 @@ def _refund_outcome(portions, *, response=None):
 
 
 def _process_refund(work, *, token, telegram, now):
+    from wallet.services import reverse_allocation_credit
+
     payload = work.payload if isinstance(work.payload, dict) else {}
     telegram_id = payload.get("telegram_id") or payload.get("user_id")
-    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
-        raise ValueError("invalid telegram recipient")
     portions = ensure_refund_portions(work)
     in_flight = [portion for portion in portions if portion.status == "in_flight"]
     if in_flight:
         return _record_uncertain(
             work.id, token=token, portion_key=in_flight[0].portion_key
         )
+    wallet_pending = [
+        portion
+        for portion in portions
+        if portion.status != "completed"
+        and portion.wallet_allocation_id is not None
+    ]
+    for portion in wallet_pending:
+        allocation = portion.wallet_allocation
+        customer = allocation.grant.customer
+        reversal = reverse_allocation_credit(
+            customer,
+            allocation.pk,
+            retry_key=f"refund:{work.id}:{portion.portion_key}",
+        )
+        evidence = {
+            "state": "succeeded",
+            "source": "wallet_allocation",
+            "wallet_allocation_id": allocation.pk,
+            "grant_id": allocation.grant_id,
+            "amount": allocation.amount,
+            "ledger_entry_id": reversal.ledger_entry_id,
+        }
+        if (
+            _mark_wallet_portion_completed(
+                work.id,
+                token=token,
+                portion_key=portion.portion_key,
+                evidence=evidence,
+            )
+            is None
+        ):
+            return OutboxWork.objects.get(pk=work.id)
+    portions = list(
+        RefundPortion.objects.filter(work_id=work.id).order_by("id")
+    )
     pending = [portion for portion in portions if portion.status != "completed"]
     if not pending:
         outcome = _refund_outcome(portions)
         if record_work_outcome(work.id, token=token, outcome=outcome) is None:
             return OutboxWork.objects.get(pk=work.id)
         return complete_work(work.id, token=token, now=now)
+    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+        raise ValueError("invalid telegram recipient")
     last_response = None
     for portion in pending:
         if (

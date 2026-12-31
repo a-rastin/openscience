@@ -132,7 +132,20 @@ def _order_history_response(customer, cursor):
         if order.due_at is not None:
             entry += f"\nمهلت تحویل: {format_tehran_datetime(order.due_at)}"
         if order.state == "declined":
-            entry += "\nبازپرداخت: در انتظار"
+            from outbox.refunds import refund_progress
+
+            progress = refund_progress(order.reference)
+            if progress["complete"]:
+                entry += (
+                    f"\nبازپرداخت: تکمیل‌شده ({progress['total']} استار)"
+                )
+            elif progress["total"]:
+                entry += (
+                    "\nبازپرداخت: در انتظار "
+                    f"(باقیمانده {progress['remaining']} استار)"
+                )
+            else:
+                entry += "\nبازپرداخت: در انتظار"
         lines.append(entry)
         buttons.append(
             {

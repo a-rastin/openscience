@@ -181,7 +181,19 @@ def order_detail(customer, reference):
     if order.revision_confirmed_at is not None and order.revision_due_at is not None:
         lines.append(f"مهلت اصلاحیه: {format_tehran_datetime(order.revision_due_at)}")
     if order.state == "declined":
-        lines.append("بازپرداخت: در انتظار")
+        from outbox.refunds import refund_progress
+
+        progress = refund_progress(order.reference)
+        if progress["complete"]:
+            lines.append(
+                f"بازپرداخت: تکمیل‌شده ({progress['total']} استار)"
+            )
+        elif progress["total"]:
+            lines.append(
+                f"بازپرداخت: در انتظار (باقیمانده {progress['remaining']} استار)"
+            )
+        else:
+            lines.append("بازپرداخت: در انتظار")
     detail = {
         "view": "order_detail",
         "message": "\n".join(lines),

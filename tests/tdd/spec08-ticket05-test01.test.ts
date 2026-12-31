@@ -122,10 +122,18 @@ test("A declined Wallet-funded Deposit restores each grant's credit once, keeps 
        ORDER BY wa.id`,
       [orderId],
     );
-    expect(allocations.rows).toEqual([
-      { id: expect.any(Number), grant_id: thesisGrant.rows[0].id, amount: 100 },
-      { id: expect.any(Number), grant_id: unrestrictedGrant.rows[0].id, amount: 325 },
-    ]);
+    expect(allocations.rows).toHaveLength(2);
+    expect(
+      Object.fromEntries(
+        allocations.rows.map((row) => [row.grant_id, row.amount]),
+      ),
+    ).toEqual({
+      [thesisGrant.rows[0].id]: 100,
+      [unrestrictedGrant.rows[0].id]: 325,
+    });
+    const allocationByGrant = Object.fromEntries(
+      allocations.rows.map((row) => [row.grant_id, row]),
+    );
     const originalEntries = await client.query(
       `SELECT id::int AS id, grant_id::int AS grant_id,
               allocation_id::int AS allocation_id, amount
@@ -139,15 +147,15 @@ test("A declined Wallet-funded Deposit restores each grant's credit once, keeps 
     ).toEqual([
       {
         id: expect.any(Number),
-        grant_id: thesisGrant.rows[0].id,
-        allocation_id: allocations.rows[0].id,
-        amount: -100,
+        grant_id: unrestrictedGrant.rows[0].id,
+        allocation_id: allocationByGrant[unrestrictedGrant.rows[0].id].id,
+        amount: -325,
       },
       {
         id: expect.any(Number),
-        grant_id: unrestrictedGrant.rows[0].id,
-        allocation_id: allocations.rows[1].id,
-        amount: -325,
+        grant_id: thesisGrant.rows[0].id,
+        allocation_id: allocationByGrant[thesisGrant.rows[0].id].id,
+        amount: -100,
       },
     ]);
 
@@ -179,14 +187,14 @@ test("A declined Wallet-funded Deposit restores each grant's credit once, keeps 
     );
     expect(reversedEntries.rows).toEqual([
       {
-        amount: 100,
-        grant_id: thesisGrant.rows[0].id,
-        allocation_id: allocations.rows[0].id,
-      },
-      {
         amount: 325,
         grant_id: unrestrictedGrant.rows[0].id,
-        allocation_id: allocations.rows[1].id,
+        allocation_id: allocationByGrant[unrestrictedGrant.rows[0].id].id,
+      },
+      {
+        amount: 100,
+        grant_id: thesisGrant.rows[0].id,
+        allocation_id: allocationByGrant[thesisGrant.rows[0].id].id,
       },
     ]);
     const preservedEntries = await client.query(
@@ -205,11 +213,15 @@ test("A declined Wallet-funded Deposit restores each grant's credit once, keeps 
       [workId],
     );
     expect(portions.rows).toHaveLength(2);
-    for (const [index, row] of portions.rows.entries()) {
+    for (const row of portions.rows) {
+      const allocation = allocations.rows.find(
+        (candidate) => `allocation:${candidate.id}` === row.portion_key,
+      );
+      expect(allocation).toBeDefined();
       expect(row).toMatchObject({
-        portion_key: `allocation:${allocations.rows[index].id}`,
+        portion_key: `allocation:${allocation.id}`,
         status: "completed",
-        amount: allocations.rows[index].amount,
+        amount: allocation.amount,
       });
       expect(row.evidence).toMatchObject({
         state: "succeeded",

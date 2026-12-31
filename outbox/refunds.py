@@ -12,18 +12,49 @@ def refund_specs(payload):
         for item in items:
             if not isinstance(item, dict):
                 raise ValueError("invalid refund portion")
+            wallet_allocation_id = item.get("wallet_allocation_id")
             charge_id = item.get("telegram_payment_charge_id") or item.get(
                 "charge_id"
             )
+            portion_key = item.get("portion_key") or item.get("id")
+            if wallet_allocation_id is not None or (
+                item.get("source") == "wallet_allocation"
+            ):
+                if (
+                    isinstance(wallet_allocation_id, bool)
+                    or not isinstance(wallet_allocation_id, int)
+                    or wallet_allocation_id < 1
+                ):
+                    raise ValueError("invalid refund portion")
+                if not isinstance(portion_key, str) or not portion_key:
+                    portion_key = f"allocation:{wallet_allocation_id}"
+                specs.append(
+                    {
+                        "portion_key": portion_key,
+                        "telegram_payment_charge_id": (
+                            charge_id if isinstance(charge_id, str) else ""
+                        ),
+                        "wallet_allocation_id": wallet_allocation_id,
+                        "amount": item.get("amount") or 0,
+                    }
+                )
+                continue
             if not isinstance(charge_id, str) or not charge_id:
                 raise ValueError("invalid refund portion")
-            portion_key = item.get("portion_key") or item.get("id")
             if not isinstance(portion_key, str) or not portion_key:
                 portion_key = charge_id
+            payment_receipt_id = item.get("payment_receipt_id")
             specs.append(
                 {
                     "portion_key": portion_key,
                     "telegram_payment_charge_id": charge_id,
+                    "payment_receipt_id": (
+                        payment_receipt_id
+                        if isinstance(payment_receipt_id, int)
+                        and not isinstance(payment_receipt_id, bool)
+                        else None
+                    ),
+                    "amount": item.get("amount") or 0,
                 }
             )
         return specs
@@ -52,7 +83,10 @@ def ensure_refund_portions(work):
             defaults={
                 "telegram_payment_charge_id": spec[
                     "telegram_payment_charge_id"
-                ]
+                ],
+                "amount": spec.get("amount") or 0,
+                "wallet_allocation_id": spec.get("wallet_allocation_id"),
+                "payment_receipt_id": spec.get("payment_receipt_id"),
             },
         )
         portions.append(portion)
@@ -134,3 +168,45 @@ def record_refund_evidence(
         work.claim_token = None
         work.save()
         return work
+
+
+def refund_progress(reference):
+    work = (
+        OutboxWork.objects.filter(
+            work_type="refund",
+            payload__order_reference=reference,
+        )
+        .order_by("-id")
+        .first()
+    )
+    portions = (
+        list(RefundPortion.objects.filter(work=work).order_by("id"))
+        if work is not None
+        else []
+    )
+    payload = work.payload if work is not None and isinstance(work.payload, dict) else {}
+    declared_total = payload.get("deposit_amount")
+    total = (
+        declared_total
+        if isinstance(declared_total, int)
+        and not isinstance(declared_total, bool)
+        and declared_total > 0
+        else sum(portion.amount for portion in portions)
+    )
+    completed = sum(
+        portion.amount for portion in portions if portion.status == "completed"
+    )
+    complete = (
+        bool(portions)
+        and total > 0
+        and completed == total
+        and all(portion.status == "completed" for portion in portions)
+    )
+    return {
+        "work": work,
+        "portions": portions,
+        "total": total,
+        "completed": completed,
+        "remaining": 0 if complete else max(total - completed, 0),
+        "complete": complete,
+    }
