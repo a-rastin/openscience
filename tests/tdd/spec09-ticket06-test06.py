@@ -12,6 +12,7 @@ from access.membership import (
 from access.models import Customer
 from audit.models import ManagerAction
 from orders.delivery import (
+    DeliveryMembershipUnavailable,
     DeliveryRejected,
     DeliveryResendConflict,
     DeliveryResendUnauthorized,
@@ -305,7 +306,6 @@ def test_release_checks_repeat_before_resend_and_redelivery(
     settings, tmp_path, monkeypatch
 ):
     settings.PRIVATE_DOCUMENT_ROOT = tmp_path / "private-documents"
-    monkeypatch.setattr("outbox.worker.require_channel_membership", member_ok)
     customer = make_customer(990613)
     manager = get_user_model().objects.create_user(
         username="checks-manager-990613",
@@ -321,6 +321,8 @@ def test_release_checks_repeat_before_resend_and_redelivery(
         if mode["membership"] == "unknown":
             raise MembershipCheckUnavailable()
         return None
+
+    monkeypatch.setattr("outbox.worker.require_channel_membership", check)
 
     resend_order = make_order(customer, "checks-resend-990613")
     resend_doc = make_archive(settings, resend_order, "checks-resend-doc-990613")
@@ -344,7 +346,7 @@ def test_release_checks_repeat_before_resend_and_redelivery(
             membership_check=check,
         )
     mode["membership"] = "unknown"
-    with pytest.raises(Exception):
+    with pytest.raises(DeliveryMembershipUnavailable):
         resend_delivery_attempt(
             attempt.pk,
             actor=manager,

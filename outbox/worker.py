@@ -1045,7 +1045,9 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
             telegram=telegram or TelegramAdapter(),
             now=now,
         )
-    if work.outcome is not None:
+    if work.outcome is not None and isinstance(work.outcome, dict) and (
+        work.outcome.get("state") == "succeeded"
+    ):
         return complete_work(work_id, token=token, now=now)
     try:
         order = _check_eligibility(work)
