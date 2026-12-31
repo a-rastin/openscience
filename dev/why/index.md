@@ -31,6 +31,7 @@ One line per topic file; load only the topics needed.
 - [catalog.md](catalog.md): insert-only catalog seeding that preserves edits, partial uniqueness for Degree-less rate rows, and transactional versioned rate edits with read-only Manager action history.
 
 ## D
+- [documents.md](documents.md): byte-level upload validation with quarantine outside normal access, verified private storage with deterministic retry keys, and retryable storage failures that leave intake unadvanced.
 
 ## E
 
