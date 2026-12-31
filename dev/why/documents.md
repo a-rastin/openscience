@@ -61,3 +61,19 @@ A Manager delivery archive is accepted only for an accepted Order or a confirmed
 **Reason:** archive contents are untrusted input supplied through the dashboard, so checking entry metadata and file signatures before writing normal private storage avoids traversal, link, duplicate-entry and disguised-file attacks while keeping rejected evidence in quarantine. Checking format completeness per offering prevents incomplete deliveries from becoming available, and serializing uploads under the Order lock keeps the one-archive-per-version rule, audit entry and mirror obligation in the same transaction as the version change so identical retries replay the original and competing replacements cannot change bytes or schedule another copy.
 
 **Rejected alternative:** trust ZIP extensions or headers, store before validating, or enforce archive uniqueness only with a conditional database unique constraint on the Order version. Extension and header checks can miss disguised or malformed content and expansion bombs; storing first could expose unverified bytes; the conditional constraint was added and then removed because the Order row lock already serializes competing uploads and the version advance makes the lock the single guard for uniqueness, retries and side effects.
+
+## Original readiness and settlement bind to the original archive
+
+**Id:** a5aa228b-1130-41cf-b5d4-9d774af55a4c
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-09 implementation decisions; ticket-04 acceptance criteria; commits 48231c2, 9ab4e61, 74c5581
+**Revisit when:** revised archives gain their own settlement and delivery lifecycle, or readiness no longer leaves the Order version unchanged
+
+`mark_order_ready` transitions an accepted Order with an available original (`revision` null) delivery archive to `ready_for_final_payment` without changing the Order version and commits the transition, one required Persian `notification:order_ready:<reference>` obligation and a redacted `mark_order_ready` `ManagerAction` in one row-locked transaction. Final Payment checkout and settlement release checks select only available original archives (`revision` null), so release work stays bound to the registered archive reference and Order version, and revised archives cannot reopen Final Payment, queue another readiness notice or create another Referral Reward. The readiness notice is committed regardless of the `optional_notifications_enabled` setting.
+
+**Reason:** original files are the basis for first delivery and their settlement is bound to the accepted Order version, while revised archives belong to confirmed Revisions handled by Spec-10. Restricting readiness and settlement to original archives keeps a later revision upload from reopening a settled payment path or duplicating notice and reward effects, and committing the transition, notice and audit together ensures an enqueue failure leaves the Order accepted while outbox retry recovers a Telegram outage. The readiness notice tells the Customer that Final Payment is available, so it must remain required even when optional notifications are disabled.
+
+**Rejected alternative:** let readiness or Final Payment select the newest available archive including revised archives, or queue the readiness notice only when optional notifications are enabled. A revised archive would reopen a settled Order's payment and delivery path and detach release from the version paid for; suppressing the notice would leave the Customer unable to know that Final Payment is available when optional notifications are off.
