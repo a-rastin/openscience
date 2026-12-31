@@ -481,11 +481,15 @@ export default async function setup(): Promise<() => Promise<void>> {
         }
         if (url.pathname.endsWith("/sendDocument")) {
           const contentType = String(request.headers["content-type"] ?? "");
-          const rawBody =
+          const multipart =
             request.method === "POST" && contentType.includes("multipart/form-data")
-              ? await readRawBody(request)
+              ? parseMultipart(contentType, await readRawBody(request))
               : null;
-          const body = rawBody ? parseMultipart(contentType, rawBody) : request.method === "POST" ? await readRequestBody(request) : {};
+          const body = multipart
+            ? {}
+            : request.method === "POST"
+              ? await readRequestBody(request)
+              : {};
           telegramInFlight += 1;
           try {
             if (!(await waitBeforeActing(request, telegramSendDelayMs))) return;
@@ -516,19 +520,19 @@ export default async function setup(): Promise<() => Promise<void>> {
               return;
             }
             const chatId = String(
-              (rawBody ? body.fields.chat_id : body.chat_id) ??
+              (multipart ? multipart.fields.chat_id : body.chat_id) ??
                 url.searchParams.get("chat_id") ??
                 "",
             );
-            if (rawBody) {
-              const file = body.files.document;
+            if (multipart) {
+              const file = multipart.files.document;
               if (!file) {
                 send(400, { ok: false, error_code: 400, description: "document missing" });
                 return;
               }
               telegramDocumentUploads.push({
                 chatId,
-                caption: String(body.fields.caption ?? ""),
+                caption: String(multipart.fields.caption ?? ""),
                 fileName: file.fileName,
                 contentBase64: file.content.toString("base64"),
               });

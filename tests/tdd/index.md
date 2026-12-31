@@ -316,3 +316,4 @@
 | `spec09-ticket02-test03` | Completed mirrors do not repeat and a second document gets a distinct copy without counting as delivery |
 | `spec09-ticket02-test04` | Exhausted mirrors stay visible and only an audited Manager retry resends |
 | `spec09-ticket02-test05` | Withdrawn or quarantined documents produce no outgoing bytes and failed mirrors leave fulfillment eligible |
+| `spec09-ticket02-test06` | Mirror persistence, redacted delivery, audited retry and availability checks work at the Django seam |

@@ -413,7 +413,11 @@ def _process_document_mirror(work, *, token, telegram, now, order):
     document = FileReference.objects.filter(
         order=order, reference=document_reference
     ).first()
-    if document is None or not document.available:
+    if (
+        document is None
+        or not document.available
+        or document.version != work.target_version
+    ):
         return _record_skipped(
             work.id,
             token=token,
