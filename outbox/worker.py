@@ -175,6 +175,10 @@ def _check_eligibility(work):
         ).first()
         if document is None:
             raise WorkSkipped("mirror_document_missing")
+        from orders.models import DocumentDeletion
+
+        if DocumentDeletion.objects.filter(file_reference=document).exists():
+            raise WorkSkipped("document_deleted")
         if not document.available:
             raise WorkSkipped("document_unavailable")
         if document.version != work.target_version:
@@ -218,6 +222,12 @@ def _check_eligibility(work):
             if not FileReference.objects.filter(reference=document).exists():
                 raise WorkDeferred("release_archive_unavailable")
             raise WorkSkipped("release_ineligible")
+        from orders.models import DocumentDeletion
+
+        if DocumentDeletion.objects.filter(
+            file_reference=document_reference
+        ).exists():
+            raise WorkSkipped("document_deleted")
         if not document_reference.available:
             raise WorkDeferred("release_archive_unavailable")
         if document_reference.purpose not in DELIVERY_ARCHIVE_PURPOSES:
@@ -490,6 +500,22 @@ def _process_document_mirror(work, *, token, telegram, now, order):
             now=now,
             reason="telegram_invalid_response",
         )
+    from orders.models import DocumentDeletion
+    from orders.retention import track_channel_copy_for_removal
+
+    deletion = (
+        DocumentDeletion.objects.filter(file_reference=document)
+        .only("pk")
+        .first()
+    )
+    if deletion is not None:
+        track_channel_copy_for_removal(
+            deletion.pk,
+            channel_id=channel_id,
+            message_id=message_id,
+            now=now,
+        )
+        return OutboxWork.objects.get(pk=work.id)
     outcome = {
         "state": "succeeded",
         "action": "send_document",
@@ -497,6 +523,18 @@ def _process_document_mirror(work, *, token, telegram, now, order):
         "message_id": message_id,
     }
     if record_work_outcome(work.id, token=token, outcome=outcome) is None:
+        deletion = (
+            DocumentDeletion.objects.filter(file_reference=document)
+            .only("pk")
+            .first()
+        )
+        if deletion is not None:
+            track_channel_copy_for_removal(
+                deletion.pk,
+                channel_id=channel_id,
+                message_id=message_id,
+                now=now,
+            )
         return OutboxWork.objects.get(pk=work.id)
     return complete_work(work.id, token=token, now=now)
 

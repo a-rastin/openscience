@@ -15,6 +15,7 @@ from orders.models import (
     DELIVERY_ARCHIVE_PURPOSES,
     DeliveryAttempt,
     DeliverySend,
+    DocumentDeletion,
     FileReference,
     Order,
 )
@@ -206,6 +207,8 @@ def _validate_release_locked(
         ).exists():
             raise DeliveryRejected("release_ineligible")
         raise DeliveryDeferred("release_archive_unavailable")
+    if DocumentDeletion.objects.filter(file_reference=document).exists():
+        raise DeliveryRejected("document_deleted")
     if not document.available:
         raise DeliveryDeferred("release_archive_unavailable")
     if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
@@ -670,6 +673,8 @@ def retrieve_order_archive(
         raise OrderFileNotFound()
     if document.purpose == "":
         return {"status": "ignored"}
+    if DocumentDeletion.objects.filter(file_reference=document).exists():
+        raise OrderFileUnavailable("document_deleted")
     if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
         raise OrderFileUnavailable("release_ineligible")
     if order.state not in DELIVERY_ELIGIBLE_STATES:

@@ -641,6 +641,7 @@ def _dispatch_update(data, sender_id, customer):
                         in {
                             "release_archive_unavailable",
                             "document_unavailable",
+                            "document_deleted",
                         }
                         else "delivery_unavailable"
                     )
