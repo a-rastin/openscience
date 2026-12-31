@@ -157,6 +157,7 @@ def test_confirmed_transient_refund_failure_stays_pending_and_retries_after_queu
     assert obligation.status == "paid"
 
     first_due = first.next_retry_at
+    OutboxWork.objects.exclude(pk=work.pk).update(completed_at=NOW)
     queue = RecordingQueue()
     assert dispatch_due(queue, now=first_due, lease_seconds=60) == [work.pk]
     assert queue.items == [work.pk]
