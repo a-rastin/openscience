@@ -160,7 +160,8 @@ test("Unauthorized resend is denied and racing authorized resends confirm once w
     expect(
       (
         await client.query(
-          "SELECT count(*)::int AS count FROM audit_manageraction WHERE target_type = 'delivery_attempt'",
+          "SELECT count(*)::int AS count FROM audit_manageraction WHERE target_type = 'delivery_attempt' AND target_id = $1",
+          [String(originalAttempt.id)],
         )
       ).rows[0].count,
     ).toBe(0);

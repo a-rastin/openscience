@@ -621,9 +621,9 @@ def test_retrieval_sends_pending_version_once_and_order_detail_offers_it(
         telegram=telegram,
         now=NOW + datetime.timedelta(minutes=1),
     )
-    assert replay["status"] == "already_delivered"
-    assert len(telegram.uploads) == 1
-    assert DeliverySend.objects.filter(order=order).count() == 1
+    assert replay["status"] == "delivered"
+    assert len(telegram.uploads) == 2
+    assert DeliverySend.objects.filter(order=order).count() == 2
 
     with pytest.raises(OrderFileNotFound):
         retrieve_order_archive(

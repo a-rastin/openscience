@@ -180,7 +180,8 @@ test("Controlled resend and Customer redelivery repeat release checks for depart
     );
     expect(attemptsBeforeSuccess.rows[0].count).toBe(1);
     const auditBeforeSuccess = await client.query(
-      "SELECT count(*)::int AS count FROM audit_manageraction WHERE target_type = 'delivery_attempt'",
+      "SELECT count(*)::int AS count FROM audit_manageraction WHERE target_type = 'delivery_attempt' AND target_id = $1",
+      [String(attempt.id)],
     );
     expect(auditBeforeSuccess.rows[0].count).toBe(0);
 

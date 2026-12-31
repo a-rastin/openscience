@@ -653,6 +653,7 @@ def retrieve_order_archive(
     customer, order_reference, file_reference, *, telegram=None, now=None
 ):
     from outbox import clock
+    from outbox import worker as outbox_worker
     from outbox.worker import process_outbox_work
 
     order = (
@@ -682,39 +683,75 @@ def retrieve_order_archive(
         .order_by("-id")
         .first()
     )
-    if work is None:
-        if DeliverySend.objects.filter(
-            order=order, file_reference=document
-        ).exists():
-            return {"status": "already_delivered"}
-        raise OrderFileUnavailable("release_ineligible")
-    was_completed = work.completed_at is not None
-    result = process_outbox_work(
-        work.id,
-        telegram=telegram or TelegramAdapter(),
-        now=now or clock.now(),
-    )
-    reason = result.failure_reason
-    if not reason and isinstance(result.outcome, dict):
-        reason = result.outcome.get("reason", "")
-    if result.status == "completed":
-        return {
-            "status": (
-                "already_delivered" if was_completed else "delivered"
+    if unresolved_attempts(
+        order=order, document=document, version=document.version
+    ).exists():
+        raise OrderFileSendPending("telegram_outcome_uncertain")
+    if work is not None and work.completed_at is None:
+        result = process_outbox_work(
+            work.id,
+            telegram=telegram or TelegramAdapter(),
+            now=now or clock.now(),
+        )
+        reason = result.failure_reason
+        if not reason and isinstance(result.outcome, dict):
+            reason = result.outcome.get("reason", "")
+        if result.status == "completed":
+            return {"status": "delivered"}
+        if result.status == "waiting_for_membership":
+            raise DeliveryWaitingForMembership()
+        if reason == "membership_check_unavailable":
+            raise DeliveryMembershipUnavailable()
+        if result.status == "skipped":
+            raise OrderFileUnavailable(reason or "release_ineligible")
+        if result.status in {"pending", "exhausted"}:
+            if not reason:
+                return {"status": "pending"}
+            if reason in {"release_archive_unavailable", "document_unavailable"}:
+                raise OrderFileUnavailable(reason)
+            raise OrderFileSendPending(reason)
+        if result.status == "uncertain":
+            raise OrderFileSendPending(
+                reason or "telegram_outcome_uncertain"
             )
-        }
-    if result.status == "waiting_for_membership":
-        raise DeliveryWaitingForMembership()
-    if reason == "membership_check_unavailable":
-        raise DeliveryMembershipUnavailable()
-    if result.status == "skipped":
+        return {"status": result.status}
+    if DeliverySend.objects.filter(
+        order=order, file_reference=document
+    ).exists():
+        try:
+            deliver_order_archive(
+                order_reference=order.reference,
+                document_reference=document.reference,
+                target_version=order.version,
+                recipient_telegram_id=order.customer.telegram_id,
+                work=None,
+                telegram=telegram or TelegramAdapter(),
+                now=now or clock.now(),
+                kind="redelivery",
+                membership_check=getattr(
+                    outbox_worker, "require_channel_membership", None
+                ),
+            )
+        except DeliveryRejected as error:
+            raise OrderFileUnavailable(error.reason) from None
+        except DeliveryDeferred as error:
+            raise OrderFileUnavailable(error.reason) from None
+        except DeliveryWaitingForMembership:
+            raise
+        except DeliveryMembershipUnavailable:
+            raise
+        except DeliveryUncertain as error:
+            raise OrderFileSendPending(error.reason) from None
+        except TelegramError as error:
+            raise OrderFileSendPending(
+                error.reason or "telegram_failure"
+            ) from None
+        return {"status": "delivered"}
+    if work is None:
+        raise OrderFileUnavailable("release_ineligible")
+    reason = work.failure_reason
+    if not reason and isinstance(work.outcome, dict):
+        reason = work.outcome.get("reason", "")
+    if work.status == "skipped":
         raise OrderFileUnavailable(reason or "release_ineligible")
-    if result.status in {"pending", "exhausted"}:
-        if not reason:
-            return {"status": "pending"}
-        if reason in {"release_archive_unavailable", "document_unavailable"}:
-            raise OrderFileUnavailable(reason)
-        raise OrderFileSendPending(reason)
-    if result.status == "uncertain":
-        raise OrderFileSendPending(reason or "telegram_outcome_uncertain")
-    return {"status": result.status}
+    raise OrderFileUnavailable("release_ineligible")
