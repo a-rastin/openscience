@@ -310,3 +310,4 @@
 | `spec09-ticket01-test02` | Unsafe and malformed uploads are rejected and quarantined while truncated downloads stay unavailable |
 | `spec09-ticket01-test03` | Accepted uploads persist verified bytes with metadata, ownership checks and authorized Manager review access |
 | `spec09-ticket01-test04` | A storage write failure leaves no reference or advancement and retries without duplicating |
+| `spec09-ticket01-test05` | Document registration binds version and revision to the owning Order |
