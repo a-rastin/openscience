@@ -340,3 +340,4 @@
 | `spec09-ticket06-test03` | Unauthorized resend is denied and racing authorized resends confirm once with a redacted audit while retaining the uncertain attempt |
 | `spec09-ticket06-test04` | Controlled resend and Customer redelivery repeat release checks for departure, tampering and deletion then send retained bytes unchanged |
 | `spec09-ticket06-test05` | First confirmed original resend stays the eligibility start across later redelivery and a confirmed revised version |
+| `spec09-ticket06-test06` | Uncertain attempts, replay refusal, controlled resend authorization and audit, and repeated release checks work at the Django seam |
