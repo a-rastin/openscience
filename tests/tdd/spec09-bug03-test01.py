@@ -112,6 +112,7 @@ def test_deleting_document_with_uncertain_mirror_keeps_unresolved_copy_and_block
     )
     document = make_document(settings, order, "bug03-document-990931")
     mirror = make_uncertain_mirror(document)
+    assert channel_copy_status(document) == "unresolved copy"
 
     telegram = DeletionTelegram()
     deletion = delete_retained_document(

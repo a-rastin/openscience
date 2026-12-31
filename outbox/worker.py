@@ -310,6 +310,21 @@ def _record_uncertain(
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         if (
+            work.work_type == "document_mirror"
+            and work.status == "skipped"
+            and work.completed_at is not None
+            and isinstance(work.outcome, dict)
+            and work.outcome.get("reason") == "document_deleted"
+        ):
+            from orders.retention import preserve_uncertain_mirror_copy
+
+            preserve_uncertain_mirror_copy(
+                work,
+                reason=reason,
+                outcome={"state": "uncertain", "reason": reason},
+            )
+            return work
+        if (
             work.completed_at is not None
             or work.status != "pending"
             or work.claim_token != token
