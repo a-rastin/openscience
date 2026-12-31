@@ -12,7 +12,7 @@
 
 ## Test evidence
 
-The four Vitest scenarios and the pytest rollback scenario cover the acceptance criteria against isolated PostgreSQL and a controlled clock. The targeted pytest scenario passed; the Vitest suite could not run in this environment because `.venv/bin/python` is missing and neither `uv` nor Docker is available.
+The four Vitest scenarios and the pytest rollback scenario cover the acceptance criteria against isolated PostgreSQL and a controlled clock. All four ticket scenarios and the existing spec-08 Vitest scenarios passed; the targeted pytest rollback scenario passed.
 
 | Scenario | Verified behavior | Test → implementation |
 | --- | --- | --- |
@@ -22,4 +22,5 @@ The four Vitest scenarios and the pytest rollback scenario cover the acceptance 
 | [`spec08-ticket03-test04.test.ts`](../../tests/tdd/spec08-ticket03-test04.test.ts) | Replaying acceptance with the same key returns the original deadline, changed input and a fresh key are rejected, and no second audit entry is created. | `6ed08eb` → `6b66fcd` |
 | [`spec08-ticket03-test05.py`](../../tests/tdd/spec08-ticket03-test05.py) | A failing Manager audit write rolls back state, version and deadline, leaving the Order editable in review. | `11cad3f` → `6b66fcd` |
 
-- `python -m pytest -q tests/tdd/spec08-ticket03-test05.py` passed (1 test).
+- `npm test -- tests/tdd/spec08-ticket03-test0{1,2,3,4}.test.ts` passed together with the existing spec-08 Vitest scenarios (12 files, 12 tests).
+- `python -m pytest -q tests/tdd/spec08-ticket03-test05.py` passed (1 test). The full pytest suite passed except the pre-existing Windows-only failure in `tests/tdd/spec04-ticket08-test05.py` caused by default cp1252 write encoding in the test wallet adapter.
