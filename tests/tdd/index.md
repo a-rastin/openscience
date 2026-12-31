@@ -326,3 +326,4 @@
 | `spec09-ticket03-test07` | Manager consent view guards, archive safety and format checks, mirror and audit evidence, revision links and retries work at the Django seam |
 | `spec09-ticket04-test01` | Original readiness denies payment and release before marking and rejects unavailable archives, stale versions and unauthorized actions without changing the Order |
 | `spec09-ticket04-test02` | A failed private mirror does not block original readiness, the owner sees the Persian ready status and fixed payment while exactly one required notice is queued even with optional notifications disabled |
+| `spec09-ticket04-test03` | Readiness commits its transition, notice and audit atomically, rolls back on notice enqueue failure, retries a later Telegram outage and deduplicates repeated or concurrent actions |
