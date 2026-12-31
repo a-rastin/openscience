@@ -77,3 +77,19 @@ A Manager delivery archive is accepted only for an accepted Order or a confirmed
 **Reason:** original files are the basis for first delivery and their settlement is bound to the accepted Order version, while revised archives belong to confirmed Revisions handled by Spec-10. Restricting readiness and settlement to original archives keeps a later revision upload from reopening a settled payment path or duplicating notice and reward effects, and committing the transition, notice and audit together ensures an enqueue failure leaves the Order accepted while outbox retry recovers a Telegram outage. The readiness notice tells the Customer that Final Payment is available, so it must remain required even when optional notifications are disabled.
 
 **Rejected alternative:** let readiness or Final Payment select the newest available archive including revised archives, or queue the readiness notice only when optional notifications are enabled. A revised archive would reopen a settled Order's payment and delivery path and detach release from the version paid for; suppressing the notice would leave the Customer unable to know that Final Payment is available when optional notifications are off.
+
+## Paid delivery shares one seam and starts Revision eligibility from Telegram time
+
+**Id:** 85aa5b24-7052-4879-89c4-f9031a0655de
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-09 implementation decisions; ticket-05 acceptance criteria; commits 5c7f99f, 1f06500, a73c5ef, a39fa74
+**Revisit when:** revised archives gain their own delivery lifecycle, or Telegram delivery confirmation no longer exposes a provider timestamp
+
+Both automatic `file_release` work and Customer `retrieve_order_archive` call `deliver_order_archive` under an Order row lock. It verifies the Order version, owning Customer, paid Final Payment obligation, delivery-archive purpose, retention, private-root path, size, SHA-256 checksum and fresh public-channel membership before uploading the exact verified bytes to the owning Customer in private chat. A confirmed response creates one `DeliverySend` with the recipient, Telegram message ID and Telegram-provided UTC timestamp, marks the Order delivered and exposes `first_confirmed_original_delivery`; definite Telegram failures stay pending without evidence, departure waits for membership, and retrieval reuses the existing queued release work keyed to that Order and document.
+
+**Reason:** routing both paths through one seam keeps the same authorization, byte verification, membership and evidence rules regardless of who initiates delivery. Reusing the queued release row and its Order lock makes concurrent retrieval and worker dispatch serialize, so a paid archive cannot be sent twice; recording evidence only on Telegram confirmation and taking `sent_at` from Telegram's timestamp keeps the start of Revision eligibility tied to the confirmed send rather than worker clock skew, while pending retry and membership waiting keep paid work recoverable without fabricating delivery evidence. Sending stored bytes instead of a Telegram file reference prevents retained-file substitution or deletion from changing what the Customer receives.
+
+**Rejected alternative:** add a separate retrieval send path, derive `sent_at` from the worker clock, forward a Telegram `file_id`, or mark delivery before confirmation. A separate path could race the queued worker and duplicate the send; worker time can misstate eligibility and disagrees with the provider's confirmation instant; forwarding a `file_id` bypasses checked private bytes and retention; marking delivery before confirmation claims delivery for sends that failed or remained uncertain.
