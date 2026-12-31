@@ -338,3 +338,4 @@
 | `spec09-ticket06-test01` | A lost Telegram response records an uncertain delivery attempt and leaves the paid Order pending without delivery evidence |
 | `spec09-ticket06-test02` | Replaying recovered uncertain work or retrieving it sends nothing and shows the Manager the duplicate-message risk |
 | `spec09-ticket06-test03` | Unauthorized resend is denied and racing authorized resends confirm once with a redacted audit while retaining the uncertain attempt |
+| `spec09-ticket06-test04` | Controlled resend and Customer redelivery repeat release checks for departure, tampering and deletion then send retained bytes unchanged |
