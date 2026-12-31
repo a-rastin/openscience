@@ -147,15 +147,15 @@ test("A declined Wallet-funded Deposit restores each grant's credit once, keeps 
     ).toEqual([
       {
         id: expect.any(Number),
-        grant_id: unrestrictedGrant.rows[0].id,
-        allocation_id: allocationByGrant[unrestrictedGrant.rows[0].id].id,
-        amount: -325,
-      },
-      {
-        id: expect.any(Number),
         grant_id: thesisGrant.rows[0].id,
         allocation_id: allocationByGrant[thesisGrant.rows[0].id].id,
         amount: -100,
+      },
+      {
+        id: expect.any(Number),
+        grant_id: unrestrictedGrant.rows[0].id,
+        allocation_id: allocationByGrant[unrestrictedGrant.rows[0].id].id,
+        amount: -325,
       },
     ]);
 
@@ -187,14 +187,14 @@ test("A declined Wallet-funded Deposit restores each grant's credit once, keeps 
     );
     expect(reversedEntries.rows).toEqual([
       {
-        amount: 325,
-        grant_id: unrestrictedGrant.rows[0].id,
-        allocation_id: allocationByGrant[unrestrictedGrant.rows[0].id].id,
-      },
-      {
         amount: 100,
         grant_id: thesisGrant.rows[0].id,
         allocation_id: allocationByGrant[thesisGrant.rows[0].id].id,
+      },
+      {
+        amount: 325,
+        grant_id: unrestrictedGrant.rows[0].id,
+        allocation_id: allocationByGrant[unrestrictedGrant.rows[0].id].id,
       },
     ]);
     const preservedEntries = await client.query(
