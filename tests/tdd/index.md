@@ -304,3 +304,5 @@
 | `spec08-bug01-test01` | Uncertain refund verification is scheduled through the production dispatcher with independent backoff and leasing |
 | `spec08-bug01-test02` | An uncertain refund recovers through the production dispatcher after verification backoff |
 | `spec08-ticket06-test06` | A mixed Deposit timeout after Telegram applies the refund reconciles once with Manager and Customer views |
+| `spec08-bug03-test01` | Stale unsuccessful refund evidence cannot overwrite an in-flight refund claim |
+| `spec08-bug03-test02` | Concurrent reconciliation workers with delayed Telegram responses cannot overwrite an in-flight refund claim |

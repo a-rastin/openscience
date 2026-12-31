@@ -154,6 +154,8 @@ export default async function setup(): Promise<() => Promise<void>> {
   const celeryQueue: Array<Record<string, unknown>> = [];
   let queueUnavailable = false;
   let telegramSendDelayMs = 0;
+  let telegramStarTransactionDelaysMs: number[] = [];
+  let telegramStarTransactionsInFlight = 0;
   let telegramResponseMode = "success";
   let telegramRetryAfter = 30;
   let telegramSequence: string[] = [];
@@ -244,6 +246,8 @@ export default async function setup(): Promise<() => Promise<void>> {
             celeryQueue.length = 0;
             queueUnavailable = false;
             telegramSendDelayMs = 0;
+            telegramStarTransactionDelaysMs = [];
+            telegramStarTransactionsInFlight = 0;
             telegramResponseMode = "success";
             telegramRetryAfter = 30;
             telegramSequence = [];
@@ -261,6 +265,7 @@ export default async function setup(): Promise<() => Promise<void>> {
               documents: telegramDocuments,
               refunds: telegramRefunds,
               starTransactionCalls: telegramStarTransactionCalls,
+              starTransactionsInFlight: telegramStarTransactionsInFlight,
               queue: celeryQueue,
               inFlight: telegramInFlight,
             });
@@ -311,6 +316,11 @@ export default async function setup(): Promise<() => Promise<void>> {
                 );
               }
             }
+          }
+          if (Array.isArray(payload.starTransactionDelaysMs)) {
+            telegramStarTransactionDelaysMs = payload.starTransactionDelaysMs.map(
+              (value) => Number(value) || 0,
+            );
           }
           if (payload.clearMessages === true) telegramMessages.length = 0;
           send(200, { ok: true });
@@ -446,17 +456,29 @@ export default async function setup(): Promise<() => Promise<void>> {
           const body =
             request.method === "POST" ? await readRequestBody(request) : {};
           telegramStarTransactionCalls += 1;
-          const offset = Number(body.offset ?? 0) || 0;
-          const limit = Number(body.limit ?? 100) || 100;
-          send(200, {
-            ok: true,
-            result: {
-              transactions: telegramStarTransactions.slice(
-                offset,
-                offset + limit,
-              ),
-            },
-          });
+          telegramStarTransactionsInFlight += 1;
+          try {
+            const delayMs = telegramStarTransactionDelaysMs.shift() ?? 0;
+            if (
+              delayMs > 0 &&
+              !(await waitBeforeActing(request, delayMs))
+            ) {
+              return;
+            }
+            const offset = Number(body.offset ?? 0) || 0;
+            const limit = Number(body.limit ?? 100) || 100;
+            send(200, {
+              ok: true,
+              result: {
+                transactions: telegramStarTransactions.slice(
+                  offset,
+                  offset + limit,
+                ),
+              },
+            });
+          } finally {
+            telegramStarTransactionsInFlight -= 1;
+          }
           return;
         }
         if (url.pathname.endsWith("/refundStarPayment")) {
