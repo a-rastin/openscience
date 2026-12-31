@@ -32,6 +32,7 @@ from orders.services import (
     decline_order,
     format_tehran_datetime,
 )
+from outbox.refunds import refund_progress as get_refund_progress
 from payments.models import PaymentAttempt
 
 SOURCE_ANSWER_PURPOSES = {
@@ -61,7 +62,7 @@ class OrderReviewAdmin(ModelAdmin):
         *list_display,
         "researcher_name", "degree", "intake_answers", "source_documents",
         "consent_evidence", "selected_quote", "deposit_funding",
-        "delivery_deadline",
+        "delivery_deadline", "refund_progress",
     )
     readonly_fields = fields
     search_fields = ("reference", "title")
@@ -103,6 +104,37 @@ class OrderReviewAdmin(ModelAdmin):
         if obj.due_at is None:
             return "-"
         return format_tehran_datetime(obj.due_at)
+
+    @admin.display(description="Refund progress")
+    def refund_progress(self, obj):
+        if obj.state != "declined":
+            return "-"
+        progress = get_refund_progress(obj.reference)
+        if not progress["portions"]:
+            return "No refund recorded"
+        lines = [
+            f"{progress['completed']} of {progress['total']} Stars "
+            f"completed; {progress['remaining']} Stars remaining"
+        ]
+        for portion in progress["portions"]:
+            status = (
+                "restored"
+                if portion.status == "completed"
+                and portion.wallet_allocation_id
+                else portion.status
+            )
+            evidence = (
+                portion.evidence
+                if isinstance(portion.evidence, dict)
+                else {}
+            )
+            line = (
+                f"{portion.portion_key}: {portion.amount} Stars {status}"
+            )
+            if evidence.get("ledger_entry_id") is not None:
+                line += f" ledger_entry_id={evidence['ledger_entry_id']}"
+            lines.append(line)
+        return " | ".join(lines)
 
     def render_change_form(
         self, request, context, add=False, change=False, form_url="", obj=None
