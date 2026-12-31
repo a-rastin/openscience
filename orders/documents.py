@@ -439,6 +439,8 @@ def register_delivery_archive(
         raise DeliveryArchiveError("invalid_version")
     if not isinstance(content, (bytes, bytearray)) or not isinstance(filename, str):
         raise DeliveryArchiveError("invalid_archive")
+    if len(content) > MAX_ARCHIVE_SIZE:
+        raise DeliveryArchiveError("archive_too_large")
     if not filename.strip().lower().endswith(".zip") or not _archive_kind_ok(content):
         raise DeliveryArchiveError("invalid_archive")
 
