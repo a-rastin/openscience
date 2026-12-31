@@ -285,3 +285,4 @@
 | `spec08-ticket03-test03` | Racing a title edit against acceptance requires fresh review when the edit wins and locks the title when acceptance wins |
 | `spec08-ticket03-test04` | An identical acceptance retry returns the original commitment while a fresh key cannot move the deadline or duplicate audit |
 | `spec08-ticket03-test05` | Audit failure rolls back acceptance and leaves the Order editable in review |
+| `spec08-ticket04-test01` | A Manager declines a settled Order from the dashboard and the Customer sees a declined Order with a pending refund |
