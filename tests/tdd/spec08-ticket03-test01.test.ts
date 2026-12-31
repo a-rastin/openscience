@@ -118,6 +118,7 @@ test("A Manager accepts a reviewed Rush Order with a deadline 72 hours later sho
     });
     expect(history.status).toBe(200);
     expect(history.body.message).toContain("پذیرفته‌شده");
+    expect(history.body.message).toContain(`مهلت تحویل: ${deadline}`);
 
     const edit = await order.update({
       kind: "callback",
