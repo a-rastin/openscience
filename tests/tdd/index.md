@@ -330,3 +330,4 @@
 | `spec09-ticket04-test04` | Notice receipt and checkout approval alone never release bytes while Stars and Wallet settlements each queue one release for the registered original archive and revised archives reopen nothing |
 | `spec09-ticket04-test05` | Manager readiness guards, mirror-independent original transition with required notice and audit, rollback and outage retry, original-archive releases on Stars and Wallet settlements, and revised-archive non-reopening work at the Django seam |
 | `spec09-ticket05-test01` | Paid release waits for membership and an inconclusive membership check retries without sending bytes |
+| `spec09-ticket05-test02` | Rejoined Customer retrieves the pending version once while concurrent retrieval and queued release cannot duplicate the initial send |
