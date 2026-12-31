@@ -441,7 +441,7 @@ def _complete_wallet_portion(work_id, *, token, portion_key):
         ):
             return None
         portion = (
-            RefundPortion.objects.select_for_update()
+            RefundPortion.objects.select_for_update(of=("self",))
             .select_related("wallet_allocation__grant__customer")
             .get(work=work, portion_key=portion_key)
         )
