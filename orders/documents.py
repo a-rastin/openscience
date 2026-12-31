@@ -8,7 +8,7 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 from django.conf import settings
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.utils.crypto import salted_hmac
 
 from audit.models import ManagerAction
@@ -554,52 +554,130 @@ def register_delivery_archive(
         raise DeliveryArchiveError("invalid_archive")
     if len(content) > MAX_ARCHIVE_SIZE:
         raise DeliveryArchiveError("archive_too_large")
+    raw_content = bytes(content)
+    checksum = hashlib.sha256(raw_content).hexdigest()
+    revision_id = revision.pk if revision is not None else None
 
-    with transaction.atomic():
-        order = Order.objects.select_for_update().filter(pk=order_id).first()
-        if order is None:
-            raise DeliveryArchiveError("order_not_found")
-        if revision is not None:
-            if (
-                getattr(revision, "pk", None) is None
-                or revision.order_id != order.pk
-                or revision.status != "confirmed"
-            ):
-                raise DeliveryArchiveError("revision_not_confirmed", order=order)
-            if order.state not in {
-                "accepted",
-                "ready_for_final_payment",
-                "paid_awaiting_delivery",
-                "delivered",
-            }:
+    try:
+        with transaction.atomic():
+            order = Order.objects.select_for_update().filter(pk=order_id).first()
+            if order is None:
+                raise DeliveryArchiveError("order_not_found")
+            existing_action = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            if existing_action is not None:
+                matches = (
+                    existing_action.manager_id == actor.pk
+                    and existing_action.target_type == "order"
+                    and existing_action.target_id == str(order.pk)
+                    and existing_action.operation == "register_delivery_archive"
+                    and existing_action.before.get("version") == expected_version
+                    and existing_action.before.get("revision_id") == revision_id
+                    and existing_action.after.get("checksum") == checksum
+                    and existing_action.after.get("size") == len(raw_content)
+                )
+                if not matches:
+                    raise DeliveryArchiveError("archive_retry_conflict", order=order)
+                archive = (
+                    FileReference.objects.filter(
+                        order=order,
+                        purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+                        version=existing_action.after.get("version"),
+                        revision=revision,
+                    )
+                    .first()
+                )
+                if archive is None:
+                    raise DeliveryArchiveError("archive_retry_conflict", order=order)
+                return archive
+            if revision is not None:
+                if (
+                    revision_id is None
+                    or revision.order_id != order.pk
+                    or revision.status != "confirmed"
+                ):
+                    raise DeliveryArchiveError("revision_not_confirmed", order=order)
+                if order.state not in {
+                    "accepted",
+                    "ready_for_final_payment",
+                    "paid_awaiting_delivery",
+                    "delivered",
+                }:
+                    raise DeliveryArchiveError("order_not_accepted", order=order)
+            elif order.state != "accepted":
                 raise DeliveryArchiveError("order_not_accepted", order=order)
-        elif order.state != "accepted":
-            raise DeliveryArchiveError("order_not_accepted", order=order)
-        if order.version != expected_version:
-            raise DeliveryArchiveError("archive_stale_version", order=order)
-        existing_archive = FileReference.objects.filter(
-            order=order,
-            purpose__in=DELIVERY_ARCHIVE_PURPOSES,
-            revision=revision,
-        ).exists()
-        if existing_archive:
-            raise DeliveryArchiveError("archive_exists", order=order)
-        try:
-            if not filename.strip().lower().endswith(".zip"):
-                raise DeliveryArchiveError("invalid_archive")
-            _validate_delivery_archive(bytes(content), order.offering)
-        except DeliveryArchiveError as exc:
-            if exc.reason == "invalid_archive":
-                _quarantine(bytes(content))
-            raise
+            if order.version != expected_version:
+                raise DeliveryArchiveError("archive_stale_version", order=order)
+            existing_archive = FileReference.objects.filter(
+                order=order,
+                purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+                revision=revision,
+            ).exists()
+            if existing_archive:
+                raise DeliveryArchiveError("archive_exists", order=order)
+            try:
+                if not filename.strip().lower().endswith(".zip"):
+                    raise DeliveryArchiveError("invalid_archive")
+                _validate_delivery_archive(raw_content, order.offering)
+            except DeliveryArchiveError as exc:
+                if exc.reason == "invalid_archive":
+                    _quarantine(raw_content)
+                raise
 
-        revision_key = revision.pk if revision is not None else ""
-        reference = salted_hmac(
-            "orders.delivery_archive",
-            f"{order.pk}:{expected_version}:{revision_key}:{correlation_key}",
-            algorithm="sha256",
-        ).hexdigest()
-        path, checksum = _store_private_archive(reference, bytes(content))
+            revision_key = revision_id if revision_id is not None else ""
+            reference = salted_hmac(
+                "orders.delivery_archive",
+                f"{order.pk}:{expected_version}:{revision_key}:{correlation_key}",
+                algorithm="sha256",
+            ).hexdigest()
+            path, checksum = _store_private_archive(reference, raw_content)
+            new_version = order.version + 1
+            file_reference = FileReference.objects.create(
+                order=order,
+                reference=reference,
+                purpose="archive",
+                storage_path=str(path),
+                size=len(raw_content),
+                checksum=checksum,
+                version=new_version,
+                revision=revision,
+            )
+            work = commit_obligation(
+                work_type="document_mirror",
+                effect_key=f"document_mirror:{reference}",
+                target_version=new_version,
+                payload={
+                    "order_reference": order.reference,
+                    "document_reference": reference,
+                    "version": new_version,
+                    "purpose": "archive",
+                },
+            )
+            DocumentMirror.objects.create(file_reference=file_reference, work=work)
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="order",
+                target_id=str(order.pk),
+                operation="register_delivery_archive",
+                correlation_key=correlation_key,
+                before={
+                    "state": order.state,
+                    "version": expected_version,
+                    "revision_id": revision_id,
+                },
+                after={
+                    "version": new_version,
+                    "revision_id": revision_id,
+                    "checksum": checksum,
+                    "size": len(raw_content),
+                },
+            )
+            order.version = new_version
+            order.save(update_fields=["version"])
+        return file_reference
+    except IntegrityError:
+        raise DeliveryArchiveError("archive_exists") from None
         new_version = order.version + 1
         file_reference = FileReference.objects.create(
             order=order,
