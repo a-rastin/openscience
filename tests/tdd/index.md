@@ -306,3 +306,4 @@
 | `spec08-ticket06-test06` | A mixed Deposit timeout after Telegram applies the refund reconciles once with Manager and Customer views |
 | `spec08-bug03-test01` | Stale unsuccessful refund evidence cannot overwrite an in-flight refund claim |
 | `spec08-bug03-test02` | Concurrent reconciliation workers with delayed Telegram responses cannot overwrite an in-flight refund claim |
+| `spec09-ticket01-test01` | An oversized Telegram document is rejected with a Persian smaller-file prompt while the exact limit advances |
