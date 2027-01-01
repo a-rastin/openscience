@@ -401,3 +401,4 @@
 | `spec11-ticket05-test02` | A Manager issues and edits a restricted Discount Code from the dashboard while Wallet redemption rules and existing grant scope stay intact |
 | `spec11-ticket05-test03` | A Manager updates terms and support contacts shown by the Persian bot and changes Synthetic Data terms without rewriting prior consent |
 | `spec11-ticket05-test04` | Invalid and stale configuration edits are rejected while failed audit writes roll back settings and identical retries commit once |
+| `spec11-ticket06-test01` | Manager debit against reserved credit is rejected while a partial debit and compensating credit keep the original grant |
