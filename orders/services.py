@@ -268,12 +268,15 @@ def order_detail(customer, reference):
                 }
             )
     elif order.state == "delivered":
-        buttons.append(
-            {
-                "text": "درخواست اصلاحیه",
-                "action": f"revision:start:{order.reference}",
-            }
-        )
+        from orders.delivery import first_confirmed_original_delivery
+
+        if first_confirmed_original_delivery(order) is not None:
+            buttons.append(
+                {
+                    "text": "درخواست اصلاحیه",
+                    "action": f"revision:start:{order.reference}",
+                }
+            )
     if buttons:
         detail["buttons"] = buttons
     return detail

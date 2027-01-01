@@ -187,7 +187,11 @@ def _order_history_response(customer, cursor):
                     "action": f"pay:revision_fee:{open_revision.reference}",
                 }
             )
-        elif order.state == "delivered" and open_revision is None:
+        elif (
+            order.state == "delivered"
+            and open_revision is None
+            and deliveries.first_confirmed_original_delivery(order) is not None
+        ):
             buttons.append(
                 {
                     "text": "درخواست اصلاحیه",
