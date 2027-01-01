@@ -362,3 +362,4 @@
 | `spec10-ticket03-test02` | Paid Revision amendments preserve fee, payment reference and settlement before and after payment |
 | `spec10-ticket03-test03` | Revision amendments recheck access and reject invalid content without advancing the version |
 | `spec10-ticket03-test04` | Concurrent Revision amendments choose one version, conflict with the latest, and keep retries idempotent |
+| `spec10-ticket03-test05` | Confirmed and delivered Revisions reject amendments including stale bot actions while preserving content and deadline |
