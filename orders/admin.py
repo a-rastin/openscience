@@ -1508,6 +1508,8 @@ class RetentionReviewAdmin(ModelAdmin):
         from outbox import clock
 
         correlation_key = request.POST.get("correlation_key", "").strip()
+        if not correlation_key or len(correlation_key) > 64:
+            raise PermissionDenied
         reason = request.POST.get("reason", "").strip()
         try:
             delete_retained_document(

@@ -72,9 +72,6 @@ _ASSIGNMENT_RE = re.compile(
 _SECRET_WORD_RE = re.compile(
     r"(?i)\b(?:token|secret|password|credential)[-_][A-Za-z0-9_-]+"
 )
-_LONG_TOKEN_RE = re.compile(
-    r"\b(?=[A-Za-z0-9_-]{20,}\b)(?=.*[A-Za-z])(?=.*\d)[A-Za-z0-9_-]{20,}\b"
-)
 
 
 def _normalize_key(key):
@@ -101,10 +98,7 @@ def redact_text(value):
 
 
 def redact_reason(value):
-    redacted = redact_text(value)
-    if not isinstance(redacted, str):
-        return redacted
-    return _LONG_TOKEN_RE.sub(REDACTED, redacted)
+    return redact_text(value)
 
 
 def normalize_reason(reason, *, max_length=1000):
