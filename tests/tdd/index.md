@@ -452,3 +452,4 @@
 | `spec12-ticket02-test07` | Redeploy after a dashboard rate edit preserves 710 Stars, fresh Price Offer, catalog rows and one receiver |
 | `spec12-ticket02-test08` | Deployment guide covers preflight, Manager setup, catalog initialization and redeployment procedure |
 | `spec12-ticket03-test01` | Paid Customer leaving the public channel before ZIP release blocks access and records redacted launch workflow evidence |
+| `spec12-ticket03-test02` | Declining a mixed 425-Star Deposit restores 100 restricted Wallet credits and completes one 325-Star refund in launch evidence |
