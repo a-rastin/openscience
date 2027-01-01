@@ -1,0 +1,31 @@
+# Spec-12 / Ticket-02: Verify launch configuration
+
+[Ticket-02](../tickets/spec-12/ticket-02.md) · [Spec-12](../specs/spec-12.md)
+
+**Status:** implemented
+
+## What changed
+
+- A repeatable `python manage.py preflight` command runs the launch checks in `openscience/preflight.py`, reporting one `PASS` or `FAIL` line per check with a corrective action for every failure and a `Launch readiness: ready` or `withheld` summary. Readiness is withheld and the command exits non-zero until every check passes, while output omits credentials, channel IDs, support handles, review text and private terms. (`access/management/commands/preflight.py`, `openscience/preflight.py`)
+- Preflight rejects missing or identical `TELEGRAM_BOT_TOKEN`/`BOT_API_TOKEN` and missing or identical public/private channel IDs, checks database reachability, verifies bot administrator status in the public channel and a successful test document copy into the private channel, and requires a recorded staff review in `PRIVATE_CHANNEL_ACCESS_REVIEW` confirming private channel access is limited to the bot and authorized staff. (`openscience/preflight.py`)
+- Preflight verifies the configured shop terms, the Telegram and email support contacts shown by the bot match `SUPPORT_TELEGRAM_CONTACT` and `SUPPORT_EMAIL`, `/paysupport` payment help uses the same contacts, an active named Manager has a usable password and MFA factor, all six offerings and valid rates are seeded once without duplicates, and long polling reports no Telegram webhook for one active receiver. (`openscience/preflight.py`, `bot/handlers.py`)
+- The support message helper accepts explicit Telegram and email contacts so preflight checks the same payment-help rendering as `/paysupport`. Compose passes `SUPPORT_TELEGRAM_CONTACT`, `SUPPORT_EMAIL` and `PRIVATE_CHANNEL_ACCESS_REVIEW` to Django, and both environment templates define the private access review value. (`bot/handlers.py`, `compose.yaml`, `deploy/test.env.example`, `deploy/production.env.example`)
+- The deployment guide documents the first-launch procedure: distinct channel IDs, bot administrator and private-channel posting access with recorded staff review, a named Manager created with `createsuperuser` and MFA with `manager_mfa`, dashboard terms and support contacts, one `seed_catalog` run verifying the six offerings and the initial 700-Star master’s thesis proposal Base Price, and `manage.py preflight`. It also documents changing that Base Price to 710 Stars through the dashboard, redeploying without deleting volumes, repeating preflight, and verifying 710 Stars in the dashboard and a fresh Price Offer with no duplicate catalog rows and one active receiver. (`DEPLOYMENT.md`)
+
+## Test evidence
+
+| Scenario | Verified behavior | Test → implementation |
+| --- | --- | --- |
+| [Bot without public-channel administrator access](../../tests/tdd/spec12-ticket02-test01.test.ts), [`test01.py`](../../tests/tdd/spec12-ticket02-test01.py) | Preflight fails `public_channel_admin` with an administrator corrective action, still performs the private-channel test copy, withholds readiness, and passes when the bot is an administrator. | `4f7971a` → `46fce4b` |
+| [Missing or identical credentials and channel IDs](../../tests/tdd/spec12-ticket02-test02.test.ts), [`test02.py`](../../tests/tdd/spec12-ticket02-test02.py) | Missing or identical bot/DRF credentials and missing or identical channel IDs fail their checks with corrective actions, output withholds readiness, and no token, channel ID, support contact, review text or private terms leak into output. | `483b652` → `46fce4b` |
+| [Inaccessible channels and private-access review](../../tests/tdd/spec12-ticket02-test03.test.ts), [`test03.py`](../../tests/tdd/spec12-ticket02-test03.py) | Inaccessible public and private channels fail their checks with corrective actions, a missing staff review fails `private_access_review`, and a valid configuration sends one `preflight.txt` test document to the private channel and becomes ready. | `0dc14f0` → `46fce4b` |
+| [Terms, support contacts and payment help](../../tests/tdd/spec12-ticket02-test04.py) | Preflight verifies configured terms, matching Telegram and email support contacts and the bot `/paysupport` payment help; blank terms, missing contacts or mismatched environment contacts fail with corrective actions. | `0dc14f0` → `46fce4b` |
+| [Named Manager with MFA sign-in](../../tests/tdd/spec12-ticket02-test05.py) | A named Manager signs in with password and TOTP through the dashboard, preflight passes `manager_mfa`, and deactivated or password-unusable Managers leave readiness withheld. | `6014575` → `33471cf` |
+| [Initial six offerings and 700-Star Base Price](../../tests/tdd/spec12-ticket02-test06.py) | Seeding once creates six offerings and fourteen rates with the master’s thesis proposal Base Price at 700 Stars; preflight passes the catalog check, fails when a rate is missing, and passes again after re-seeding without duplicates. | `eeecdb1` → `46fce4b` |
+| [Dashboard rate edit and redeploy](../../tests/tdd/spec12-ticket02-test07.py) | Changing the Base Price to 710 Stars through the dashboard records the Manager audit entry, repeated seeding and migration preserve 710 Stars without duplicate rows, preflight passes, a fresh Price Offer shows 710 Stars, Compose keeps one poller, and a configured webhook fails `single_receiver`. | `eeecdb1` → `46fce4b` |
+| [Deployment guide coverage](../../tests/tdd/spec12-ticket02-test08.test.ts), [`test08.py`](../../tests/tdd/spec12-ticket02-test08.py) | `DEPLOYMENT.md` documents preflight, Manager MFA setup, catalog initialization, private access review, support contacts, `/paysupport`, 700 and 710 Stars, redeploy, withheld readiness and corrective actions; Compose and templates carry the review and support variables. | `eeecdb1` → `bea1e01` |
+
+- `pytest -q tests/tdd/spec12-ticket02-test0{1,2,3,4,5,6,7,8}.py` passed (8 tests).
+- `python manage.py check --settings=openscience.test_settings` passed with no issues.
+- `python manage.py makemigrations --check --dry-run --settings=openscience.test_settings` found no migration drift.
+- The PostgreSQL Vitest scenarios could not run locally because Docker is unavailable in this environment.
