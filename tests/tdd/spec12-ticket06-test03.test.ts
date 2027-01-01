@@ -2,18 +2,20 @@ import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { expect, test } from "vitest";
-import { command, deploymentEnvironment, offHostClient, recoveryFixture, succeeded } from "../harness/backup";
+import { command, offHostClient, succeeded } from "../harness/backup";
+import { restoreFixture } from "../harness/restore";
 
 test("A file change during coordinated capture is rejected and the verified set agrees with PostgreSQL", () => {
-  const fixture = recoveryFixture();
+  const source = restoreFixture({ separateSourceFiles: true });
   try {
+    const fixture = source.recovery;
     const { bin, client, env: remote } = offHostClient(fixture);
-    const docs = join(fixture.directory, "documents");
+    const docs = source.root;
     mkdirSync(docs);
     const config = join(fixture.directory, "deployment.env");
     writeFileSync(config, "DEPLOYMENT_VERSION=fixture-release\nSECRET_KEY=fixture-config-secret\n");
     const document = join(docs, "fixture-file");
-    const env = { ...deploymentEnvironment(docs), ...remote, TEST_DOCUMENT: document,
+    const env = { ...source.sourceEnvironment, ...remote, TEST_DOCUMENT: document,
       TEST_COMPOSE_LOG: join(fixture.directory, "compose.log") };
     const data = "version one of the private document";
     const digest = createHash("sha256").update(data).digest("hex");
@@ -79,6 +81,6 @@ with zipfile.ZipFile(sys.argv[1]) as archive:
     const row = String(restored).split("\n").map((line) => line.split("\t")).find((fields) => fields.includes("fixture-file"));
     expect(row).toEqual(expect.arrayContaining([document, digest, String(data.length)]));
   } finally {
-    fixture.cleanup();
+    source.cleanup();
   }
 }, 40_000);
