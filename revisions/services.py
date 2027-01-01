@@ -1,4 +1,5 @@
-from datetime import datetime, timedelta, timezone as datetime_timezone
+from datetime import datetime, timezone as datetime_timezone
+import hashlib
 import secrets
 from pathlib import Path
 
@@ -218,8 +219,6 @@ def _validate_revision_file_reference(order, revision, file_reference):
         content = path.read_bytes()
     except OSError:
         raise DocumentError("document_unavailable") from None
-    import hashlib
-
     if (
         (document.size is not None and len(content) != document.size)
         or (
@@ -272,12 +271,14 @@ def submit_revision(
                     raise RevisionRetryConflict()
                 RevisionPrompt.objects.filter(customer=customer).delete()
                 return existing.result
-            if telegram_document is not None or file_reference:
-                pass
-            elif not normalized_text:
-                raise RevisionInvalid("invalid_revision_content")
             if telegram_document is not None and file_reference:
                 raise DocumentError("invalid_document")
+            if (
+                telegram_document is None
+                and not file_reference
+                and not normalized_text
+            ):
+                raise RevisionInvalid("invalid_revision_content")
             if order.state != "delivered":
                 raise RevisionIneligible()
             first_send = first_confirmed_original_delivery(order)
@@ -289,7 +290,11 @@ def submit_revision(
                 raise RevisionAlreadyOpen()
             if order.offering not in REVISION_FEES:
                 raise RevisionInvalid("invalid_offering")
-            submitted_at = (now or clock.now()).astimezone(datetime_timezone.utc)
+            raw_submitted = now or clock.now()
+            if raw_submitted.tzinfo is None:
+                submitted_at = raw_submitted.replace(tzinfo=datetime_timezone.utc)
+            else:
+                submitted_at = raw_submitted.astimezone(datetime_timezone.utc)
             cutoff = add_solar_hijri_month(first_send.sent_at)
             free_claimed = (
                 Revision.objects.filter(order=order)

@@ -677,7 +677,14 @@ def _revision_callback(customer, action, referenced, data):
         if not separator:
             mode = "start"
             order_reference = referenced
-        elif mode in {"start", "submit"}:
+        elif mode in {
+            "start",
+            "request",
+            "new",
+            "open",
+            "begin",
+            "submit",
+        }:
             order_reference = remainder
         else:
             mode = "start"
@@ -746,7 +753,7 @@ def _dispatch_update(data, sender_id, customer):
                         lambda: payments.start_top_up(customer, amount_text)
                     )
                 raise OrderNotFound()
-            if action == "revision" or action == "request_revision":
+            if action in {"revision", "request_revision", "revision_request"}:
                 return _revision_callback(customer, action, referenced, data)
             if action == "view":
                 if referenced == "invitations":
