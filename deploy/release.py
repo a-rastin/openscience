@@ -76,14 +76,32 @@ def rollout(compose, workers):
         raise ReleaseError("single_poller")
 
 
+def running_application(compose, expected):
+    app = {service: running(compose, service) for service in APPLICATIONS}
+    if not all(app.values()) or len(app["poller"]) != 1:
+        raise ReleaseError("running_application")
+    containers = json.loads(kiri("inspect", *(cid for ids in app.values() for cid in ids)))
+    if any(container["Image"] != expected["image"] or
+           container["Config"]["Labels"]["openscience.environment"] != "test"
+           for container in containers):
+        raise ReleaseError("current_application_image")
+    return len(app["worker"])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["upgrade"])
+    parser.add_argument("action", choices=["upgrade", "rollback"])
     for argument in ("env-file", "archive", "keyring"):
         parser.add_argument(f"--{argument}", required=True, type=Path)
-    for argument in ("current", "candidate", "migration-compatibility"):
+    for argument in ("current", "candidate"):
         parser.add_argument(f"--{argument}", required=True)
+    parser.add_argument("--migration-compatibility")
+    parser.add_argument("--rollback-compatibility")
     args = parser.parse_args()
+    if args.action == "upgrade" and args.migration_compatibility is None:
+        parser.error("upgrade requires --migration-compatibility")
+    if args.action == "rollback" and args.rollback_compatibility is None:
+        parser.error("rollback requires --rollback-compatibility")
 
     report = {}
 
@@ -99,9 +117,19 @@ def main():
     except INVALID_SET:
         return finish("blocked", "restorable_recovery_point")
     report["recovery_point"] = point
-    if args.migration_compatibility != "compatible":
-        return finish("blocked", "migration_compatibility")
-    report["migration_compatibility"] = args.migration_compatibility
+    compatibility = (
+        args.migration_compatibility
+        if args.action == "upgrade"
+        else args.rollback_compatibility
+    )
+    compatibility_check = (
+        "migration_compatibility"
+        if args.action == "upgrade"
+        else "rollback_compatibility"
+    )
+    if compatibility != "compatible":
+        return finish("blocked", compatibility_check)
+    report[compatibility_check] = compatibility
 
     phase = "release_plan"
     try:
@@ -115,27 +143,23 @@ def main():
             if point["release"] != current["release"] or not timedelta(0) <= age < timedelta(days=1):
                 raise ReleaseError("current_release_recovery_point")
 
-            compose = compose_for(args.env_file, candidate)
+            target = current if args.action == "rollback" else candidate
+            compose = compose_for(args.env_file, target)
             isolated_configuration(compose)
-            app = {service: running(compose, service) for service in APPLICATIONS}
-            if not all(app.values()) or len(app["poller"]) != 1:
-                raise ReleaseError("running_application")
-            containers = json.loads(kiri("inspect", *(cid for ids in app.values() for cid in ids)))
-            if any(container["Image"] != current["image"] or
-                   container["Config"]["Labels"]["openscience.environment"] != "test"
-                   for container in containers):
-                raise ReleaseError("current_application_image")
+            deployed = candidate if args.action == "rollback" else current
+            workers = running_application(compose, deployed)
 
-            phase = "migration"
-            compose("run", "--rm", "--no-deps", "-T", "--pull", "never", "django",
-                    "python", "manage.py", "migrate", "--noinput")
+            if args.action == "upgrade":
+                phase = "migration"
+                compose("run", "--rm", "--no-deps", "-T", "--pull", "never", "django",
+                        "python", "manage.py", "migrate", "--noinput")
             phase = "rollout"
-            rollout(compose, len(app["worker"]))
+            rollout(compose, workers)
     except ReleaseError as error:
         return finish("blocked" if phase == "release_plan" else "failed", str(error))
     except INVALID_SET:
         return finish("blocked" if phase == "release_plan" else "failed", phase)
-    return finish("deployed")
+    return finish("rolled_back" if args.action == "rollback" else "deployed")
 
 
 if __name__ == "__main__":
