@@ -1,5 +1,6 @@
 import json
 import secrets
+import time
 from collections.abc import Mapping
 
 from django.conf import settings
@@ -870,7 +871,15 @@ def _dispatch_update(data, sender_id, customer):
         payments.record_event(customer, kind, dict(data))
         return Response({"message": "درخواست شما دریافت شد."})
     if kind == "pre_checkout_query":
-        return Response(payments.handle_precheckout(customer, dict(data)))
+        started = time.monotonic()
+        result = payments.handle_precheckout(customer, dict(data))
+        from openscience.monitoring import record_checkout_latency
+
+        try:
+            record_checkout_latency((time.monotonic() - started) * 1000.0)
+        except Exception:
+            pass
+        return Response(result)
     if kind == "pre_checkout_outcome":
         return Response(payments.record_precheckout_outcome(customer, dict(data)))
     require_channel_membership(sender_id)

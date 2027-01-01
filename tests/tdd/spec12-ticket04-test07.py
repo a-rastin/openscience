@@ -36,7 +36,7 @@ def test_pre_checkout_request_records_checkout_response_latency(settings):
     sample = OperationalSample.objects.get(kind="checkout_latency_ms")
     assert 0.0 <= sample.value < 10_000.0
     metrics = collect_operational_metrics(
-        now=datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc),
+        now=datetime(2030, 1, 1, 12, 0, tzinfo=timezone.utc),
         window_hours=24 * 365 * 100,
     )
     assert metrics["checkout_response_latency"].value == sample.value

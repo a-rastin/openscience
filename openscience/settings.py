@@ -194,6 +194,11 @@ UNFOLD = {
                         "icon": "account_balance_wallet",
                         "link": reverse_lazy("wallet_credit_report"),
                     },
+                    {
+                        "title": "Deployment health",
+                        "icon": "monitor_heart",
+                        "link": reverse_lazy("operations_health"),
+                    },
                 ],
             },
         ],
