@@ -131,7 +131,6 @@ def test_customer_replaces_revision_text_with_word_then_text_and_retains_history
         {
             "kind": "callback",
             "text": f"revision:amend:{order.reference}:1",
-            "text": "",
             "telegram_document": {
                 "file_id": "revision-word",
                 "file_size": len(word),

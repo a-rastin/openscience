@@ -26,6 +26,7 @@ from revisions.models import (
     OPEN_REVISION_STATUSES,
     Revision,
     RevisionPrompt,
+    RevisionVersion,
 )
 
 REVISION_FEES = {
@@ -340,6 +341,13 @@ def submit_revision(
                 )
                 revision.document_reference = document_reference
                 revision.save(update_fields=["document_reference"])
+            RevisionVersion.objects.create(
+                revision=revision,
+                version=1,
+                request_text=revision.request_text,
+                document_reference=revision.document_reference,
+                submitted_at=submitted_at,
+            )
             result = _revision_result(revision, order)
             MutationRetry.objects.create(
                 customer=customer,
@@ -370,6 +378,110 @@ def submit_revision(
         ).exists():
             raise RevisionAlreadyOpen()
         raise
+
+
+def _revision_amended_result(revision, order, submitted_at):
+    result = _revision_result(revision, order)
+    result["view"] = "revision_amended"
+    result["message"] = result["message"].replace(
+        "درخواست اصلاحیه ثبت شد.",
+        "درخواست اصلاحیه به‌روزرسانی شد.",
+        1,
+    )
+    result["amended_at"] = submitted_at.astimezone(
+        datetime_timezone.utc
+    ).isoformat()
+    result["versions"] = [
+        {
+            "version": entry.version,
+            "submitted_at": entry.submitted_at.astimezone(
+                datetime_timezone.utc
+            ).isoformat(),
+            "request_text": entry.request_text,
+            "document_reference": entry.document_reference,
+        }
+        for entry in RevisionVersion.objects.filter(
+            revision=revision
+        ).order_by("version")
+    ]
+    return result
+
+
+def amend_revision(
+    customer,
+    order_reference,
+    expected_version,
+    *,
+    text="",
+    file_reference=None,
+    telegram_document=None,
+    retry_key,
+    now=None,
+):
+    raw_text = text if isinstance(text, str) else ""
+    normalized_text = raw_text.strip()
+    with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .filter(customer=customer, reference=order_reference)
+            .first()
+        )
+        if order is None:
+            raise RevisionNotFound()
+        revision = (
+            Revision.objects.select_for_update()
+            .filter(order=order)
+            .order_by("-id")
+            .first()
+        )
+        if revision is None:
+            raise RevisionIneligible()
+        if telegram_document is not None and file_reference:
+            raise DocumentError("invalid_document")
+        if (
+            telegram_document is None
+            and not file_reference
+            and not normalized_text
+        ):
+            raise RevisionInvalid("invalid_revision_content")
+        raw_submitted = now or clock.now()
+        if raw_submitted.tzinfo is None:
+            submitted_at = raw_submitted.replace(tzinfo=datetime_timezone.utc)
+        else:
+            submitted_at = raw_submitted.astimezone(datetime_timezone.utc)
+        target_version = revision.version + 1
+        if telegram_document is not None:
+            document_reference = register_telegram_document(
+                order,
+                "revision",
+                telegram_document,
+                retry_key=retry_key,
+                version=target_version,
+                revision=revision,
+                word_only=True,
+            )
+        elif file_reference is not None:
+            document_reference = _validate_revision_file_reference(
+                order, revision, file_reference
+            )
+        else:
+            document_reference = ""
+        revision.version = target_version
+        revision.request_text = (
+            normalized_text if telegram_document is None and not file_reference else ""
+        )
+        revision.document_reference = document_reference
+        revision.save(
+            update_fields=["version", "request_text", "document_reference"]
+        )
+        RevisionVersion.objects.create(
+            revision=revision,
+            version=target_version,
+            request_text=revision.request_text,
+            document_reference=revision.document_reference,
+            submitted_at=submitted_at,
+        )
+        return _revision_amended_result(revision, order, submitted_at)
 
 
 def has_prompt(customer):

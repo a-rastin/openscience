@@ -65,6 +65,33 @@ class Revision(models.Model):
         ]
 
 
+class RevisionVersion(models.Model):
+    revision = models.ForeignKey(
+        Revision,
+        on_delete=models.CASCADE,
+        related_name="versions",
+    )
+    version = models.PositiveIntegerField()
+    request_text = models.TextField(blank=True, default="", db_default="")
+    document_reference = models.CharField(
+        max_length=255, blank=True, default="", db_default=""
+    )
+    submitted_at = models.DateTimeField()
+    created_at = models.DateTimeField(default=timezone.now, db_default=Now())
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["revision", "version"],
+                name="unique_revision_version",
+            ),
+            models.CheckConstraint(
+                condition=models.Q(version__gte=1),
+                name="revision_version_positive",
+            ),
+        ]
+
+
 class RevisionPrompt(models.Model):
     customer = models.OneToOneField(
         "access.Customer",

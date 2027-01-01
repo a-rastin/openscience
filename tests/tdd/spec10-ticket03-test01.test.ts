@@ -113,7 +113,6 @@ test("A Customer replaces Revision text with a Word document then text and retai
       {
         kind: "callback",
         text: `revision:amend:${orderReference}:1`,
-        text: "",
         telegram_document: {
           file_id: "revision-word",
           file_size: docx.length,

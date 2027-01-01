@@ -173,6 +173,10 @@ def _order_history_response(customer, cursor):
                 f"{revision_labels.get(open_revision.status, open_revision.status)}"
                 f"\nکد اصلاحیه: {open_revision.reference}"
             )
+            if open_revision.request_text:
+                entry += f"\nدرخواست: {open_revision.request_text}"
+            elif open_revision.document_reference:
+                entry += "\nدرخواست: فایل Word"
         lines.append(entry)
         buttons.append(
             {
@@ -677,6 +681,18 @@ def _revision_callback(customer, action, referenced, data):
         if not separator:
             mode = "start"
             order_reference = referenced
+        elif mode == "amend":
+            order_reference, version_separator, version_text = remainder.rpartition(
+                ":"
+            )
+            if (
+                not version_separator
+                or not version_text.isascii()
+                or not version_text.isdigit()
+                or int(version_text) < 1
+            ):
+                raise OrderNotFound()
+            expected_version = int(version_text)
         elif mode in {
             "start",
             "request",
@@ -689,6 +705,36 @@ def _revision_callback(customer, action, referenced, data):
         else:
             mode = "start"
             order_reference = referenced
+    if mode == "amend":
+        content = _revision_content_from(data)
+        retry_key = _require_retry_key(data)
+        if any(
+            key in data
+            for key in (
+                "revision_text",
+                "content",
+                "request_text",
+                "telegram_document",
+                "file_reference",
+                "document_reference",
+            )
+        ):
+            return _revision_response(
+                lambda: revisions.amend_revision(
+                    customer,
+                    order_reference,
+                    expected_version,
+                    text=content["text"],
+                    file_reference=content["file_reference"],
+                    telegram_document=content["telegram_document"],
+                    retry_key=retry_key,
+                )
+            )
+        return _revision_response(
+            lambda: revisions.begin_revision_prompt(
+                customer, order_reference, expected_version
+            )
+        )
     if mode == "submit" or any(
         key in data
         for key in (
