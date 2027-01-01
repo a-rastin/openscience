@@ -19,6 +19,10 @@ ManagerAction.objects.create(manager=get_user_model().objects.get(username="${ac
 }
 
 export function recoveryCommand(...args: string[]) {
+  return recoveryCommandWithEnv({}, ...args);
+}
+
+export function recoveryCommandWithEnv(environment: NodeJS.ProcessEnv, ...args: string[]) {
   const state = readHarnessState();
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
     const child = spawn(".venv/bin/python", ["manage.py", ...args], {
@@ -26,6 +30,11 @@ export function recoveryCommand(...args: string[]) {
         ...deploymentEnvironment(state.privateDocumentRoot),
         OPENSCIENCE_ENV: "restore",
         TELEGRAM_API_BASE_URL: state.telegramApiBaseUrl,
+        PUBLIC_CHANNEL_ID: state.publicChannelId,
+        PUBLIC_CHANNEL_JOIN_URL: state.publicChannelJoinUrl,
+        STAFF_CHANNEL_ID: state.staffChannelId,
+        OPENSCIENCE_CLOCK_FILE: state.clockFile,
+        ...environment,
       },
     });
     let stdout = "";
