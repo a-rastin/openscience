@@ -1,7 +1,8 @@
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
-import { createServer as createHttpServer, type IncomingMessage } from "node:http";
+import { createServer as createHttpServer, request as httpRequest, type IncomingMessage } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 import { createServer as createNetServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -88,6 +89,47 @@ async function readRawBody(request: IncomingMessage): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of request) chunks.push(Buffer.from(chunk));
   return Buffer.concat(chunks);
+}
+
+function proxyDashboardRequest(
+  request: IncomingMessage,
+  response: import("node:http").ServerResponse,
+  serverBaseUrl: string,
+  dashboardBaseUrl: string,
+): void {
+  const path = new URL(request.url ?? "/", dashboardBaseUrl).pathname;
+  const allowed =
+    path === "/admin" ||
+    path.startsWith("/admin/") ||
+    path === "/static" ||
+    path.startsWith("/static/");
+  if (!allowed) {
+    response.writeHead(404, { "Content-Type": "text/plain" });
+    response.end("Not found");
+    return;
+  }
+  const upstream = httpRequest(
+    new URL(request.url ?? "/", serverBaseUrl),
+    {
+      method: request.method,
+      headers: {
+        ...request.headers,
+        "x-forwarded-proto": "https",
+      },
+    },
+    (upstreamResponse) => {
+      response.writeHead(
+        upstreamResponse.statusCode ?? 502,
+        upstreamResponse.headers,
+      );
+      upstreamResponse.pipe(response);
+    },
+  );
+  upstream.on("error", () => {
+    if (!response.headersSent) response.writeHead(502);
+    response.end();
+  });
+  request.pipe(upstream);
 }
 
 async function readRequestBody(request: IncomingMessage): Promise<Record<string, unknown>> {
@@ -226,11 +268,15 @@ export default async function setup(): Promise<() => Promise<void>> {
     return telegramResponseMode;
   };
   let telegramServer: ReturnType<typeof createHttpServer> | undefined;
+  let dashboardServer: ReturnType<typeof createHttpsServer> | undefined;
   let server: ChildProcess | undefined;
   let restartDjango: ((walletMode: string) => Promise<void>) | undefined;
 
   const teardown = async () => {
     await stopServer(server);
+    if (dashboardServer?.listening) {
+      await new Promise<void>((resolve) => dashboardServer!.close(() => resolve()));
+    }
     if (telegramServer?.listening) {
       await new Promise<void>((resolve) => telegramServer!.close(() => resolve()));
     }
@@ -830,8 +876,24 @@ export default async function setup(): Promise<() => Promise<void>> {
     };
     await startDjango();
 
+    const dashboardBaseUrl = `https://127.0.0.1:${await freePort()}`;
+    const dashboardPort = Number(new URL(dashboardBaseUrl).port);
+    dashboardServer = createHttpsServer(
+      {
+        key: readFileSync(new URL("./localhost.key", import.meta.url)),
+        cert: readFileSync(new URL("./localhost.crt", import.meta.url)),
+      },
+      (request, response) =>
+        proxyDashboardRequest(request, response, serverBaseUrl, dashboardBaseUrl),
+    );
+    await new Promise<void>((resolve, reject) => {
+      dashboardServer!.once("error", reject);
+      dashboardServer!.listen(dashboardPort, "127.0.0.1", () => resolve());
+    });
+
     const state: HarnessState = {
       baseUrl: serverBaseUrl,
+      dashboardUrl: dashboardBaseUrl,
       botApiToken,
       telegramBotToken,
       telegramBotUsername,

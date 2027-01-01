@@ -7,6 +7,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from audit.models import ManagerAction
+from audit.redaction import normalize_reason
 from orders.models import (
     DeletionCleanupTask,
     DocumentDeletion,
@@ -136,12 +137,33 @@ def _snapshot_documents():
     return items
 
 
-def review_retention(*, actor=None, now=None, force=False):
+def review_retention(
+    *, actor=None, now=None, force=False, correlation_key=None, reason=""
+):
     now = now or clock.now()
+    reason = normalize_reason(reason)
     period_days = int(
         getattr(settings, "RETENTION_REVIEW_PERIOD_DAYS", 30)
     )
     with transaction.atomic():
+        if actor is not None and correlation_key:
+            existing_action = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            if existing_action is not None:
+                if (
+                    existing_action.manager_id != getattr(actor, "pk", None)
+                    or existing_action.target_type != "retention_review"
+                    or existing_action.operation != "review_retention"
+                    or existing_action.reason != reason
+                ):
+                    raise RetentionConflict("retry_key_conflict")
+                review = RetentionReview.objects.filter(
+                    pk=existing_action.target_id
+                ).first()
+                if review is not None:
+                    return review
+                raise RetentionConflict("review_missing")
         previous = (
             RetentionReview.objects.select_for_update()
             .order_by("-period_end", "-id")
@@ -168,7 +190,8 @@ def review_retention(*, actor=None, now=None, force=False):
                 target_type="retention_review",
                 target_id=str(review.pk),
                 operation="review_retention",
-                correlation_key=uuid4().hex,
+                correlation_key=correlation_key or uuid4().hex,
+                reason=reason,
                 before={},
                 after={
                     "retained": len(items),
@@ -666,6 +689,7 @@ def delete_retained_document(
         raise RetentionConflict("invalid_correlation_key")
     if reason is not None and not isinstance(reason, str):
         raise RetentionConflict("invalid_reason")
+    reason = normalize_reason(reason)
     now = now or clock.now()
     deletion = None
     with transaction.atomic():
@@ -686,6 +710,7 @@ def delete_retained_document(
                 and existing_action.target_type == "file_reference"
                 and existing_action.target_id == str(document.pk)
                 and existing_action.operation == "delete_retained_document"
+                and existing_action.reason == reason
             )
             if not matches:
                 raise RetentionConflict("retry_key_conflict")
@@ -711,9 +736,11 @@ def retry_deletion_cleanup(
     *,
     actor,
     correlation_key,
+    reason="",
     telegram=None,
     now=None,
 ):
+    reason = normalize_reason(reason)
     if not _manager_can_manage(actor):
         raise RetentionUnauthorized()
     if (
@@ -741,6 +768,7 @@ def retry_deletion_cleanup(
                 and existing_action.target_type == "document_deletion"
                 and existing_action.target_id == str(deletion.pk)
                 and existing_action.operation == "retry_deletion_cleanup"
+                and existing_action.reason == reason
             )
             if not matches:
                 raise RetentionConflict("retry_key_conflict")
@@ -758,6 +786,7 @@ def retry_deletion_cleanup(
                 target_id=str(deletion.pk),
                 operation="retry_deletion_cleanup",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={
                     "outstanding": len(outstanding),
                     "statuses": sorted(

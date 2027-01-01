@@ -160,6 +160,11 @@ def _mark_refunded_obligation(work):
 
 def _check_eligibility(work):
     payload = work.payload if isinstance(work.payload, dict) else {}
+    if work.work_type == "notification" and payload.get("optional") is True:
+        from outbox.notifications import optional_notifications_enabled
+
+        if not optional_notifications_enabled():
+            raise WorkSkipped("optional_notifications_disabled")
     reference = payload.get("order_reference") or payload.get("reference")
     if work.work_type == "document_mirror":
         if not isinstance(reference, str) or not reference:
@@ -491,7 +496,9 @@ def _process_document_mirror(work, *, token, telegram, now, order):
             now=now,
             reason="staff_channel_not_configured",
         )
-    caption = f"Document v{document.version} · {document.purpose or 'file'}"
+    from audit.redaction import format_channel_caption
+
+    caption = format_channel_caption(document.version, document.purpose)
     filename = f"document-v{document.version}"
     try:
         response = telegram.send_document_bytes(

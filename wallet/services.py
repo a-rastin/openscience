@@ -5,6 +5,7 @@ from django.db.models import Sum
 
 from access.models import Customer
 from audit.models import ManagerAction
+from audit.redaction import redact_reason
 from catalog.models import Offering
 from wallet.models import (
     WalletAllocation,
@@ -134,6 +135,7 @@ def adjust_wallet(
     expected_version,
 ):
     reason = _validate_reason(reason)
+    reason = redact_reason(reason)
     if (
         isinstance(amount, bool)
         or not isinstance(amount, int)
@@ -183,17 +185,41 @@ def adjust_wallet(
                 "wallet_version": locked.wallet_version,
             }
             if amount > 0:
-                grant = WalletGrant.objects.create(
-                    customer=locked,
-                    source_reference=f"manager-adjustment:{correlation_key}",
-                    amount=amount,
-                    offering_scope=[],
-                )
-                WalletLedgerEntry.objects.create(
-                    customer=locked,
-                    grant=grant,
-                    amount=amount,
-                )
+                remaining_credit = amount
+                grants = WalletGrant.objects.select_for_update().filter(
+                    customer=locked
+                ).order_by("created_at", "id")
+                for grant in grants:
+                    credited = (
+                        WalletLedgerEntry.objects.filter(
+                            grant=grant, allocation__isnull=True
+                        ).aggregate(total=Sum("amount"))["total"]
+                        or 0
+                    )
+                    outstanding_debit = grant.amount - credited
+                    if outstanding_debit <= 0:
+                        continue
+                    take = min(remaining_credit, outstanding_debit)
+                    WalletLedgerEntry.objects.create(
+                        customer=locked,
+                        grant=grant,
+                        amount=take,
+                    )
+                    remaining_credit -= take
+                    if remaining_credit == 0:
+                        break
+                if remaining_credit > 0:
+                    grant = WalletGrant.objects.create(
+                        customer=locked,
+                        source_reference=f"manager-adjustment:{correlation_key}",
+                        amount=remaining_credit,
+                        offering_scope=[],
+                    )
+                    WalletLedgerEntry.objects.create(
+                        customer=locked,
+                        grant=grant,
+                        amount=remaining_credit,
+                    )
             else:
                 debit = -amount
                 if before_balance.available < debit:

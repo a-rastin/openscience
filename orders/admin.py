@@ -1,8 +1,6 @@
-from contextlib import ExitStack
-from pathlib import Path
+from io import BytesIO
 from uuid import uuid4
 
-from django.conf import settings
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth import get_permission_codename
@@ -33,8 +31,10 @@ from orders.delivery import (
 from orders.documents import (
     DeliveryArchiveError,
     DocumentStorageError,
+    DocumentUnavailable,
     MirrorRetryConflict,
     MirrorRetryNotFound,
+    load_authorized_document,
     mirror_retry_conflict_reason,
     register_delivery_archive,
     retry_document_mirror,
@@ -121,12 +121,15 @@ def _source_documents(order):
 
 @admin.register(Order)
 class OrderReviewAdmin(ModelAdmin):
+    actions = None
     list_display = ("reference", "title", "customer", "offering", "version")
     fields = (
         *list_display,
-        "researcher_name", "degree", "intake_answers", "source_documents",
-        "consent_evidence", "selected_quote", "deposit_funding",
-        "delivery_deadline", "refund_progress",
+        "researcher_name", "degree", "intake_answers", "instructions",
+        "source_documents", "consent_evidence", "selected_quote",
+        "deposit_funding", "final_payment_funding", "delivery_deadline",
+        "revision_deadline", "latest_revision", "refund_progress",
+        "delivery_attempts",
     )
     readonly_fields = fields
     search_fields = ("reference", "title")
@@ -136,11 +139,7 @@ class OrderReviewAdmin(ModelAdmin):
         queryset = super().get_queryset(request)
         resolver = request.resolver_match
         if resolver is not None and resolver.url_name == "orders_order_change":
-            return queryset.filter(
-                Q(state="awaiting_review")
-                | Q(state="accepted")
-                | Q(state="declined")
-            )
+            return queryset
         return queryset.filter(state="awaiting_review")
 
     def get_urls(self):
@@ -179,6 +178,69 @@ class OrderReviewAdmin(ModelAdmin):
             return "-"
         return format_tehran_datetime(obj.due_at)
 
+    @admin.display(description="Revision deadline")
+    def revision_deadline(self, obj):
+        due = obj.revision_due_at
+        if due is None:
+            revision = (
+                Revision.objects.filter(order=obj, due_at__isnull=False)
+                .order_by("-id")
+                .first()
+            )
+            due = revision.due_at if revision is not None else None
+        if due is None:
+            return "-"
+        return format_tehran_datetime(due)
+
+    @admin.display(description="Latest Revision")
+    def latest_revision(self, obj):
+        revision = Revision.objects.filter(order=obj).order_by("-id").first()
+        if revision is None:
+            return None
+        if revision.eligibility == "free" or revision.fee == 0:
+            fee_status = "Free · 0 Stars"
+        elif revision.fee_settled_at is not None:
+            fee_status = f"{revision.fee} Stars settled"
+        else:
+            fee_status = f"{revision.fee} Stars unpaid"
+        links = [
+            format_html(
+                '<a href="{}">Open Revision</a>',
+                reverse(
+                    "admin:revisions_revision_change", args=[revision.pk]
+                ),
+            )
+        ]
+        if revision.status in {"awaiting_fee", "awaiting_confirmation"}:
+            links.append(
+                format_html(
+                    '<a href="{}">Confirm Revision</a>',
+                    reverse(
+                        "admin:revisions_revision_confirm",
+                        args=[revision.pk],
+                    ),
+                )
+            )
+        if revision.status == "confirmed":
+            links.append(
+                format_html(
+                    '<a href="{}">Mark revised files ready</a>',
+                    reverse(
+                        "admin:revisions_revision_mark_ready",
+                        args=[revision.pk],
+                    ),
+                )
+            )
+        return format_html(
+            "<p>{} · Version {} · {} · {} · {}</p><p>{}</p>",
+            revision.reference,
+            revision.version,
+            revision.eligibility,
+            fee_status,
+            revision.status,
+            format_html_join(" | ", "{}", ((link,) for link in links)),
+        )
+
     @admin.display(description="Refund progress")
     def refund_progress(self, obj):
         if obj.state != "declined":
@@ -205,12 +267,57 @@ class OrderReviewAdmin(ModelAdmin):
                 status = "pending verification"
             else:
                 status = portion.status
+            if portion.wallet_allocation_id:
+                source = f"Wallet allocation #{portion.wallet_allocation_id}"
+            elif portion.payment_receipt_id:
+                source = f"Telegram receipt #{portion.payment_receipt_id}"
+                if portion.telegram_payment_charge_id:
+                    source += f" ({portion.telegram_payment_charge_id})"
+            else:
+                source = portion.portion_key
             evidence = get_refund_evidence_summary(portion.evidence)
-            line = f"{portion.portion_key}: {portion.amount} Stars {status}"
+            line = f"{source}: {portion.amount} Stars {status}"
             if evidence:
                 line += f" {evidence}"
             lines.append(line)
         return " | ".join(lines)
+
+    @admin.display(description="Delivery attempts")
+    def delivery_attempts(self, obj):
+        attempts = list(DeliveryAttempt.objects.filter(order=obj).order_by("id"))
+        if not attempts:
+            return None
+        items = []
+        for attempt in attempts:
+            resend = ""
+            if attempt_can_resend(attempt):
+                resend_url = reverse(
+                    "admin:orders_deliveryattempt_resend",
+                    args=[attempt.pk],
+                )
+                resend = format_html(
+                    ' · <a href="{}">Controlled resend</a>', resend_url
+                )
+            attempt_url = reverse(
+                "admin:orders_deliveryattempt_change",
+                args=[attempt.pk],
+            )
+            items.append(
+                format_html(
+                    '<li><a href="{}">Attempt #{}</a> · v{} · {} · {}{}{}</li>',
+                    attempt_url,
+                    attempt.pk,
+                    attempt.version,
+                    attempt.kind,
+                    attempt.status,
+                    f" · {attempt.failure_reason}" if attempt.failure_reason else "",
+                    resend,
+                )
+            )
+        return format_html(
+            "<ul>{}</ul>",
+            format_html_join("", "{}", ((item,) for item in items)),
+        )
 
     def render_change_form(
         self, request, context, add=False, change=False, form_url="", obj=None
@@ -287,6 +394,11 @@ class OrderReviewAdmin(ModelAdmin):
                         version if version is not None else order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -333,6 +445,7 @@ class OrderReviewAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=order.version,
             )
+        reason = request.POST.get("reason", "").strip()
         revision_id_raw = next(
             (
                 value
@@ -373,6 +486,7 @@ class OrderReviewAdmin(ModelAdmin):
                 actor=request.user,
                 correlation_key=key,
                 revision=revision,
+                reason=reason,
             )
         except DeliveryArchiveError as exc:
             if exc.reason == "unauthorized":
@@ -430,6 +544,8 @@ class OrderReviewAdmin(ModelAdmin):
                 raise Http404
             if exc.reason == "incomplete_archive":
                 error = "The archive is missing required files."
+                if exc.missing:
+                    error += f" Missing formats: {', '.join(exc.missing)}."
             elif exc.reason == "invalid_archive":
                 error = "The archive is not valid or is unsafe."
             else:
@@ -444,6 +560,16 @@ class OrderReviewAdmin(ModelAdmin):
             return render_page(
                 status=503,
                 error="The archive could not be stored. Retry the same upload.",
+                version=order.version,
+                key=key,
+            )
+        except DatabaseError:
+            return render_page(
+                status=503,
+                error=(
+                    "The archive could not be saved with its audit entry. "
+                    "Retry the same upload."
+                ),
                 version=order.version,
                 key=key,
             )
@@ -473,6 +599,11 @@ class OrderReviewAdmin(ModelAdmin):
                         version if version is not None else order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -523,12 +654,14 @@ class OrderReviewAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=order.version,
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             ready = mark_order_ready(
                 order.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except OrderReadinessUnauthorized:
             raise PermissionDenied
@@ -602,6 +735,11 @@ class OrderReviewAdmin(ModelAdmin):
                         version if version is not None else order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "deadline": (
                         format_tehran_datetime(order.due_at)
                         if order.due_at is not None
@@ -653,12 +791,14 @@ class OrderReviewAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=order.version,
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             accepted = accept_order(
                 order.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except OrderAcceptanceNotFound:
             raise Http404
@@ -693,6 +833,16 @@ class OrderReviewAdmin(ModelAdmin):
                 version=order.version,
                 key=key,
             )
+        except DatabaseError:
+            return render_page(
+                status=503,
+                error=(
+                    "Order decision could not be saved with its audit entry. "
+                    "Retry the same decision."
+                ),
+                version=order.version,
+                key=key,
+            )
         messages.success(request, "Order accepted.")
         return redirect(
             reverse("admin:orders_order_change", args=[accepted.pk])
@@ -719,6 +869,11 @@ class OrderReviewAdmin(ModelAdmin):
                         version if version is not None else order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -765,12 +920,14 @@ class OrderReviewAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=order.version,
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             declined = decline_order(
                 order.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except OrderDeclineNotFound:
             raise Http404
@@ -809,6 +966,16 @@ class OrderReviewAdmin(ModelAdmin):
                 version=order.version,
                 key=key,
             )
+        except DatabaseError:
+            return render_page(
+                status=503,
+                error=(
+                    "Order decision could not be saved with its audit entry. "
+                    "Retry the same decision."
+                ),
+                version=order.version,
+                key=key,
+            )
         messages.success(request, "Order declined.")
         return redirect(
             reverse("admin:orders_order_change", args=[declined.pk])
@@ -818,7 +985,14 @@ class OrderReviewAdmin(ModelAdmin):
     def intake_answers(self, obj):
         answers = (
             IntakeAnswer.objects.filter(draft__order=obj)
-            .exclude(field__in=("title", "consent", *SOURCE_ANSWER_PURPOSES))
+            .exclude(
+                field__in=(
+                    "title",
+                    "consent",
+                    "instructions",
+                    *SOURCE_ANSWER_PURPOSES,
+                )
+            )
             .order_by("id")
             .values_list("field", "value")
         )
@@ -827,6 +1001,13 @@ class OrderReviewAdmin(ModelAdmin):
             ((field.replace("_", " ").capitalize(), value) for field, value in answers),
         )
         return format_html("<ul>{}</ul>", items) if items else None
+
+    @admin.display(description="Instructions")
+    def instructions(self, obj):
+        answer = IntakeAnswer.objects.filter(
+            draft__order=obj, field="instructions"
+        ).values_list("value", flat=True).first()
+        return answer if answer not in (None, "") else None
 
     @admin.display(description="Source documents")
     def source_documents(self, obj):
@@ -852,14 +1033,20 @@ class OrderReviewAdmin(ModelAdmin):
         consent = _synthetic_data_consent(obj)
         if consent is None:
             return None
+        consent_url = reverse(
+            "admin:orders_syntheticdataconsent_change",
+            args=[consent.pk],
+        )
         return format_html(
-            '<p>{}</p><p>Version {} · {} - {} · <time datetime="{}">{}</time></p>',
+            '<p>{}</p><p>Version {} · {} - {} · <time datetime="{}">{}</time></p>'
+            '<p><a href="{}">Synthetic Data consent record</a></p>',
             consent.wording,
             consent.wording_version,
             obj.customer.telegram_id,
             obj.customer.display_name,
             consent.accepted_at.isoformat(),
             consent.accepted_at.isoformat(),
+            consent_url,
         )
 
     @method_decorator(require_GET)
@@ -876,32 +1063,24 @@ class OrderReviewAdmin(ModelAdmin):
         )
         if document is None:
             raise Http404
-
-        with ExitStack() as stack:
-            try:
-                root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
-                stored = Path(document.storage_path).resolve(strict=True)
-                if not stored.is_relative_to(root) or not stored.is_file():
-                    raise Http404
-                content = stack.enter_context(stored.open("rb"))
-            except OSError:
-                raise Http404 from None
-            ManagerAction.objects.create(
-                manager=request.user,
-                target_type="file_reference",
-                target_id=str(document.pk),
-                operation="download_order_document",
-                correlation_key=uuid4().hex,
-                after={"order_reference": order.reference},
-            )
-            response = FileResponse(
-                content,
-                as_attachment=True,
-                filename=document.purpose.replace("_", "-"),
-                content_type="application/octet-stream",
-            )
-            stack.pop_all()  # FileResponse closes the stream.
-            return response
+        try:
+            content = load_authorized_document(document)
+        except DocumentUnavailable:
+            raise Http404 from None
+        ManagerAction.objects.create(
+            manager=request.user,
+            target_type="file_reference",
+            target_id=str(document.pk),
+            operation="download_order_document",
+            correlation_key=uuid4().hex,
+            after={"order_reference": order.reference},
+        )
+        return FileResponse(
+            BytesIO(content),
+            as_attachment=True,
+            filename=document.purpose.replace("_", "-"),
+            content_type="application/octet-stream",
+        )
 
     @admin.display(description="Selected Quote")
     def selected_quote(self, obj):
@@ -910,18 +1089,33 @@ class OrderReviewAdmin(ModelAdmin):
             days = "day" if quote.duration == 1 else "days"
             return f"{quote.option.title()} · {quote.total} Stars · {quote.duration} {days}"
 
-    @admin.display(description="Deposit funding")
-    def deposit_funding(self, obj):
+    def _installment_funding(self, obj, kind):
+        quote = getattr(obj, "quote", None)
+        if quote is None:
+            return None
+        obligation = quote.obligations.filter(kind=kind).first()
+        if obligation is None:
+            return None
         funding = PaymentAttempt.objects.filter(
-            obligation__quote__order=obj,
-            obligation__kind="deposit",
-            obligation__status="paid",
+            obligation=obligation,
             customer_id=obj.customer_id,
             status="settled",
-        ).values_list("obligation__amount", "credit_applied", "external_amount").first()
+        ).values_list("credit_applied", "external_amount").first()
         if funding is not None:
-            amount, credit, stars = funding
-            return f"{amount} Stars · {credit} Wallet credits · {stars} external Stars"
+            credit, stars = funding
+            return (
+                f"{obligation.amount} Stars · {credit} Wallet credits · "
+                f"{stars} external Stars"
+            )
+        return f"{obligation.amount} Stars · {obligation.status}"
+
+    @admin.display(description="Deposit")
+    def deposit_funding(self, obj):
+        return self._installment_funding(obj, "deposit")
+
+    @admin.display(description="Final Payment")
+    def final_payment_funding(self, obj):
+        return self._installment_funding(obj, "final_payment")
 
     def has_add_permission(self, request):
         return False
@@ -935,6 +1129,7 @@ class OrderReviewAdmin(ModelAdmin):
 
 @admin.register(DeliveryAttempt)
 class DeliveryAttemptAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "id",
         "order_reference",
@@ -1048,6 +1243,7 @@ class DeliveryAttemptAdmin(ModelAdmin):
         error = None
         status = 200
         correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
         if request.method == "POST":
             if not correlation_key or len(correlation_key) > 64:
                 error = "Retry key must be between 1 and 64 characters."
@@ -1058,6 +1254,7 @@ class DeliveryAttemptAdmin(ModelAdmin):
                         attempt.pk,
                         actor=request.user,
                         correlation_key=correlation_key,
+                        reason=reason,
                     )
                 except DeliveryResendUnauthorized:
                     raise PermissionDenied
@@ -1101,6 +1298,12 @@ class DeliveryAttemptAdmin(ModelAdmin):
                         f"{exc.reason}."
                     )
                     status = 409
+                except DatabaseError:
+                    error = (
+                        "The resend could not be saved with its audit entry. "
+                        "Retry the same resend."
+                    )
+                    status = 503
                 else:
                     messages.success(
                         request, "Controlled resend confirmed and audited."
@@ -1125,6 +1328,11 @@ class DeliveryAttemptAdmin(ModelAdmin):
                 "title": "Controlled resend",
                 "attempt": attempt,
                 "correlation_key": correlation_key or uuid4().hex,
+                "reason": (
+                    request.POST.get("reason", "")
+                    if request.method == "POST"
+                    else ""
+                ),
                 "error": error,
             },
             status=status,
@@ -1142,6 +1350,7 @@ class DeliveryAttemptAdmin(ModelAdmin):
 
 @admin.register(DocumentMirror)
 class DocumentMirrorAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "id",
         "order_reference",
@@ -1249,6 +1458,7 @@ class DocumentMirrorAdmin(ModelAdmin):
         error = None
         status = 200
         correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
         if request.method == "POST":
             if not correlation_key or len(correlation_key) > 64:
                 error = "Retry key must be between 1 and 64 characters."
@@ -1259,6 +1469,7 @@ class DocumentMirrorAdmin(ModelAdmin):
                         mirror.pk,
                         actor=request.user,
                         correlation_key=correlation_key,
+                        reason=reason,
                     )
                 except MirrorRetryNotFound:
                     raise Http404
@@ -1272,6 +1483,12 @@ class DocumentMirrorAdmin(ModelAdmin):
                     else:
                         error = "This mirror cannot be retried."
                     status = 409
+                except DatabaseError:
+                    error = (
+                        "The retry could not be saved with its audit entry. "
+                        "Retry the same action."
+                    )
+                    status = 503
                 else:
                     messages.success(request, "Document mirror queued for retry.")
                     return redirect(
@@ -1295,6 +1512,11 @@ class DocumentMirrorAdmin(ModelAdmin):
                 "mirror": mirror,
                 "work": mirror.work,
                 "correlation_key": correlation_key or uuid4().hex,
+                "reason": (
+                    request.POST.get("reason", "")
+                    if request.method == "POST"
+                    else ""
+                ),
                 "error": error,
             },
             status=status,
@@ -1312,6 +1534,7 @@ class DocumentMirrorAdmin(ModelAdmin):
 
 @admin.register(RetentionReview)
 class RetentionReviewAdmin(ModelAdmin):
+    actions = None
     list_display = ("reviewed_at", "period_start", "period_end")
     readonly_fields = ("reviewed_at", "period_start", "period_end", "items")
     fields = readonly_fields
@@ -1420,6 +1643,8 @@ class RetentionReviewAdmin(ModelAdmin):
         from outbox import clock
 
         correlation_key = request.POST.get("correlation_key", "").strip()
+        if not correlation_key or len(correlation_key) > 64:
+            raise PermissionDenied
         reason = request.POST.get("reason", "").strip()
         try:
             delete_retained_document(
@@ -1439,6 +1664,15 @@ class RetentionReviewAdmin(ModelAdmin):
                 status=409,
                 error=f"Deletion was not recorded: {exc.reason}.",
             )
+        except DatabaseError:
+            return self._render_retention(
+                request,
+                status=503,
+                error=(
+                    "Deletion could not be saved with its audit entry. "
+                    "Retry the same action."
+                ),
+            )
         messages.success(request, "Retained document deleted.")
         return redirect(
             reverse(
@@ -1455,22 +1689,11 @@ class RetentionReviewAdmin(ModelAdmin):
             .filter(pk=file_id)
             .first()
         )
-        if (
-            document is None
-            or not document.available
-            or DocumentDeletion.objects.filter(
-                file_reference=document
-            ).exists()
-            or not document.storage_path
-        ):
+        if document is None:
             raise Http404
         try:
-            root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
-            stored = Path(document.storage_path).resolve(strict=True)
-            if not stored.is_relative_to(root) or not stored.is_file():
-                raise Http404
-            content = stored.open("rb")
-        except OSError:
+            content = load_authorized_document(document)
+        except DocumentUnavailable:
             raise Http404 from None
         ManagerAction.objects.create(
             manager=request.user,
@@ -1484,13 +1707,12 @@ class RetentionReviewAdmin(ModelAdmin):
                 "purpose": document.purpose,
             },
         )
-        response = FileResponse(
-            content,
+        return FileResponse(
+            BytesIO(content),
             as_attachment=True,
             filename=f"retained-{document.version}-{document.purpose or 'file'}",
             content_type="application/octet-stream",
         )
-        return response
 
     def retry_view(self, request, deletion_id):
         if not self._manager_allowed(request):
@@ -1505,11 +1727,13 @@ class RetentionReviewAdmin(ModelAdmin):
         from outbox import clock
 
         correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
         try:
             retry_deletion_cleanup(
                 deletion_id,
                 actor=request.user,
                 correlation_key=correlation_key,
+                reason=reason,
                 now=clock.now(),
             )
         except RetentionNotFound:
@@ -1521,6 +1745,15 @@ class RetentionReviewAdmin(ModelAdmin):
                 request,
                 status=409,
                 error=f"Cleanup retry was rejected: {exc.reason}.",
+            )
+        except DatabaseError:
+            return self._render_retention(
+                request,
+                status=503,
+                error=(
+                    "Cleanup retry could not be saved with its audit entry. "
+                    "Retry the same action."
+                ),
             )
         messages.success(request, "Deletion cleanup retried.")
         return redirect(
@@ -1547,7 +1780,31 @@ class RetentionReviewAdmin(ModelAdmin):
             )
         from outbox import clock
 
-        review_retention(actor=request.user, now=clock.now(), force=True)
+        correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
+        try:
+            review_retention(
+                actor=request.user,
+                now=clock.now(),
+                force=True,
+                correlation_key=correlation_key or None,
+                reason=reason,
+            )
+        except RetentionConflict as exc:
+            return self._render_retention(
+                request,
+                status=409,
+                error=f"Retention review was rejected: {exc.reason}.",
+            )
+        except DatabaseError:
+            return self._render_retention(
+                request,
+                status=503,
+                error=(
+                    "Retention review could not be saved with its audit entry. "
+                    "Retry the same action."
+                ),
+            )
         messages.success(request, "Retention reviewed.")
         return redirect(
             reverse(
@@ -1568,6 +1825,7 @@ class RetentionReviewAdmin(ModelAdmin):
 
 @admin.register(SyntheticDataConsent)
 class SyntheticDataConsentAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "order_reference",
         "customer_identity",

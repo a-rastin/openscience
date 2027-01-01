@@ -88,6 +88,7 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
 ]
@@ -126,6 +127,23 @@ LANGUAGE_CODE = "fa"
 TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
+
+MANAGER_MFA_MAX_FAILURES = int(
+    os.environ.get("MANAGER_MFA_MAX_FAILURES", "5")
+)
+MANAGER_MFA_LOCKOUT_SECONDS = int(
+    os.environ.get("MANAGER_MFA_LOCKOUT_SECONDS", "300")
+)
+MANAGER_MFA_PENDING_SECONDS = int(
+    os.environ.get("MANAGER_MFA_PENDING_SECONDS", "300")
+)
+SESSION_COOKIE_AGE = int(os.environ.get("SESSION_COOKIE_AGE", "28800"))
+SESSION_COOKIE_SECURE = True
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_HTTPONLY = False
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 

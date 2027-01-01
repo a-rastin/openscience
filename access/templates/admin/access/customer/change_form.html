@@ -3,6 +3,14 @@
 {% block after_related_objects %}
 {{ block.super }}
 <fieldset class="module aligned">
+  <h2>Profile</h2>
+  <div class="form-row">
+    <div>
+      <a href="{{ profile_edit_url }}">Edit display name</a>
+    </div>
+  </div>
+</fieldset>
+<fieldset class="module aligned">
   <h2>Wallet</h2>
   <div class="form-row">
     <div>Available: {{ wallet_balance.available }} Stars</div>
@@ -10,6 +18,70 @@
     <div>
       <a href="{{ wallet_adjustment_url }}">Adjust Wallet credit</a>
     </div>
+  </div>
+</fieldset>
+<fieldset class="module aligned">
+  <h2>Order history</h2>
+  {% if orders %}
+  <div class="form-row">
+    <table>
+      <thead>
+        <tr>
+          <th>Reference</th>
+          <th>Title</th>
+          <th>State</th>
+          <th>Created</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for order in orders %}
+        <tr>
+          <td><a href="{% url 'admin:orders_order_change' order.pk %}">{{ order.reference }}</a></td>
+          <td>{{ order.title }}</td>
+          <td>{{ order.state }}</td>
+          <td>{{ order.created_at }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% else %}
+  <div class="form-row"><div>No Orders recorded.</div></div>
+  {% endif %}
+</fieldset>
+<fieldset class="module aligned">
+  <h2>Invitation attribution</h2>
+  <h3>Inviter</h3>
+  <div class="form-row">
+    {% if inviter %}
+    <div><a href="{% url 'admin:access_customer_change' inviter.pk %}">{{ inviter.telegram_id }} - {{ inviter.display_name }}</a></div>
+    {% else %}
+    <div>No inviter attribution.</div>
+    {% endif %}
+  </div>
+  <h3>Invited Customers</h3>
+  <div class="form-row">
+    {% if invited_customers %}
+    <ul>
+      {% for invited in invited_customers %}
+      <li><a href="{% url 'admin:access_customer_change' invited.pk %}">{{ invited.telegram_id }} - {{ invited.display_name }}</a></li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div>No invited Customers.</div>
+    {% endif %}
+  </div>
+  <h3>Referral Rewards</h3>
+  <div class="form-row">
+    {% if referral_rewards %}
+    <ul>
+      {% for reward in referral_rewards %}
+      <li><a href="{% url 'admin:orders_order_change' reward.order_id %}">{{ reward.order.reference }}</a> — {{ reward.credits }} Stars earned{% if reward.grant %}; grant {{ reward.grant.source_reference }}{% endif %}</li>
+      {% endfor %}
+    </ul>
+    {% else %}
+    <div>No Referral Rewards.</div>
+    {% endif %}
   </div>
 </fieldset>
 {% endblock %}

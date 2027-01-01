@@ -52,6 +52,30 @@ def statistics(customer):
     }
 
 
+def customer_referral_history(customer):
+    incoming = (
+        Invitation.objects.select_related("inviter")
+        .filter(invited=customer)
+        .first()
+    )
+    invited_customers = [
+        invitation.invited
+        for invitation in Invitation.objects.select_related("invited")
+        .filter(inviter=customer)
+        .order_by("created_at", "id")
+    ]
+    rewards = list(
+        Reward.objects.select_related("order", "grant")
+        .filter(inviter=customer)
+        .order_by("-created_at", "-id")
+    )
+    return {
+        "inviter": incoming.inviter if incoming is not None else None,
+        "invited_customers": invited_customers,
+        "rewards": rewards,
+    }
+
+
 def close_invitation_eligibility(customer, at=None):
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)

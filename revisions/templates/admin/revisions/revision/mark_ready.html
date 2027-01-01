@@ -16,6 +16,10 @@
     <label for="id_correlation_key">Retry key</label>
     <input id="id_correlation_key" name="correlation_key" value="{{ correlation_key }}">
   </p>
+  <p>
+    <label for="id_reason">Reason</label>
+    <input id="id_reason" name="reason" value="{{ reason|default:'' }}">
+  </p>
   <input type="hidden" name="version" value="{{ expected_version }}">
   <input type="hidden" name="retry_key" value="{{ correlation_key }}">
   <button type="submit">Mark revised files ready</button>

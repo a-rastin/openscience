@@ -53,6 +53,17 @@ def _rate_terms(rate):
     }
 
 
+def _rate_retry_matches(existing, rate, actor, terms, expected_version):
+    return (
+        existing.manager_id == getattr(actor, "pk", None)
+        and existing.target_type == "rate"
+        and existing.target_id == str(rate.pk)
+        and existing.operation == "update_rate"
+        and existing.after == terms
+        and rate.version == expected_version + 1
+    )
+
+
 def update_rate(
     rate_id,
     *,
@@ -63,6 +74,7 @@ def update_rate(
     rush_days,
     actor,
     correlation_key=None,
+    reason="",
 ):
     validate_rate_terms(base_price, rush_surcharge, standard_days, rush_days)
     if (
@@ -71,8 +83,35 @@ def update_rate(
         or expected_version < 1
     ):
         raise InvalidRate("expected_version must be a positive whole number")
+    if correlation_key is None:
+        correlation_key = uuid.uuid4().hex
+    elif (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise InvalidRate("correlation_key must be a non-empty string")
+    if reason is None:
+        reason = ""
+    if not isinstance(reason, str) or len(reason) > 1000:
+        raise InvalidRate("reason must be a string up to 1000 characters")
+    terms = {
+        "base_price": base_price,
+        "rush_surcharge": rush_surcharge,
+        "standard_days": standard_days,
+        "rush_days": rush_days,
+    }
     with transaction.atomic():
         rate = Rate.objects.select_for_update().get(pk=rate_id)
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is not None:
+            if not _rate_retry_matches(
+                existing, rate, actor, terms, expected_version
+            ):
+                raise RateVersionConflict(rate)
+            return rate
         if rate.version != expected_version:
             raise RateVersionConflict(rate)
         before = _rate_terms(rate)
@@ -95,7 +134,8 @@ def update_rate(
             target_type="rate",
             target_id=str(rate.pk),
             operation="update_rate",
-            correlation_key=correlation_key or uuid.uuid4().hex,
+            correlation_key=correlation_key,
+            reason=reason,
             before=before,
             after=_rate_terms(rate),
         )

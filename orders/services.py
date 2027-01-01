@@ -7,6 +7,7 @@ from django.db import IntegrityError, transaction
 from access.conversation import clear_conversation_prompts
 from access.models import MutationRetry
 from audit.models import ManagerAction
+from audit.redaction import normalize_reason
 from orders.intake import intake_missing_step, intake_view
 from orders.models import (
     DELIVERY_ARCHIVE_PURPOSES,
@@ -17,6 +18,7 @@ from orders.models import (
     TitleEditPrompt,
 )
 from outbox import clock
+from outbox.notifications import commit_optional_notification
 from outbox.services import commit_obligation
 
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
@@ -159,6 +161,12 @@ def title_is_editable(order):
     return not IntakeDraft.objects.filter(
         order=order, status="discarded"
     ).exists()
+
+
+def customer_order_history(customer):
+    return Order.objects.filter(customer=customer).order_by(
+        "-created_at", "-id"
+    )
 
 
 def order_detail(customer, reference):
@@ -425,8 +433,7 @@ def edit_order_title(
                     field="title",
                     defaults={"value": title},
                 )
-            work = commit_obligation(
-                work_type="notification",
+            work = commit_optional_notification(
                 effect_key=(
                     f"notification:title_edit:"
                     f"{order.reference}:v{order.version}"
@@ -442,7 +449,7 @@ def edit_order_title(
                     ),
                 },
             )
-            pending_work_ids = [work.id]
+            pending_work_ids = [work.id] if work is not None else []
             if (
                 return_to_intake
                 and draft is not None
@@ -533,13 +540,14 @@ class OrderAcceptanceRetryConflict(OrderAcceptanceError):
     pass
 
 
-def _acceptance_matches(existing, order, actor, reviewed_version):
+def _acceptance_matches(existing, order, actor, reviewed_version, reason):
     return (
         existing.manager_id == actor.pk
         and existing.target_type == "order"
         and existing.target_id == str(order.pk)
         and existing.operation == "accept_order"
         and existing.before.get("version") == reviewed_version
+        and existing.reason == reason
     )
 
 
@@ -568,13 +576,14 @@ class OrderDeclineRetryConflict(OrderDeclineError):
     pass
 
 
-def _decline_matches(existing, order, actor, reviewed_version):
+def _decline_matches(existing, order, actor, reviewed_version, reason):
     return (
         existing.manager_id == actor.pk
         and existing.target_type == "order"
         and existing.target_id == str(order.pk)
         and existing.operation == "decline_order"
         and existing.before.get("version") == reviewed_version
+        and existing.reason == reason
     )
 
 
@@ -653,7 +662,10 @@ def _commit_deposit_refund(order, obligation, *, target_version):
     return work
 
 
-def decline_order(order_id, *, reviewed_version, actor, correlation_key):
+def decline_order(
+    order_id, *, reviewed_version, actor, correlation_key, reason=""
+):
+    reason = normalize_reason(reason)
     if (
         isinstance(reviewed_version, bool)
         or not isinstance(reviewed_version, int)
@@ -686,7 +698,7 @@ def decline_order(order_id, *, reviewed_version, actor, correlation_key):
             ).first()
             if existing is not None:
                 if not _decline_matches(
-                    existing, order, actor, reviewed_version
+                    existing, order, actor, reviewed_version, reason
                 ):
                     raise OrderDeclineRetryConflict()
                 return order
@@ -718,14 +730,17 @@ def decline_order(order_id, *, reviewed_version, actor, correlation_key):
                 target_id=str(order.pk),
                 operation="decline_order",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={
                     "state": "awaiting_review",
                     "version": previous_version,
+                    "order_reference": order.reference,
                     "title": order.title,
                 },
                 after={
                     "state": order.state,
                     "version": order.version,
+                    "order_reference": order.reference,
                     "refund_effect_key": work.effect_key,
                 },
             )
@@ -738,7 +753,7 @@ def decline_order(order_id, *, reviewed_version, actor, correlation_key):
             raise
         order = Order.objects.filter(pk=order_id).first()
         if order is None or not _decline_matches(
-            existing, order, actor, reviewed_version
+            existing, order, actor, reviewed_version, reason
         ):
             raise OrderDeclineRetryConflict()
         return order
@@ -782,13 +797,14 @@ def _readiness_authorized(actor):
     )
 
 
-def _readiness_matches(existing, order, actor, reviewed_version):
+def _readiness_matches(existing, order, actor, reviewed_version, reason):
     return (
         existing.manager_id == actor.pk
         and existing.target_type == "order"
         and existing.target_id == str(order.pk)
         and existing.operation == "mark_order_ready"
         and existing.before.get("version") == reviewed_version
+        and existing.reason == reason
     )
 
 
@@ -799,7 +815,10 @@ def readiness_notice_text(order):
     )
 
 
-def mark_order_ready(order_id, *, reviewed_version, actor, correlation_key):
+def mark_order_ready(
+    order_id, *, reviewed_version, actor, correlation_key, reason=""
+):
+    reason = normalize_reason(reason)
     if not _readiness_authorized(actor):
         raise OrderReadinessUnauthorized()
     if (
@@ -831,7 +850,7 @@ def mark_order_ready(order_id, *, reviewed_version, actor, correlation_key):
             ).first()
             if existing is not None:
                 if not _readiness_matches(
-                    existing, order, actor, reviewed_version
+                    existing, order, actor, reviewed_version, reason
                 ):
                     raise OrderReadinessRetryConflict()
                 return order
@@ -871,15 +890,18 @@ def mark_order_ready(order_id, *, reviewed_version, actor, correlation_key):
                 target_id=str(order.pk),
                 operation="mark_order_ready",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={
                     "state": previous_state,
                     "version": order.version,
+                    "order_reference": order.reference,
                     "archive_reference": archive.reference,
                     "archive_version": archive.version,
                 },
                 after={
                     "state": order.state,
                     "version": order.version,
+                    "order_reference": order.reference,
                     "archive_reference": archive.reference,
                     "archive_version": archive.version,
                     "notice_effect_key": work.effect_key,
@@ -894,13 +916,16 @@ def mark_order_ready(order_id, *, reviewed_version, actor, correlation_key):
             raise
         order = Order.objects.filter(pk=order_id).first()
         if order is None or not _readiness_matches(
-            existing, order, actor, reviewed_version
+            existing, order, actor, reviewed_version, reason
         ):
             raise OrderReadinessRetryConflict()
         return order
 
 
-def accept_order(order_id, *, reviewed_version, actor, correlation_key):
+def accept_order(
+    order_id, *, reviewed_version, actor, correlation_key, reason=""
+):
+    reason = normalize_reason(reason)
     if (
         isinstance(reviewed_version, bool)
         or not isinstance(reviewed_version, int)
@@ -930,7 +955,7 @@ def accept_order(order_id, *, reviewed_version, actor, correlation_key):
             ).first()
             if existing is not None:
                 if not _acceptance_matches(
-                    existing, order, actor, reviewed_version
+                    existing, order, actor, reviewed_version, reason
                 ):
                     raise OrderAcceptanceRetryConflict()
                 return order
@@ -965,14 +990,17 @@ def accept_order(order_id, *, reviewed_version, actor, correlation_key):
                 target_id=str(order.pk),
                 operation="accept_order",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={
                     "state": "awaiting_review",
                     "version": previous_version,
+                    "order_reference": order.reference,
                     "title": order.title,
                 },
                 after={
                     "state": order.state,
                     "version": order.version,
+                    "order_reference": order.reference,
                     "accepted_at": current.isoformat(),
                     "due_at": due.isoformat(),
                     "duration_days": quote.duration,
@@ -987,7 +1015,7 @@ def accept_order(order_id, *, reviewed_version, actor, correlation_key):
             raise
         order = Order.objects.filter(pk=order_id).first()
         if order is None or not _acceptance_matches(
-            existing, order, actor, reviewed_version
+            existing, order, actor, reviewed_version, reason
         ):
             raise OrderAcceptanceRetryConflict()
         return order

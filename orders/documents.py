@@ -12,8 +12,10 @@ from django.db import IntegrityError, transaction
 from django.utils.crypto import salted_hmac
 
 from audit.models import ManagerAction
+from audit.redaction import normalize_reason
 from orders.models import (
     DELIVERY_ARCHIVE_PURPOSES,
+    DocumentDeletion,
     DocumentMirror,
     FileReference,
     Order,
@@ -102,11 +104,44 @@ class DocumentStorageError(Exception):
     pass
 
 
+class DocumentUnavailable(Exception):
+    pass
+
+
+def load_authorized_document(document):
+    if (
+        document is None
+        or not document.reference
+        or not document.available
+        or not document.storage_path
+        or DocumentDeletion.objects.filter(file_reference=document).exists()
+    ):
+        raise DocumentUnavailable()
+    try:
+        root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
+        stored = Path(document.storage_path).resolve(strict=True)
+        if not stored.is_relative_to(root) or not stored.is_file():
+            raise DocumentUnavailable()
+        content = stored.read_bytes()
+    except OSError:
+        raise DocumentUnavailable() from None
+    if (
+        document.size is not None
+        and len(content) != document.size
+    ) or (
+        document.checksum
+        and hashlib.sha256(content).hexdigest() != document.checksum
+    ):
+        raise DocumentUnavailable()
+    return content
+
+
 class DeliveryArchiveError(Exception):
-    def __init__(self, reason, *, order=None):
+    def __init__(self, reason, *, order=None, missing=None):
         super().__init__(reason)
         self.reason = reason
         self.order = order
+        self.missing = list(missing or [])
 
 
 def _document_kind(content):
@@ -217,7 +252,8 @@ def mirror_retry_conflict_reason(work, *, now=None):
     return "mirror_not_retryable"
 
 
-def retry_document_mirror(mirror_id, *, actor, correlation_key):
+def retry_document_mirror(mirror_id, *, actor, correlation_key, reason=""):
+    reason = normalize_reason(reason)
     if (
         not isinstance(correlation_key, str)
         or not correlation_key
@@ -247,8 +283,10 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
         ).first()
         if existing is not None:
             if (
-                existing.operation != "retry_document_mirror"
+                existing.manager_id != getattr(actor, "pk", None)
+                or existing.operation != "retry_document_mirror"
                 or existing.target_id != str(mirror.pk)
+                or existing.reason != reason
             ):
                 raise MirrorRetryConflict("retry_key_conflict")
             return mirror
@@ -286,6 +324,7 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
             target_id=str(mirror.pk),
             operation="retry_document_mirror",
             correlation_key=correlation_key,
+            reason=reason,
             before=before,
             after={"status": "pending", "attempt_count": 0},
         )
@@ -531,13 +570,22 @@ def _validate_delivery_archive(content, offering):
 
     if offering not in {"paper", *SLIDE_OFFERINGS}:
         raise DeliveryArchiveError("incomplete_archive")
-    if not pdf_checksums or not docxes:
-        raise DeliveryArchiveError("incomplete_archive")
+    missing = []
+    if not pdf_checksums:
+        missing.append("main PDF")
+    if not docxes:
+        missing.append("main DOCX")
     if offering in SLIDE_OFFERINGS:
+        if (
+            not pdf_checksums
+            or len(pdf_checksums) < 2
+            or len(set(pdf_checksums)) < 2
+        ):
+            missing.append("slides PDF")
         if not htmls:
-            raise DeliveryArchiveError("incomplete_archive")
-        if len(pdf_checksums) < 2 or len(set(pdf_checksums)) < 2:
-            raise DeliveryArchiveError("incomplete_archive")
+            missing.append("slides HTML")
+    if missing:
+        raise DeliveryArchiveError("incomplete_archive", missing=missing)
 
 
 def register_delivery_archive(
@@ -549,7 +597,9 @@ def register_delivery_archive(
     actor,
     correlation_key,
     revision=None,
+    reason="",
 ):
+    reason = normalize_reason(reason)
     if (
         not getattr(actor, "is_authenticated", False)
         or not getattr(actor, "is_active", False)
@@ -604,6 +654,7 @@ def register_delivery_archive(
                     and existing_action.before.get("revision_id") == revision_id
                     and existing_action.after.get("checksum") == checksum
                     and existing_action.after.get("size") == len(raw_content)
+                    and existing_action.reason == reason
                 )
                 if not matches:
                     raise DeliveryArchiveError("archive_retry_conflict", order=order)
@@ -689,13 +740,16 @@ def register_delivery_archive(
                 target_id=str(order.pk),
                 operation="register_delivery_archive",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={
                     "state": order.state,
                     "version": expected_version,
+                    "order_reference": order.reference,
                     "revision_id": revision_id,
                 },
                 after={
                     "version": new_version,
+                    "order_reference": order.reference,
                     "revision_id": revision_id,
                     "checksum": checksum,
                     "size": len(raw_content),

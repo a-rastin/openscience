@@ -624,13 +624,16 @@ def resend_delivery_attempt(
     *,
     actor,
     correlation_key,
+    reason="",
     telegram=None,
     now=None,
     membership_check=None,
 ):
     from audit.models import ManagerAction
+    from audit.redaction import normalize_reason
     from outbox import clock
 
+    reason = normalize_reason(reason)
     if not _manager_can_resend(actor):
         raise DeliveryResendUnauthorized()
     if (
@@ -681,6 +684,7 @@ def resend_delivery_attempt(
                 and existing_action.target_type == "delivery_attempt"
                 and existing_action.target_id == str(attempt.pk)
                 and existing_action.operation == "resend_delivery_attempt"
+                and existing_action.reason == reason
             )
             if not matches:
                 raise DeliveryResendConflict("retry_key_conflict")
@@ -756,6 +760,7 @@ def resend_delivery_attempt(
                     target_id=str(attempt.pk),
                     operation="resend_delivery_attempt",
                     correlation_key=correlation_key,
+                    reason=reason,
                     before={
                         "order_reference": order.reference,
                         "attempt_id": attempt.pk,

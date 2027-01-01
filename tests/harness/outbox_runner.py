@@ -408,6 +408,32 @@ def _recovery_issues(args):
     return 0
 
 
+def _manager_account(args):
+    from django.contrib.auth import get_user_model
+    from access.mfa import generate_secret, provision_factor
+
+    User = get_user_model()
+    user, _ = User.objects.get_or_create(username=args.username)
+    user.is_staff = True
+    user.is_superuser = True
+    user.is_active = True
+    user.set_password(args.password)
+    user.save()
+    factor = provision_factor(
+        user, secret=args.secret or generate_secret()
+    )
+    print(
+        json.dumps(
+            {
+                "user_id": user.pk,
+                "username": user.username,
+                "secret": factor.secret,
+            }
+        )
+    )
+    return 0
+
+
 def _manager_session(args):
     from django.contrib.auth import get_user_model
     from django.contrib.sessions.backends.db import SessionStore
@@ -514,6 +540,12 @@ def main():
     register_document.add_argument("--version", type=int, default=1)
     register_document.add_argument("--rollback", action="store_true")
     register_document.set_defaults(handler=_register_document)
+
+    manager_account = subparsers.add_parser("manager-account")
+    manager_account.add_argument("--username", required=True)
+    manager_account.add_argument("--password", required=True)
+    manager_account.add_argument("--secret", default=None)
+    manager_account.set_defaults(handler=_manager_account)
 
     manager_session = subparsers.add_parser("manager-session")
     manager_session.add_argument("--username", required=True)

@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 export interface HarnessState {
+  dashboardUrl?: string;
   baseUrl: string;
   botApiToken: string;
   telegramBotToken: string;

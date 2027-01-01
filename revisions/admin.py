@@ -1,11 +1,11 @@
-from contextlib import ExitStack
-from pathlib import Path
+import logging
+from io import BytesIO
 from uuid import uuid4
 
-from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth import get_permission_codename
 from django.core.exceptions import PermissionDenied
+from django.db import DatabaseError
 from django.http import FileResponse, Http404
 from django.shortcuts import redirect, render
 from django.urls import path, reverse
@@ -15,14 +15,18 @@ from django.views.decorators.http import require_GET
 from unfold.admin import ModelAdmin
 
 from audit.models import ManagerAction
-from orders.models import DeliverySend, DocumentDeletion, FileReference
+from orders.documents import DocumentUnavailable, load_authorized_document
+from orders.models import DeliverySend, FileReference
 from orders.services import format_tehran_datetime
 from revisions import services as revisions_services
 from revisions.models import Revision, RevisionVersion
 
+logger = logging.getLogger(__name__)
+
 
 @admin.register(Revision)
 class RevisionAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "reference",
         "order_reference",
@@ -72,7 +76,11 @@ class RevisionAdmin(ModelAdmin):
 
     @admin.display(description="Order")
     def order_reference(self, obj):
-        return obj.order.reference
+        return format_html(
+            '<a href="{}">{}</a>',
+            reverse("admin:orders_order_change", args=[obj.order_id]),
+            obj.order.reference,
+        )
 
     @admin.display(description="Fee status")
     def fee_status(self, obj):
@@ -210,6 +218,11 @@ class RevisionAdmin(ModelAdmin):
                         else revision.order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -258,12 +271,14 @@ class RevisionAdmin(ModelAdmin):
                 status=400,
                 error="Retry key must be at most 64 characters.",
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             ready = revisions_services.mark_revision_ready(
                 revision.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except revisions_services.RevisionReadyUnauthorized:
             raise PermissionDenied
@@ -295,6 +310,18 @@ class RevisionAdmin(ModelAdmin):
             return render_page(
                 status=409,
                 error="Retry key belongs to a different readiness action.",
+                key=key,
+            )
+        except DatabaseError:
+            logger.error(
+                "manager_action_failed operation=mark_revision_ready reason=database_error"
+            )
+            return render_page(
+                status=503,
+                error=(
+                    "Revised files could not be saved with their audit entry. "
+                    "Retry the same action."
+                ),
                 key=key,
             )
         messages.success(request, "Revised files marked ready.")
@@ -332,6 +359,11 @@ class RevisionAdmin(ModelAdmin):
                         version if version is not None else revision.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -382,12 +414,14 @@ class RevisionAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=revision.version,
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             confirmed = revisions_services.confirm_revision(
                 revision.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except revisions_services.RevisionConfirmUnauthorized:
             raise PermissionDenied
@@ -431,6 +465,19 @@ class RevisionAdmin(ModelAdmin):
                 version=revision.version,
                 key=key,
             )
+        except DatabaseError:
+            logger.error(
+                "manager_action_failed operation=confirm_revision reason=database_error"
+            )
+            return render_page(
+                status=503,
+                error=(
+                    "Revision could not be saved with its audit entry. "
+                    "Retry the same action."
+                ),
+                version=revision.version,
+                key=key,
+            )
         messages.success(request, "Revision confirmed.")
         return redirect(
             reverse("admin:revisions_revision_change", args=[confirmed.pk])
@@ -450,51 +497,47 @@ class RevisionAdmin(ModelAdmin):
         document = FileReference.objects.filter(
             pk=document_id, order=revision.order
         ).first()
-        allowed_references = {revision.document_reference}
-        allowed_references.update(
-            RevisionVersion.objects.filter(revision=revision).values_list(
-                "document_reference", flat=True
-            )
-        )
+        allowed_versions = {}
+        if revision.document_reference:
+            allowed_versions.setdefault(
+                revision.document_reference, set()
+            ).add(revision.version)
+        for entry in RevisionVersion.objects.filter(revision=revision).exclude(
+            document_reference=""
+        ):
+            allowed_versions.setdefault(
+                entry.document_reference, set()
+            ).add(entry.version)
         if (
             document is None
             or not document.reference
-            or document.reference not in allowed_references
-            or not document.available
-            or DocumentDeletion.objects.filter(file_reference=document).exists()
-            or not document.storage_path
+            or document.version
+            not in allowed_versions.get(document.reference, set())
             or document.revision_id not in (None, revision.pk)
         ):
             raise Http404
-        with ExitStack() as stack:
-            try:
-                root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
-                stored = Path(document.storage_path).resolve(strict=True)
-                if not stored.is_relative_to(root) or not stored.is_file():
-                    raise Http404
-                content = stack.enter_context(stored.open("rb"))
-            except OSError:
-                raise Http404 from None
-            ManagerAction.objects.create(
-                manager=request.user,
-                target_type="file_reference",
-                target_id=str(document.pk),
-                operation="download_revision_document",
-                correlation_key=uuid4().hex,
-                after={
-                    "order_reference": revision.order.reference,
-                    "revision_reference": revision.reference,
-                    "version": document.version,
-                },
-            )
-            response = FileResponse(
-                content,
-                as_attachment=True,
-                filename=f"revision-v{document.version}.docx",
-                content_type="application/octet-stream",
-            )
-            stack.pop_all()
-            return response
+        try:
+            content = load_authorized_document(document)
+        except DocumentUnavailable:
+            raise Http404 from None
+        ManagerAction.objects.create(
+            manager=request.user,
+            target_type="file_reference",
+            target_id=str(document.pk),
+            operation="download_revision_document",
+            correlation_key=uuid4().hex,
+            after={
+                "order_reference": revision.order.reference,
+                "revision_reference": revision.reference,
+                "version": document.version,
+            },
+        )
+        return FileResponse(
+            BytesIO(content),
+            as_attachment=True,
+            filename=f"revision-v{document.version}.docx",
+            content_type="application/octet-stream",
+        )
 
     def has_add_permission(self, request):
         return False
