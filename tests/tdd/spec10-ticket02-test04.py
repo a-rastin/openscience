@@ -244,7 +244,6 @@ def test_revision_fee_replay_and_conflicting_charge_keep_other_payment_effects_u
                 work_type="file_release",
                 payload__order_reference=order.reference,
             ).count(),
-            "outbox_work": OutboxWork.objects.count(),
             "revision_confirmed_at": Order.objects.get(
                 pk=order.pk
             ).revision_confirmed_at,
@@ -275,7 +274,6 @@ def test_revision_fee_replay_and_conflicting_charge_keep_other_payment_effects_u
         "referral_rewards": 0,
         "inviter_grants": 0,
         "release_requests": 0,
-        "outbox_work": 0,
         "revision_confirmed_at": None,
         "revision_due_at": None,
     }

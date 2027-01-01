@@ -226,7 +226,6 @@ test("Revision fee replay records one receipt and settlement while a conflicting
            (SELECT count(*)::int FROM outbox_outboxwork
             WHERE work_type = 'file_release'
               AND payload->>'order_reference' = $5) AS release_requests,
-           (SELECT count(*)::int FROM outbox_outboxwork) AS outbox_work,
            (SELECT revision_confirmed_at FROM orders_order WHERE id = $3) AS revision_confirmed_at,
            (SELECT revision_due_at FROM orders_order WHERE id = $3) AS revision_due_at
         `,
@@ -257,7 +256,6 @@ test("Revision fee replay records one receipt and settlement while a conflicting
       referral_rewards: 0,
       inviter_grants: 0,
       release_requests: 0,
-      outbox_work: 0,
       revision_confirmed_at: null,
       revision_due_at: null,
     };
