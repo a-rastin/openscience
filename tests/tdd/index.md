@@ -445,3 +445,5 @@
 | `spec12-ticket01-test05` | Documented commands start the stack and persistent database and document volumes survive recreation |
 | `spec12-ticket02-test01` | Preflight rejects a bot without administrator access to the configured public channel and withholds launch readiness |
 | `spec12-ticket02-test02` | Preflight rejects missing or identical credentials and channel IDs while keeping secrets out of output |
+| `spec12-ticket02-test03` | Preflight rejects an inaccessible channel and records a required private access review |
+| `spec12-ticket02-test04` | Preflight verifies bot terms, support contacts and payment help |
