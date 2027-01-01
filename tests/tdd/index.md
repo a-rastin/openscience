@@ -483,3 +483,4 @@
 | `spec12-ticket07-test05` | Recovery evidence identifies the Manager and outstanding exceptions without disclosing private details |
 | `spec12-ticket08-test01` | A post-backup charge without a restored attempt blocks the affected Customer's checkout |
 | `spec12-ticket08-test02` | A verified Final Payment on a later Stars page settles with one Wallet debit and Referral Reward |
+| `spec12-ticket08-test03` | An overlapping Stars page keeps the recovery unresolved without applying partial evidence |
