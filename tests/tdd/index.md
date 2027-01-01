@@ -493,3 +493,4 @@
 | `spec12-ticket08-test10` | A refund queued after recovery cannot send against a quarantined charge |
 | `spec12-ticket09-test01` | A recovery drill fails if an unresolved refund is replayed |
 | `spec12-ticket09-test02` | Recovery evidence measures both targets and counts actual loss separately |
+| `spec12-ticket09-test03` | An isolated restore enforces deletions, flags a missing file and verifies the financial baseline |
