@@ -18,10 +18,10 @@ def _settled_entries(start, stop):
     wallet_entries = (
         WalletLedgerEntry.objects.filter(
             allocation__isnull=False,
-            amount__lt=0,
             created_at__gte=start,
             created_at__lt=stop,
         )
+        .exclude(amount=0)
         .select_related("allocation")
         .order_by("id")
     )
@@ -40,7 +40,7 @@ def _settled_entries(start, stop):
                 "entry_type": "wallet_ledger",
                 "id": row.pk,
                 "stars": -row.amount,
-                "kind": "settlement",
+                "kind": "settlement" if row.amount < 0 else "reversal",
                 "purpose": purpose,
                 "source": "wallet",
             }
@@ -58,6 +58,46 @@ def _settled_entries(start, stop):
                 "stars": row.amount,
                 "kind": "settlement",
                 "purpose": row.purpose,
+                "source": "external",
+            }
+        )
+    portions = list(
+        RefundPortion.objects.filter(
+            wallet_allocation__isnull=True,
+            status="completed",
+            updated_at__gte=start,
+            updated_at__lt=stop,
+        )
+        .select_related("payment_receipt")
+        .order_by("id")
+    )
+    missing_charges = {
+        portion.telegram_payment_charge_id
+        for portion in portions
+        if portion.payment_receipt_id is None
+        and portion.telegram_payment_charge_id
+    }
+    charge_purposes = dict(
+        PaymentReceipt.objects.filter(
+            telegram_payment_charge_id__in=missing_charges
+        ).values_list("telegram_payment_charge_id", "purpose")
+    )
+    for portion in portions:
+        if portion.payment_receipt_id is not None:
+            purpose = portion.payment_receipt.purpose
+        else:
+            purpose = charge_purposes.get(
+                portion.telegram_payment_charge_id
+            )
+        if purpose not in purpose_keys:
+            continue
+        entries.append(
+            {
+                "entry_type": "refund_portion",
+                "id": portion.pk,
+                "stars": -portion.amount,
+                "kind": "reversal",
+                "purpose": purpose,
                 "source": "external",
             }
         )
