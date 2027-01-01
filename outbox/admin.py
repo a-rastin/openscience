@@ -286,6 +286,7 @@ class OutboxWorkAdmin(ModelAdmin):
         "unresolved_portions",
         "refund_progress_display",
         "next_retry_display",
+        "retry_link",
     )
     list_filter = ("work_type", "status")
     search_fields = ("effect_key",)
@@ -308,6 +309,7 @@ class OutboxWorkAdmin(ModelAdmin):
         "notification_attempts_display",
         "unresolved_portions",
         "refund_progress_display",
+        "retry_link",
     )
     fields = readonly_fields
 
@@ -411,6 +413,27 @@ class OutboxWorkAdmin(ModelAdmin):
         if obj.status in {"completed", "skipped", "exhausted"}:
             return "-"
         return format_tehran_datetime(obj.next_retry_at, include_seconds=True)
+
+    @admin.display(description="Retry")
+    def retry_link(self, obj):
+        if obj.work_type != "notification":
+            return "-"
+        if obj.completed_at is not None or obj.status in {
+            "completed",
+            "skipped",
+        }:
+            return "-"
+        if not (
+            obj.status == "exhausted"
+            or (obj.status == "pending" and obj.failure_reason)
+        ):
+            return "-"
+        url = reverse(
+            "admin:outbox_outboxwork_retry_notification",
+            args=[obj.pk],
+            current_app=self.admin_site.name,
+        )
+        return format_html('<a href="{}">Retry</a>', url)
 
     def retry_notification_view(self, request, work_id):
         opts = self.opts
