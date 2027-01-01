@@ -275,10 +275,12 @@ def _revision_result(revision, order):
     submitted_at = revision.submitted_at.astimezone(
         datetime_timezone.utc
     ).isoformat()
-    if (
+    needs_fee = (
         revision.eligibility == "paid"
         and revision.status == "awaiting_fee"
-    ):
+        and revision.fee_settled_at is None
+    )
+    if needs_fee:
         next_action = f"pay:revision_fee:{revision.reference}"
         status_text = "در انتظار پرداخت هزینه"
     else:
@@ -316,7 +318,7 @@ def _revision_result(revision, order):
         ],
         **{key: value for key, value in view.items() if key != "order_reference"},
     }
-    if revision.eligibility == "paid":
+    if needs_fee:
         result["buttons"].insert(
             0,
             {
