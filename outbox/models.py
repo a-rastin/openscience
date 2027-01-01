@@ -45,6 +45,21 @@ class OutboxWork(models.Model):
         ]
 
 
+class NotificationPolicy(models.Model):
+    message = models.TextField(default="")
+    recipients = models.ManyToManyField(
+        "access.Customer",
+        blank=True,
+        related_name="notification_policies",
+    )
+    scheduled_at = models.DateTimeField(null=True, blank=True)
+    readiness_enabled = models.BooleanField(default=True)
+    readiness_recipient = models.CharField(
+        max_length=32, default="customer"
+    )
+    version = models.PositiveIntegerField(default=1, db_default=1)
+
+
 class RefundPortion(models.Model):
     STATUSES = (
         ("pending", "Pending"),

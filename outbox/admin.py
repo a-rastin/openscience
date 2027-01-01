@@ -1,9 +1,200 @@
-from django.contrib import admin
+import logging
+import uuid
+
+from django import forms
+from django.contrib import admin, messages
+from django.db import DatabaseError
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin
 
-from outbox.models import OutboxWork, RefundPortion
+from access.models import Configuration, Customer
+from orders.services import format_tehran_datetime
+from outbox.models import NotificationPolicy, OutboxWork, RefundPortion
+from outbox.notifications import (
+    InvalidNotificationPolicy,
+    NotificationPolicyConflict,
+    update_notification_policy,
+)
 from outbox.refunds import evidence_summary
+from wallet.admin import TehranSolarHijriDateTimeField
+
+logger = logging.getLogger(__name__)
+
+
+class NotificationPolicyAdminForm(forms.ModelForm):
+    message = forms.CharField(
+        required=False,
+        widget=forms.Textarea(attrs={"dir": "rtl"}),
+    )
+    recipients = forms.ModelMultipleChoiceField(
+        queryset=Customer.objects.all(),
+        required=False,
+        widget=forms.SelectMultiple(attrs={"dir": "rtl"}),
+    )
+    scheduled_at = TehranSolarHijriDateTimeField(
+        required=False, label="Schedule (Tehran Solar Hijri)"
+    )
+    optional_notifications_enabled = forms.BooleanField(
+        required=False, label="Optional notifications enabled"
+    )
+    readiness_enabled = forms.BooleanField(
+        required=False, label="Readiness notices enabled"
+    )
+    readiness_recipient = forms.CharField(
+        required=False, max_length=32, label="Required readiness recipient"
+    )
+    version = forms.IntegerField(min_value=1, label="Last seen version")
+    correlation_key = forms.CharField(
+        required=False, max_length=64, label="Correlation key"
+    )
+    reason = forms.CharField(required=False, label="Reason")
+
+    class Meta:
+        model = NotificationPolicy
+        fields = [
+            "message",
+            "recipients",
+            "scheduled_at",
+            "optional_notifications_enabled",
+            "readiness_enabled",
+            "readiness_recipient",
+            "version",
+            "correlation_key",
+            "reason",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        instance = self.instance
+        if instance is not None and instance.pk:
+            if not self.is_bound:
+                self.initial.setdefault("version", instance.version)
+                self.initial.setdefault(
+                    "readiness_enabled", instance.readiness_enabled
+                )
+                self.initial.setdefault(
+                    "readiness_recipient", instance.readiness_recipient
+                )
+                self.initial.setdefault(
+                    "optional_notifications_enabled",
+                    bool(
+                        Configuration.objects.filter(pk=1)
+                        .values_list(
+                            "optional_notifications_enabled", flat=True
+                        )
+                        .first()
+                    ),
+                )
+        if not self.is_bound:
+            self.initial.setdefault("correlation_key", uuid.uuid4().hex)
+
+
+@admin.register(NotificationPolicy)
+class NotificationPolicyAdmin(ModelAdmin):
+    form = NotificationPolicyAdminForm
+    actions = None
+    fields = (
+        "message",
+        "recipients",
+        "scheduled_at",
+        "optional_notifications_enabled",
+        "readiness_enabled",
+        "readiness_recipient",
+        "version",
+        "correlation_key",
+        "reason",
+    )
+    list_display = (
+        "message",
+        "recipient_count",
+        "schedule_display",
+        "readiness_enabled",
+        "readiness_recipient",
+        "version",
+    )
+
+    @admin.display(description="Recipients")
+    def recipient_count(self, obj):
+        return obj.recipients.count()
+
+    @admin.display(description="Schedule")
+    def schedule_display(self, obj):
+        if obj.scheduled_at is None:
+            return "—"
+        return format_tehran_datetime(obj.scheduled_at, include_seconds=True)
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    def form_invalid(self, form):
+        response = super().form_invalid(form)
+        response.status_code = 400
+        return response
+
+    def changeform_view(
+        self, request, object_id=None, form_url="", extra_context=None
+    ):
+        if request.method == "POST" and object_id:
+            status = None
+            try:
+                return super().changeform_view(
+                    request, object_id, form_url, extra_context
+                )
+            except NotificationPolicyConflict as exc:
+                latest = exc.latest
+                messages.error(
+                    request,
+                    "Notification policy changed since it was last read. "
+                    f"Latest version is {latest.version}.",
+                )
+                status = 409
+            except InvalidNotificationPolicy as exc:
+                messages.error(request, str(exc))
+                status = 400
+            except DatabaseError:
+                logger.error(
+                    "manager_action_failed operation=update_notification_policy "
+                    "reason=database_error"
+                )
+                messages.error(
+                    request,
+                    "The notification policy could not be saved with its "
+                    "audit entry. Retry the same change.",
+                )
+                status = 503
+            method = request.method
+            request.method = "GET"
+            try:
+                response = super().changeform_view(
+                    request, object_id, form_url, extra_context
+                )
+            finally:
+                request.method = method
+            response.status_code = status
+            return response
+        return super().changeform_view(
+            request, object_id, form_url, extra_context
+        )
+
+    def save_model(self, request, obj, form, change):
+        cleaned = form.cleaned_data
+        update_notification_policy(
+            expected_version=cleaned["version"],
+            message=cleaned["message"],
+            recipients=list(cleaned["recipients"]),
+            scheduled_at=cleaned["scheduled_at"],
+            optional_notifications_enabled=cleaned[
+                "optional_notifications_enabled"
+            ],
+            readiness_enabled=cleaned["readiness_enabled"],
+            readiness_recipient=cleaned["readiness_recipient"],
+            actor=request.user,
+            correlation_key=cleaned.get("correlation_key") or None,
+            reason=cleaned.get("reason", ""),
+        )
 
 
 def _portion_source(portion):
