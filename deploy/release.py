@@ -21,6 +21,12 @@ def main():
     except INVALID_SET:
         print(json.dumps({"outcome": "blocked", "failed_checks": ["restorable_recovery_point"]}))
         return 1
+    if args.migration_compatibility != "compatible":
+        print(json.dumps({
+            "outcome": "blocked", "failed_checks": ["migration_compatibility"],
+            "recovery_point": recovery,
+        }))
+        return 1
     print(json.dumps({"outcome": "verified", "recovery_point": recovery}))
     return 0
 
