@@ -22,6 +22,11 @@ class Command(BaseCommand):
             default=None,
             help="Record this deployment version in the evidence",
         )
+        parser.add_argument(
+            "--evidence",
+            default=None,
+            help="Write the redacted launch evidence to this file",
+        )
 
     def handle(self, *args, **options):
         checks = options.get("checks")
@@ -31,6 +36,8 @@ class Command(BaseCommand):
         )
         for line in report.output_lines():
             self.stdout.write(line)
+        if options.get("evidence"):
+            report.write_evidence(options["evidence"])
         if not report.ready:
             raise CommandError(
                 "Launch workflows failed; fix failed checks and rerun the "

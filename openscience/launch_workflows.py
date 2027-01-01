@@ -5,6 +5,7 @@ import uuid
 import zipfile
 from dataclasses import dataclass, field
 from datetime import timedelta
+from pathlib import Path
 from unittest.mock import patch
 
 from django.conf import settings
@@ -95,6 +96,11 @@ class LaunchWorkflowReport:
             "Launch workflows: " + ("passed" if self.ready else "failed")
         )
         return lines
+
+    def write_evidence(self, path):
+        Path(path).write_text(
+            "\n".join(self.output_lines()) + "\n", encoding="utf-8"
+        )
 
 
 def _format_value(value):
