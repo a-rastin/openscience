@@ -128,7 +128,7 @@ class OrderReviewAdmin(ModelAdmin):
         "researcher_name", "degree", "intake_answers", "instructions",
         "source_documents", "consent_evidence", "selected_quote",
         "deposit_funding", "final_payment_funding", "delivery_deadline",
-        "refund_progress",
+        "refund_progress", "delivery_attempts",
     )
     readonly_fields = fields
     search_fields = ("reference", "title")
@@ -217,6 +217,43 @@ class OrderReviewAdmin(ModelAdmin):
                 line += f" {evidence}"
             lines.append(line)
         return " | ".join(lines)
+
+    @admin.display(description="Delivery attempts")
+    def delivery_attempts(self, obj):
+        attempts = list(DeliveryAttempt.objects.filter(order=obj).order_by("id"))
+        if not attempts:
+            return None
+        items = []
+        for attempt in attempts:
+            resend = ""
+            if attempt_can_resend(attempt):
+                resend_url = reverse(
+                    "admin:orders_deliveryattempt_resend",
+                    args=[attempt.pk],
+                )
+                resend = format_html(
+                    ' · <a href="{}">Controlled resend</a>', resend_url
+                )
+            attempt_url = reverse(
+                "admin:orders_deliveryattempt_change",
+                args=[attempt.pk],
+            )
+            items.append(
+                format_html(
+                    '<li><a href="{}">Attempt #{}</a> · v{} · {} · {}{}{}</li>',
+                    attempt_url,
+                    attempt.pk,
+                    attempt.version,
+                    attempt.kind,
+                    attempt.status,
+                    f" · {attempt.failure_reason}" if attempt.failure_reason else "",
+                    resend,
+                )
+            )
+        return format_html(
+            "<ul>{}</ul>",
+            format_html_join("", "{}", ((item,) for item in items)),
+        )
 
     def render_change_form(
         self, request, context, add=False, change=False, form_url="", obj=None
@@ -443,6 +480,8 @@ class OrderReviewAdmin(ModelAdmin):
                 raise Http404
             if exc.reason == "incomplete_archive":
                 error = "The archive is missing required files."
+                if exc.missing:
+                    error += f" Missing formats: {', '.join(exc.missing)}."
             elif exc.reason == "invalid_archive":
                 error = "The archive is not valid or is unsafe."
             else:

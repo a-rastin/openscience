@@ -137,10 +137,11 @@ def load_authorized_document(document):
 
 
 class DeliveryArchiveError(Exception):
-    def __init__(self, reason, *, order=None):
+    def __init__(self, reason, *, order=None, missing=None):
         super().__init__(reason)
         self.reason = reason
         self.order = order
+        self.missing = list(missing or [])
 
 
 def _document_kind(content):
@@ -569,13 +570,22 @@ def _validate_delivery_archive(content, offering):
 
     if offering not in {"paper", *SLIDE_OFFERINGS}:
         raise DeliveryArchiveError("incomplete_archive")
-    if not pdf_checksums or not docxes:
-        raise DeliveryArchiveError("incomplete_archive")
+    missing = []
+    if not pdf_checksums:
+        missing.append("main PDF")
+    if not docxes:
+        missing.append("main DOCX")
     if offering in SLIDE_OFFERINGS:
+        if (
+            not pdf_checksums
+            or len(pdf_checksums) < 2
+            or len(set(pdf_checksums)) < 2
+        ):
+            missing.append("slides PDF")
         if not htmls:
-            raise DeliveryArchiveError("incomplete_archive")
-        if len(pdf_checksums) < 2 or len(set(pdf_checksums)) < 2:
-            raise DeliveryArchiveError("incomplete_archive")
+            missing.append("slides HTML")
+    if missing:
+        raise DeliveryArchiveError("incomplete_archive", missing=missing)
 
 
 def register_delivery_archive(
