@@ -112,7 +112,7 @@ Commands (`/start`, `/purchase`, `/subscriptions`, `/wallet`, `/price`, `/terms`
 **Status:** active
 **Evidence:** inferred
 **Source:** ticket-04 acceptance criteria and configuration scenario; commits 450747b, 6806035
-**Revisit when:** `/support` and `/paysupport` need to share one contact source, or configuration gains a Manager-facing editing interface
+**Revisit when:** `/support` and `/paysupport` need to share one contact source, or configuration moves to a multi-row settings table
 
 `access.Configuration` is a single row (`pk=1`, seeded by migration) storing terms plus Telegram and email support contacts. `/terms`, `/support`, and their menu views read that row on each request. `/paysupport` continues to answer in the bot from environment contacts.
 
@@ -330,3 +330,18 @@ Customer display-name edits go through a dedicated versioned `edit-profile` acti
 **Reason:** spec-11 excludes names from audit history while ticket-03 requires both a redacted audit entry and replay of a successful request creating no second change. Keeping a digest in the redacted audit record lets retries be verified without retaining the display name or adding another persistence surface, and the version check plus row lock keeps competing edits to one winner whose latest record is shown for reviewed resubmission. Reading only allowlisted form fields keeps the profile action from becoming a back door to immutable evidence or financial and attribution records.
 
 **Rejected alternative:** store the plaintext display name in the audit payload to compare retries, or reject every repeated correlation key as a conflict. Plaintext would violate audit redaction, while rejecting identical retries would break the required idempotent replay; a separate retry table was not present and the audit correlation key already scopes the operation. Whether a dedicated `MutationRetry` record was weighed at implementation time is unknown.
+
+## Shop configuration bumps the Synthetic Data wording version only when wording changes
+
+**Id:** 18296ea2-a602-4514-8e9b-d07bf5faec91
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-11 implementation decisions; ticket-05 acceptance criteria; commits e506693, 5a389c4, 2d0cdfb
+**Revisit when:** configuration moves beyond the single row or Synthetic Data consent stops snapshotting wording and version
+
+The single `Configuration` row gains a `version` field, and Managers update terms, support contacts and Synthetic Data terms through `update_configuration`, which normalizes values, locks the row, requires the last-seen version, increments `version` on every accepted edit, increments `synthetic_data_terms_version` only when the wording changes, and writes a redacted `update_configuration` `ManagerAction` in the same transaction. Stale versions return 409 with the latest version, invalid values return 400, and a failed audit write rolls back and returns 503. Identical retries under one correlation key return the committed row when actor, target, reason, expected version and redacted state match, while changed input conflicts.
+
+**Reason:** Synthetic Data consent snapshots the wording and version shown at acceptance, so editing other shop terms or contacts must not relabel prior consent, while changing the wording must issue a new version for future consent. Committing the version, wording version and redacted audit entry together makes the configuration change atomic and idempotent through the existing correlation key instead of adding another retry store.
+
+**Rejected alternative:** increment `synthetic_data_terms_version` on every configuration edit, or store configuration retries in `MutationRetry`. Incrementing on unrelated edits would make unchanged consent wording appear revised, and `MutationRetry` is scoped to Customer mutations while Manager audit entries already carry the correlation key.
