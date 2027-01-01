@@ -19,9 +19,11 @@ from orders.models import (  # noqa: E402
     IntakeAnswer,
     IntakeDraft,
     Order,
+    TitleEditPrompt,
 )
 from outbox import clock  # noqa: E402
 from revisions.models import Revision, RevisionPrompt  # noqa: E402
+from wallet.models import WalletRedemptionPrompt  # noqa: E402
 
 FIRST_SEND_AT = datetime.datetime(2026, 9, 22, 8, 30, tzinfo=datetime.UTC)
 SUBMIT_AT = datetime.datetime(2026, 10, 1, 12, 0, tzinfo=datetime.UTC)
@@ -145,3 +147,176 @@ def test_returning_from_revision_prompt_routes_next_answer_to_new_intake(
         == "دانشگاه تهران"
     )
     assert draft.current_step == "degree"
+
+
+@pytest.mark.django_db
+def test_entering_another_workflow_clears_competing_prompts(
+    settings, tmp_path, monkeypatch
+):
+    settings.PRIVATE_DOCUMENT_ROOT = tmp_path / "private-documents"
+    monkeypatch.setattr(
+        "access.views.require_channel_membership", lambda _telegram_id: None
+    )
+    monkeypatch.setattr(clock, "now", lambda: SUBMIT_AT)
+    customer = make_customer(103202)
+    revision_order = make_delivered_order(
+        customer, "revision-competing-103202"
+    )
+    title_order = Order.objects.create(
+        customer=customer,
+        reference="title-competing-103202",
+        title="عنوان قبلی",
+        offering="thesis_proposal",
+        state="intake",
+        version=1,
+    )
+    factory = APIRequestFactory()
+
+    post_update(
+        factory,
+        customer.telegram_id,
+        {
+            "kind": "callback",
+            "text": f"revision:start:{revision_order.reference}",
+        },
+        "spec10-bug02-compete-revision",
+    )
+    assert RevisionPrompt.objects.filter(customer=customer).exists()
+
+    title_prompt = post_update(
+        factory,
+        customer.telegram_id,
+        {
+            "kind": "callback",
+            "text": f"edit_title:{title_order.reference}:1",
+        },
+        "spec10-bug02-compete-title",
+    )
+    assert title_prompt.status_code == 200, title_prompt.data
+    assert TitleEditPrompt.objects.filter(customer=customer).exists()
+    assert not RevisionPrompt.objects.filter(customer=customer).exists()
+
+    edited = post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "message", "text": "عنوان تازه"},
+        "spec10-bug02-compete-title-answer",
+    )
+    assert edited.status_code == 200, edited.data
+    title_order.refresh_from_db()
+    assert title_order.title == "عنوان تازه"
+    assert not Revision.objects.filter(order=revision_order).exists()
+
+    post_update(
+        factory,
+        customer.telegram_id,
+        {
+            "kind": "callback",
+            "text": f"edit_title:{title_order.reference}:2",
+        },
+        "spec10-bug02-compete-title-again",
+    )
+    assert TitleEditPrompt.objects.filter(customer=customer).exists()
+    wallet_prompt = post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "callback", "text": "wallet:redeem"},
+        "spec10-bug02-compete-wallet",
+    )
+    assert wallet_prompt.status_code == 200, wallet_prompt.data
+    assert WalletRedemptionPrompt.objects.filter(customer=customer).exists()
+    assert not TitleEditPrompt.objects.filter(customer=customer).exists()
+
+    revision_prompt = post_update(
+        factory,
+        customer.telegram_id,
+        {
+            "kind": "callback",
+            "text": f"revision:start:{revision_order.reference}",
+        },
+        "spec10-bug02-compete-revision-again",
+    )
+    assert revision_prompt.status_code == 200, revision_prompt.data
+    assert RevisionPrompt.objects.filter(customer=customer).exists()
+    assert not WalletRedemptionPrompt.objects.filter(
+        customer=customer
+    ).exists()
+
+    submitted = post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "message", "text": "متن اصلاحیه"},
+        "spec10-bug02-compete-revision-answer",
+    )
+    assert submitted.status_code == 200, submitted.data
+    assert submitted.data["view"] == "revision_submitted"
+    assert Revision.objects.filter(order=revision_order).count() == 1
+    title_order.refresh_from_db()
+    assert title_order.title == "عنوان تازه"
+
+
+@pytest.mark.django_db
+def test_replay_after_leaving_prompt_still_replays_without_consuming_intake(
+    settings, tmp_path, monkeypatch
+):
+    settings.PRIVATE_DOCUMENT_ROOT = tmp_path / "private-documents"
+    monkeypatch.setattr(
+        "access.views.require_channel_membership", lambda _telegram_id: None
+    )
+    monkeypatch.setattr(clock, "now", lambda: SUBMIT_AT)
+    customer = make_customer(103203)
+    order = make_delivered_order(customer, "revision-replay-103203")
+    factory = APIRequestFactory()
+
+    post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "callback", "text": f"revision:start:{order.reference}"},
+        "spec10-bug02-replay-prompt",
+    )
+    submitted = post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "message", "text": "اصلاحیه اصلی"},
+        "spec10-bug02-replay-submit",
+    )
+    assert submitted.status_code == 200, submitted.data
+    assert submitted.data["view"] == "revision_submitted"
+
+    post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "callback", "text": f"order:{order.reference}"},
+        "spec10-bug02-replay-order",
+    )
+    post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "callback", "text": "intake:start:thesis_proposal"},
+        "spec10-bug02-replay-intake",
+    )
+    draft = IntakeDraft.objects.get(customer=customer, status="active")
+
+    replay = post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "message", "text": "اصلاحیه اصلی"},
+        "spec10-bug02-replay-submit",
+    )
+    assert replay.status_code == 200, replay.data
+    assert replay.data["view"] == "revision_submitted"
+    assert replay.data["reference"] == submitted.data["reference"]
+    assert Revision.objects.filter(order=order).count() == 1
+    assert not IntakeAnswer.objects.filter(draft=draft).exists()
+
+    answer = post_update(
+        factory,
+        customer.telegram_id,
+        {"kind": "message", "text": "دانشگاه تهران"},
+        "spec10-bug02-replay-intake-answer",
+    )
+    assert answer.status_code == 200, answer.data
+    assert (
+        IntakeAnswer.objects.get(draft=draft, field="university").value
+        == "دانشگاه تهران"
+    )
