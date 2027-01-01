@@ -10,6 +10,12 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from unfold.admin import ModelAdmin
 
+from access.customers import (
+    CustomerProfileConflict,
+    CustomerProfileRetryConflict,
+    InvalidCustomerProfile,
+    update_customer_profile,
+)
 from access.models import Configuration, Customer
 from wallet.services import (
     AdjustmentConflict,
@@ -85,6 +91,11 @@ class CustomerAdmin(ModelAdmin):
     def get_urls(self):
         custom = [
             path(
+                "<path:object_id>/edit-profile/",
+                self.admin_site.admin_view(self.edit_profile_view),
+                name="access_customer_edit_profile",
+            ),
+            path(
                 "<path:object_id>/adjust-wallet/",
                 self.admin_site.admin_view(self.adjust_wallet_view),
                 name="access_customer_adjust_wallet",
@@ -103,10 +114,103 @@ class CustomerAdmin(ModelAdmin):
                     "admin:access_customer_adjust_wallet",
                     args=[obj.pk],
                 ),
+                "profile_edit_url": reverse(
+                    "admin:access_customer_edit_profile",
+                    args=[obj.pk],
+                ),
             }
         return super().render_change_form(
             request, context, add, change, form_url, obj
         )
+
+    def edit_profile_view(self, request, object_id):
+        customer = get_object_or_404(Customer, pk=object_id)
+        opts = self.opts
+        codename = get_permission_codename("change", opts)
+        if not request.user.has_perm(f"{opts.app_label}.{codename}"):
+            raise PermissionDenied
+        template = "admin/access/customer/edit_profile.html"
+        correlation_key = uuid.uuid4().hex
+        context = {
+            "title": "Edit Customer display name",
+            "customer": customer,
+            "values": {
+                "display_name": customer.display_name,
+                "expected_version": str(customer.version),
+                "correlation_key": correlation_key,
+                "reason": "",
+            },
+        }
+        if request.method == "POST":
+            values = {
+                "display_name": request.POST.get("display_name", ""),
+                "expected_version": request.POST.get("expected_version", ""),
+                "correlation_key": request.POST.get("correlation_key", ""),
+                "reason": request.POST.get("reason", ""),
+            }
+            context["values"] = values
+            try:
+                raw_version = values["expected_version"].strip()
+                if (
+                    not raw_version.isascii()
+                    or not raw_version.isdigit()
+                    or int(raw_version) < 1
+                ):
+                    raise InvalidCustomerProfile(
+                        "expected_version must be a positive whole number"
+                    )
+                key = values["correlation_key"].strip() or uuid.uuid4().hex
+                update_customer_profile(
+                    customer.pk,
+                    expected_version=int(raw_version),
+                    display_name=values["display_name"],
+                    actor=request.user,
+                    correlation_key=key,
+                    reason=values["reason"],
+                )
+            except InvalidCustomerProfile as exc:
+                context["error"] = str(exc)
+                return render(request, template, context, status=400)
+            except CustomerProfileConflict as exc:
+                latest = exc.customer
+                context["customer"] = latest
+                context["values"] = {
+                    **values,
+                    "display_name": latest.display_name,
+                    "expected_version": str(latest.version),
+                }
+                context["error"] = (
+                    "Customer changed since it was last read. "
+                    f"Latest version is {latest.version}."
+                )
+                return render(request, template, context, status=409)
+            except CustomerProfileRetryConflict:
+                customer.refresh_from_db()
+                context["customer"] = customer
+                context["values"] = {
+                    **values,
+                    "display_name": customer.display_name,
+                    "expected_version": str(customer.version),
+                }
+                context["error"] = (
+                    "Correlation key belongs to a different profile change."
+                )
+                return render(request, template, context, status=409)
+            except DatabaseError:
+                logger.error(
+                    "manager_action_failed operation=update_customer_profile "
+                    "reason=database_error"
+                )
+                context["error"] = (
+                    "The profile could not be saved with its audit entry. "
+                    "Retry the same change."
+                )
+                return render(request, template, context, status=503)
+            messages.success(request, "Customer profile updated.")
+            return redirect(
+                reverse("admin:access_customer_change", args=[object_id])
+            )
+        return render(request, template, context)
 
     def adjust_wallet_view(self, request, object_id):
         customer = get_object_or_404(Customer, pk=object_id)

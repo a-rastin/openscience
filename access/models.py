@@ -12,6 +12,7 @@ DEFAULT_SYNTHETIC_DATA_TERMS = (
 class Customer(models.Model):
     telegram_id = models.BigIntegerField(unique=True)
     display_name = models.CharField(max_length=255, blank=True)
+    version = models.PositiveIntegerField(default=1, db_default=1)
     created_at = models.DateTimeField(auto_now_add=True)
     wallet_version = models.PositiveIntegerField(default=0)
     first_deposit_settled_at = models.DateTimeField(null=True, blank=True)

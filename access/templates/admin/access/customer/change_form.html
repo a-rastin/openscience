@@ -3,6 +3,14 @@
 {% block after_related_objects %}
 {{ block.super }}
 <fieldset class="module aligned">
+  <h2>Profile</h2>
+  <div class="form-row">
+    <div>
+      <a href="{{ profile_edit_url }}">Edit display name</a>
+    </div>
+  </div>
+</fieldset>
+<fieldset class="module aligned">
   <h2>Wallet</h2>
   <div class="form-row">
     <div>Available: {{ wallet_balance.available }} Stars</div>
