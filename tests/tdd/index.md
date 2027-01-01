@@ -352,3 +352,4 @@
 | `spec10-ticket01-test03` | Revision denies foreign Customers lapsed or uncertain membership and Orders without a confirmed original send |
 | `spec10-ticket01-test04` | Revision adds one Solar Hijri month at the Tehran wall time and keeps redelivery from moving the cutoff |
 | `spec10-ticket01-test05` | Revision charges the offering fee for late or previously claimed requests while leaving Orders and Quotes intact |
+| `spec10-ticket01-test06` | Racing revision submissions commits one open request and at most one free claim while replay is idempotent and changed input conflicts |
