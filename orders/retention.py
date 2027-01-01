@@ -667,6 +667,16 @@ def _register_deletion_locked(
             "cleanup_targets": deletion.cleanup_tasks.count(),
         },
     )
+    client = getattr(settings, "BACKUP_CLIENT_DIRECTORY", "")
+    if client:
+        from deploy.backup import INVALID_SET, publish_deletion
+        from orders.recovery import export_deletion_record
+
+        # Persist authorized deletion intent before committing or removing bytes.
+        try:
+            publish_deletion(export_deletion_record(deletion), Path(client))
+        except INVALID_SET:
+            raise RetentionConflict("deletion_evidence_unavailable") from None
     return deletion, True
 
 

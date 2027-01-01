@@ -108,30 +108,27 @@ def _restore_unresolved_channel_copy(deletion, document, copy):
     )
 
 
+def export_deletion_record(deletion):
+    document = deletion.file_reference
+    return {
+        "order_reference": document.order.reference,
+        "file_reference": document.reference,
+        "purpose": document.purpose,
+        "version": document.version,
+        "deleted_at": deletion.deleted_at.isoformat(),
+        "deleted_by_id": deletion.deleted_by_id,
+        "reason": deletion.reason,
+        "channel_copies": _channel_copies_for(deletion, document),
+    }
+
+
 def export_deletion_records():
-    records = []
     deletions = (
-        DocumentDeletion.objects.select_related(
-            "file_reference__order", "deleted_by"
-        )
+        DocumentDeletion.objects.select_related("file_reference__order")
         .prefetch_related("cleanup_tasks")
         .order_by("id")
     )
-    for deletion in deletions:
-        document = deletion.file_reference
-        records.append(
-            {
-                "order_reference": document.order.reference,
-                "file_reference": document.reference,
-                "purpose": document.purpose,
-                "version": document.version,
-                "deleted_at": deletion.deleted_at.isoformat(),
-                "deleted_by_id": deletion.deleted_by_id,
-                "reason": deletion.reason,
-                "channel_copies": _channel_copies_for(deletion, document),
-            }
-        )
-    return records
+    return [export_deletion_record(deletion) for deletion in deletions]
 
 
 def _private_bytes_present(document):

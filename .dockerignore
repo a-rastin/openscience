@@ -15,3 +15,4 @@ compose.yaml
 Caddyfile
 DEPLOYMENT.md
 changelog.md
+!deploy/backup.py

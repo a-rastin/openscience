@@ -1,6 +1,7 @@
 """Capture and verify encrypted recovery points without starting the application."""
 
 import argparse
+from contextlib import contextmanager
 from datetime import datetime, timezone
 import fcntl
 import hashlib
@@ -158,7 +159,16 @@ INVALID_SET = (BackupError, OSError, subprocess.SubprocessError, zipfile.BadZipF
                ValueError, KeyError, TypeError, AttributeError, RuntimeError)
 
 
-def receive(store, keyring, source):
+def sync_directory(path):
+    descriptor = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+@contextmanager
+def staged_upload(store, source):
     store.mkdir(mode=0o700, parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".incoming-", dir=store) as staging:
         pending = Path(staging) / "upload.gpg"
@@ -166,15 +176,55 @@ def receive(store, keyring, source):
             shutil.copyfileobj(source, stream)
             stream.flush()
             os.fsync(stream.fileno())
+        yield pending
+
+
+def receive(store, keyring, source):
+    with staged_upload(store, source) as pending:
         cutoff = verify(pending, keyring)
-        name = f"{cutoff:%Y%m%dT%H%M%S%fZ}-{Path(staging).name.removeprefix('.incoming-')}.zip.gpg"
+        upload_id = pending.parent.name.removeprefix(".incoming-")
+        name = f"{cutoff:%Y%m%dT%H%M%S%fZ}-{upload_id}.zip.gpg"
         os.rename(pending, store / name)
-        directory = os.open(store, os.O_RDONLY | os.O_DIRECTORY)
-        try:
-            os.fsync(directory)
-        finally:
-            os.close(directory)
+        sync_directory(store)
     print(json.dumps({"cutoff": cutoff.isoformat(), "state": "verified"}))
+
+
+def read_deletion(path, keyring):
+    with tempfile.TemporaryFile() as plaintext:
+        decrypt(path, plaintext, keyring)
+        plaintext.seek(0)
+        evidence = json.load(plaintext)
+    if (
+        not all(isinstance(evidence[field], str) and evidence[field] for field in ("file_reference", "order_reference"))
+        or not isinstance(evidence["channel_copies"], list)
+    ):
+        raise BackupError("incomplete deletion evidence")
+    parse_time(evidence["deleted_at"])
+    return evidence
+
+
+def receive_deletion(store, keyring, source):
+    journal = store / "deletions"
+    with staged_upload(journal, source) as pending:
+        evidence = read_deletion(pending, keyring)
+        digest = hashlib.sha256(json.dumps(evidence, sort_keys=True).encode()).hexdigest()
+        os.replace(pending, journal / f"{digest}.json.gpg")
+        sync_directory(journal)
+        sync_directory(store)
+    print(json.dumps({"state": "verified"}))
+
+
+def publish_deletion(evidence, client):
+    with tempfile.TemporaryFile() as plaintext:
+        plaintext.write(json.dumps(evidence).encode())
+        plaintext.seek(0)
+        send(plaintext, client, "receive-deletion", timeout=15)
+
+
+def retrieve_deletions(store, keyring):
+    journal = store / "deletions"
+    records = [read_deletion(path, keyring) for path in sorted(journal.iterdir()) if path.name.endswith(".json.gpg")]
+    print(json.dumps(records))
 
 
 def status(store, keyring, now):
@@ -203,6 +253,9 @@ def main():
     parser.add_argument("--keyring", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("receive")
+    commands.add_parser("receive-deletion")
+    commands.add_parser("deletions")
+    commands.add_parser("ssh-receive")
     commands.add_parser("status").add_argument("--now", type=parse_time)
     capture_command = commands.add_parser("capture")
     capture_command.add_argument("--env-file", type=Path, required=True)
@@ -218,11 +271,21 @@ def main():
         return 0
     if args.store is None or args.keyring is None:
         parser.error("--store and --keyring are required on the recovery host")
+    command = args.command
+    if command == "ssh-receive":
+        command = os.environ.get("SSH_ORIGINAL_COMMAND")
+        if command not in {"receive", "receive-deletion"}:
+            parser.error("unsupported transfer command")
     try:
-        if args.command == "receive":
+        if command == "status":
+            return status(args.store, args.keyring, args.now or datetime.now(timezone.utc))
+        if command == "receive":
             receive(args.store, args.keyring, sys.stdin.buffer)
-            return 0
-        return status(args.store, args.keyring, args.now or datetime.now(timezone.utc))
+        elif command == "receive-deletion":
+            receive_deletion(args.store, args.keyring, sys.stdin.buffer)
+        else:
+            retrieve_deletions(args.store, args.keyring)
+        return 0
     except INVALID_SET:
         print("Recovery point rejected", file=sys.stderr)
         return 1

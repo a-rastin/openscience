@@ -1,0 +1,11 @@
+services:
+  django:
+    environment:
+      BACKUP_CLIENT_DIRECTORY: /etc/openscience/backup-client
+    volumes:
+      - type: bind
+        source: /etc/openscience/backup-client
+        target: /etc/openscience/backup-client
+        read_only: true
+        bind:
+          create_host_path: false

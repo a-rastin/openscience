@@ -37,6 +37,7 @@ PRIVATE_DOCUMENT_ROOT = Path(
         "PRIVATE_DOCUMENT_ROOT", Path.home() / ".local/share/openscience/private-documents"
     )
 ).resolve()
+BACKUP_CLIENT_DIRECTORY = os.environ.get("BACKUP_CLIENT_DIRECTORY", "")
 PRIVATE_DOCUMENT_QUARANTINE_ROOT = os.environ.get(
     "PRIVATE_DOCUMENT_QUARANTINE_ROOT", ""
 )
