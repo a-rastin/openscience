@@ -5,6 +5,7 @@ import { runOutbox } from "../harness/outbox";
 import {
   approveReportCheckout,
   dateReportReceipts,
+  deleteReportRefundWork,
   externalStarsRange,
   reportCustomer,
   reportDepositOrder,
@@ -21,6 +22,8 @@ test("External refunds reduce net Stars once in the Tehran range where they comp
   const receivedAt = "2025-05-22T12:00:00Z";
   const completedAt = "2025-05-22T20:30:00Z";
   const orderReference = "report-order-111004";
+  const effectKey = `refund:${orderReference}:v2`;
+  const correlationKey = "refund-report-decline";
 
   async function expectNet(start: string, end: string, expected: number) {
     const page = await fetchAdminPage(state, externalStarsRange(start, end), session);
@@ -46,13 +49,13 @@ test("External refunds reduce net Stars once in the Tehran range where they comp
     const declinePage = await fetchAdminPage(state, declinePath, session);
     const declined = await postAdminForm(state, declinePath, session, declinePage, {
       expected_version: "1",
-      correlation_key: "refund-report-decline",
+      correlation_key: correlationKey,
       reason: "Declined after review",
     });
     expect(declined.status, declined.html.slice(0, 500)).toBe(302);
     const { rows: [work] } = await client.query<{ id: string; status: string }>(
       "SELECT id, status FROM outbox_outboxwork WHERE effect_key = $1",
-      [`refund:${orderReference}:v2`],
+      [effectKey],
     );
     expect(work.status).toBe("pending");
     await expectNet(receiptDate, refundDate, 425);
@@ -84,6 +87,11 @@ test("External refunds reduce net Stars once in the Tehran range where they comp
     await expectNet(refundDate, refundDate, -325);
     await expectNet(receiptDate, refundDate, 100);
   } finally {
-    await client.end();
+    try {
+      await deleteReportRefundWork(client, effectKey);
+      await client.query("DELETE FROM audit_manageraction WHERE correlation_key = $1", [correlationKey]);
+    } finally {
+      await client.end();
+    }
   }
 }, 30_000);

@@ -109,3 +109,12 @@ export async function dateReportReceipts(client: pg.Client, customer: string, re
     [customer, receivedAt],
   );
 }
+
+export async function deleteReportRefundWork(client: pg.Client, effectKey: string) {
+  await client.query(
+    `DELETE FROM outbox_refundportion
+     WHERE work_id = (SELECT id FROM outbox_outboxwork WHERE effect_key = $1)`,
+    [effectKey],
+  );
+  await client.query("DELETE FROM outbox_outboxwork WHERE effect_key = $1", [effectKey]);
+}

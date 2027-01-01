@@ -2,6 +2,7 @@ import pg from "pg";
 import { expect, test } from "vitest";
 import { createManagerSession, fetchAdminPage, postAdminForm } from "../harness/admin";
 import {
+  deleteReportRefundWork,
   externalStarsPath,
   externalStarsRange,
   reportCustomer,
@@ -15,6 +16,7 @@ test("Dashboard Stars totals reconcile to linked read-only receipts and refund p
   const client = new pg.Client({ ...state.database, database: state.database.name });
   const path = externalStarsRange("1404/04/01");
   const instant = "2025-06-22T12:00:00Z";
+  const effectKey = "trace-report-refund";
   await client.connect();
   try {
     const customer = await reportCustomer(client, 111005);
@@ -25,7 +27,7 @@ test("Dashboard Stars totals reconcile to linked read-only receipts and refund p
          INSERT INTO outbox_outboxwork
            (work_type, status, effect_key, target_version, payload, attempt_count,
             verification_attempt_count, next_retry_at, failure_reason, created_at)
-         VALUES ('refund', 'pending', 'trace-report-refund', 1, '{}', 1, 0, $2, '', $2)
+         VALUES ('refund', 'pending', $3, 1, '{}', 1, 0, $2, '', $2)
          RETURNING id
        )
        INSERT INTO outbox_refundportion
@@ -34,7 +36,7 @@ test("Dashboard Stars totals reconcile to linked read-only receipts and refund p
        SELECT id, 'trace-refund-portion', 'completed', $1, 325, 'trace-deposit',
            '{"state":"succeeded"}', $2
        FROM work RETURNING id`,
-      [deposit, instant],
+      [deposit, instant, effectKey],
     );
     const home = await fetchAdminPage(state, "/admin/", session);
     expect(home.status).toBe(200);
@@ -81,6 +83,10 @@ test("Dashboard Stars totals reconcile to linked read-only receipts and refund p
     const forgedGet = await fetchAdminPage(state, `${path}&net_stars=9000`, session);
     expect(forgedGet.html.match(/<dd id="net-stars">(-?\d+)<\/dd>/)?.[1]).toBe("100");
   } finally {
-    await client.end();
+    try {
+      await deleteReportRefundWork(client, effectKey);
+    } finally {
+      await client.end();
+    }
   }
 }, 30_000);
