@@ -413,3 +413,4 @@
 | `spec11-ticket08-test01` | A retry request for an already completed notice is rejected without changing the notice or recording recovery |
 | `spec11-ticket08-test02` | Notification attempt history shows the intended recipient, attempt times, outcomes and safe failure details without exposing message contents or tokens |
 | `spec11-ticket08-test03` | Notification failure respects retry delay, exhaustion is visible and manual retry retains failure and success outcomes without changing policy |
+| `spec11-ticket08-test04` | Concurrent retry requests and worker restart produce a single successful send and no send after recorded completion |
