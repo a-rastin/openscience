@@ -2,6 +2,7 @@ from dataclasses import dataclass
 
 from django.db import IntegrityError, transaction
 
+from access.conversation import clear_conversation_prompts
 from access.models import Customer, MutationRetry
 from outbox import clock
 from wallet.models import (
@@ -142,7 +143,9 @@ def redeem_production_code(customer, code, *, idempotency_key):
 
 
 def begin_wallet_redemption(customer):
-    WalletRedemptionPrompt.objects.update_or_create(customer=customer)
+    with transaction.atomic():
+        clear_conversation_prompts(customer)
+        WalletRedemptionPrompt.objects.update_or_create(customer=customer)
     return dict(WALLET_PROMPT_VIEW)
 
 
@@ -163,7 +166,7 @@ def _wallet_redemption_response(customer, code, outcome):
         "message": outcome.message,
     }
     if outcome.status == "confirmed":
-        clear_wallet_redemption_prompt(customer)
+        clear_conversation_prompts(customer)
         view = wallet_view(customer)
         if outcome.message:
             view["message"] = f"{outcome.message}\n\n{view['message']}"

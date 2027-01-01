@@ -12,6 +12,7 @@ from aiogram.types import (
 )
 
 from bot.backend import Backend
+from outbox.telegram import split_telegram_message
 
 PRE_CHECKOUT_TIMEOUT = 9.0
 PRE_CHECKOUT_OUTCOME_TIMEOUT = 2.0
@@ -29,6 +30,20 @@ async def _deliver(action) -> None:
         await action()
     except Exception as exc:
         raise DeliveryError(exc, action) from exc
+
+
+def _chunked_sender(send_answer, text, markup):
+    chunks = split_telegram_message(text)
+    index = 0
+
+    async def send() -> None:
+        nonlocal index
+        while index < len(chunks):
+            chunk_markup = markup if index == len(chunks) - 1 else None
+            await send_answer(chunks[index], chunk_markup)
+            index += 1
+
+    return send
 
 
 PRIVATE_CHAT_PROMPT = (
@@ -432,7 +447,13 @@ async def handle_message(
         return acknowledgement
     text, markup = _render(acknowledgement)
     await _deliver(
-        lambda: message.answer(text, reply_markup=markup)
+        _chunked_sender(
+            lambda chunk, chunk_markup: message.answer(
+                chunk, reply_markup=chunk_markup
+            ),
+            text,
+            markup,
+        )
     )
     if isinstance(acknowledgement, dict) and "invoice" in acknowledgement:
         await _deliver(
@@ -466,13 +487,20 @@ async def handle_callback(
     text, markup = _render(acknowledgement)
     if callback.message is not None:
         answered = False
+        send_chunks = _chunked_sender(
+            lambda chunk, chunk_markup: callback.message.answer(
+                chunk, reply_markup=chunk_markup
+            ),
+            text,
+            markup,
+        )
 
         async def deliver() -> None:
             nonlocal answered
             if not answered:
                 await callback.answer()
                 answered = True
-            await callback.message.answer(text, reply_markup=markup)
+            await send_chunks()
             if isinstance(acknowledgement, dict) and "invoice" in acknowledgement:
                 await _send_invoice(
                     callback.message, acknowledgement["invoice"]
@@ -480,7 +508,7 @@ async def handle_callback(
 
         await _deliver(deliver)
     else:
-        await _deliver(lambda: callback.answer(text))
+        await _deliver(lambda: callback.answer(text[:200]))
     return acknowledgement
 
 

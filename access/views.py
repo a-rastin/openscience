@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
+from access.conversation import clear_conversation_prompts
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
 from access.membership import (
@@ -62,7 +63,6 @@ from revisions import services as revisions
 from wallet.redemptions import (
     WalletRetryConflict,
     begin_wallet_redemption,
-    clear_wallet_redemption_prompt,
     has_wallet_redemption_prompt,
     redeem_wallet_code,
 )
@@ -180,7 +180,10 @@ def _order_history_response(customer, cursor):
                 f"\nکد اصلاحیه: {open_revision.reference}"
             )
             if open_revision.request_text:
-                entry += f"\nدرخواست: {open_revision.request_text}"
+                entry += (
+                    "\nدرخواست: "
+                    f"{revisions.revision_text_preview(open_revision.request_text)}"
+                )
             elif open_revision.document_reference:
                 entry += "\nدرخواست: فایل Word"
             if open_revision.status == "confirmed":
@@ -213,6 +216,13 @@ def _order_history_response(customer, cursor):
                 "action": f"order:{order.reference}",
             }
         )
+        if open_revision is not None and open_revision.request_text:
+            buttons.append(
+                {
+                    "text": "مشاهده متن کامل درخواست",
+                    "action": f"revision:view:{open_revision.reference}",
+                }
+            )
         if open_revision is not None and open_revision.status in {
             "awaiting_fee",
             "awaiting_confirmation",
@@ -222,6 +232,7 @@ def _order_history_response(customer, cursor):
                     "text": "ویرایش درخواست اصلاحیه",
                     "action": (
                         f"revision:amend:{order.reference}:"
+                        f"{open_revision.reference}:"
                         f"{open_revision.version}"
                     ),
                 }
@@ -274,13 +285,12 @@ def _menu_response():
 
 
 def view_response(destination, customer, cursor=None):
+    clear_conversation_prompts(customer)
     if destination == "order_history":
         return _order_history_response(customer, cursor)
     if destination == "prices":
         return Response(prices_view())
     if destination == "wallet":
-        clear_wallet_redemption_prompt(customer)
-        payments.clear_wallet_top_up_prompt(customer)
         return Response(wallet_view(customer))
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
@@ -737,6 +747,7 @@ def _revision_content_from(data):
 
 
 def _revision_callback(customer, action, referenced, data):
+    revision_reference = None
     if action == "request_revision":
         mode = "start"
         order_reference = referenced
@@ -746,8 +757,8 @@ def _revision_callback(customer, action, referenced, data):
             mode = "start"
             order_reference = referenced
         elif mode == "amend":
-            order_reference, version_separator, version_text = remainder.rpartition(
-                ":"
+            version_prefix, version_separator, version_text = (
+                remainder.rpartition(":")
             )
             if (
                 not version_separator
@@ -757,6 +768,14 @@ def _revision_callback(customer, action, referenced, data):
             ):
                 raise OrderNotFound()
             expected_version = int(version_text)
+            order_reference, revision_separator, revision_reference = (
+                version_prefix.rpartition(":")
+            )
+            if not revision_separator:
+                order_reference = version_prefix
+                revision_reference = None
+            elif not order_reference or not revision_reference:
+                raise OrderNotFound()
         elif mode in {
             "start",
             "request",
@@ -766,9 +785,17 @@ def _revision_callback(customer, action, referenced, data):
             "submit",
         }:
             order_reference = remainder
+        elif mode == "view":
+            pass
         else:
             mode = "start"
             order_reference = referenced
+    if mode == "view":
+        if not remainder:
+            raise OrderNotFound()
+        return _revision_response(
+            lambda: revisions.revision_content_view(customer, remainder)
+        )
     if mode == "amend":
         content = _revision_content_from(data)
         retry_key = _require_retry_key(data)
@@ -788,6 +815,7 @@ def _revision_callback(customer, action, referenced, data):
                     customer,
                     order_reference,
                     expected_version,
+                    revision_reference=revision_reference,
                     text=content["text"],
                     file_reference=content["file_reference"],
                     telegram_document=content["telegram_document"],
@@ -796,7 +824,10 @@ def _revision_callback(customer, action, referenced, data):
             )
         return _revision_response(
             lambda: revisions.begin_revision_prompt(
-                customer, order_reference, expected_version
+                customer,
+                order_reference,
+                expected_version,
+                revision_reference=revision_reference,
             )
         )
     if mode == "submit" or any(
@@ -846,6 +877,7 @@ def _dispatch_update(data, sender_id, customer):
     if kind == "callback":
         text = data.get("text", "")
         if text == "return_to_main_menu":
+            clear_conversation_prompts(customer)
             return _menu_response()
         action, separator, referenced = text.partition(":")
         if separator:
@@ -853,7 +885,6 @@ def _dispatch_update(data, sender_id, customer):
                 return _intake_action(customer, referenced, data)
             if action == "wallet":
                 if referenced == "redeem":
-                    payments.clear_wallet_top_up_prompt(customer)
                     return Response(begin_wallet_redemption(customer))
                 if referenced == "top_up":
                     return Response(payments.begin_wallet_top_up(customer))
@@ -866,6 +897,7 @@ def _dispatch_update(data, sender_id, customer):
             if action in {"revision", "request_revision", "revision_request"}:
                 return _revision_callback(customer, action, referenced, data)
             if action == "view":
+                clear_conversation_prompts(customer)
                 if referenced == "invitations":
                     return Response(referrals.personal_invitations(customer))
                 if referenced == "statistics":
@@ -956,6 +988,7 @@ def _dispatch_update(data, sender_id, customer):
                 detail = order_detail(customer, referenced)
                 if detail is None:
                     raise OrderNotFound()
+                clear_conversation_prompts(customer)
                 return Response(detail)
             if action == "price_offer":
                 try:
@@ -1302,6 +1335,7 @@ def _dispatch_update(data, sender_id, customer):
             token = text[len("/start "):].strip() if text.startswith("/start ") else ""
             if token:
                 referrals.attribute_invitation(token, customer)
+            clear_conversation_prompts(customer)
             return _menu_response()
         if telegram_document is None and text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)

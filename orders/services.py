@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, transaction
 
+from access.conversation import clear_conversation_prompts
 from access.models import MutationRetry
 from audit.models import ManagerAction
 from orders.intake import intake_missing_step, intake_view
@@ -197,6 +198,7 @@ def order_detail(customer, reference):
         else:
             lines.append("بازپرداخت: در انتظار")
     from revisions.models import OPEN_REVISION_STATUSES, Revision
+    from revisions.services import revision_text_preview
 
     open_revision = (
         Revision.objects.filter(order=order, status__in=OPEN_REVISION_STATUSES)
@@ -215,7 +217,9 @@ def order_detail(customer, reference):
             f"کد اصلاحیه: {open_revision.reference}"
         )
         if open_revision.request_text:
-            lines.append(f"درخواست: {open_revision.request_text}")
+            lines.append(
+                f"درخواست: {revision_text_preview(open_revision.request_text)}"
+            )
         elif open_revision.document_reference:
             lines.append("درخواست: فایل Word")
     detail = {
@@ -264,6 +268,13 @@ def order_detail(customer, reference):
                 }
             )
     if open_revision is not None:
+        if open_revision.request_text:
+            buttons.append(
+                {
+                    "text": "مشاهده متن کامل درخواست",
+                    "action": f"revision:view:{open_revision.reference}",
+                }
+            )
         if open_revision.status in {
             "awaiting_fee",
             "awaiting_confirmation",
@@ -273,6 +284,7 @@ def order_detail(customer, reference):
                     "text": "ویرایش درخواست اصلاحیه",
                     "action": (
                         f"revision:amend:{order.reference}:"
+                        f"{open_revision.reference}:"
                         f"{open_revision.version}"
                     ),
                 }
@@ -348,6 +360,7 @@ def begin_title_edit_prompt(customer, reference, version):
             raise TitleEditLocked(order)
         if order.version != version:
             raise TitleEditConflict(order)
+        clear_conversation_prompts(customer)
         TitleEditPrompt.objects.update_or_create(
             customer=customer,
             defaults={"order": order, "version": version},
@@ -453,7 +466,7 @@ def edit_order_title(
                 result_status=200,
                 pending_work_ids=pending_work_ids,
             )
-            TitleEditPrompt.objects.filter(customer=customer).delete()
+            clear_conversation_prompts(customer)
             return result
     except IntegrityError:
         existing = MutationRetry.objects.filter(

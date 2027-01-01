@@ -6,6 +6,7 @@ from datetime import timedelta
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
+from access.conversation import clear_conversation_prompts
 from access.models import Customer
 from orders.models import (
     DELIVERY_ARCHIVE_PURPOSES,
@@ -69,7 +70,9 @@ def parse_top_up_amount(value):
 
 
 def begin_wallet_top_up(customer):
-    WalletTopUpPrompt.objects.update_or_create(customer=customer)
+    with transaction.atomic():
+        clear_conversation_prompts(customer)
+        WalletTopUpPrompt.objects.update_or_create(customer=customer)
     return {
         "view": "wallet_top_up",
         "message": "مبلغ شارژ کیف پول را به استار کامل وارد کنید",

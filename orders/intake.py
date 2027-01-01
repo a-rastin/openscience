@@ -4,6 +4,7 @@ import secrets
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from access.conversation import clear_conversation_prompts
 from access.models import (
     DEFAULT_SYNTHETIC_DATA_TERMS,
     Configuration,
@@ -338,6 +339,7 @@ def start_intake(customer, offering_key, *, retry_key):
         offering = Offering.objects.filter(key=offering_key).first()
         if offering is None or offering_key not in OFFERING_STEPS:
             raise InvalidOffering()
+        clear_conversation_prompts(customer)
         active = (
             IntakeDraft.objects.select_for_update()
             .filter(customer=customer, status="active")
@@ -388,6 +390,7 @@ def resume_intake(customer, reference):
     )
     if draft is None or draft.status == "discarded":
         raise IntakeNotFound()
+    clear_conversation_prompts(customer)
     if draft.status == "active":
         return intake_view(draft)
     if draft.status != "completed":
@@ -710,6 +713,7 @@ def answer_intake(
                 )
             except ValueError:
                 raise InvalidAnswer(intake_view(draft)) from None
+            clear_conversation_prompts(customer)
             redemption_outcome = None
             if step == "discount_code":
                 stored = draft.discount_redemption
@@ -899,6 +903,7 @@ def discard_intake(customer, reference, version, *, retry_key):
                 if draft.status == "active":
                     raise IntakeStale(intake_view(draft))
                 raise IntakeStale({"draft": {"reference": draft.reference}})
+            clear_conversation_prompts(customer)
             draft.status = "discarded"
             draft.discarded_at = timezone.now()
             draft.version += 1
