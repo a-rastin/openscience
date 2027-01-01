@@ -1,0 +1,27 @@
+# Spec-11 / Ticket-02: Enforce Manager audit history
+
+[Ticket-02](../tickets/spec-11/ticket-02.md) · [Spec-11](../specs/spec-11.md)
+
+**Status:** implemented
+
+## What changed
+
+- Manager dashboard price edits, Order decisions and recovery actions now accept an applicable reason and correlation key, trace the session Manager, timestamp, target, operation, reason and redacted before/after values through `ManagerAction`, match identical retries including actor and reason to commit once, and reject changed input under the same key while returning the latest state. A failed audit write rolls back the mutation and version change, returns HTTP 503 with a safe retry message, and logs only the operation and failure class, so a successful retry commits the change and audit entry together. (`catalog/services.py`, `catalog/admin.py`, `orders/services.py`, `orders/documents.py`, `orders/delivery.py`, `orders/retention.py`, `revisions/services.py`, `wallet/services.py`, `access/admin.py`, `access/dashboard.py`, `orders/templates/admin/`, `revisions/templates/admin/`)
+- `audit/redaction.py` centralizes redaction of sensitive keys and suffixes, email addresses, Telegram tokens, bearer headers, assignments and secret words, reason normalization, and whitelisted channel captions. `ManagerAction` redacts `before`, `after` and `reason` on persistence, the Unfold audit history re-redacts displayed values, action failure logs omit exception text, and staff-channel mirror captions retain only a safe version and whitelisted purpose while keeping safe identifiers such as correlation keys and target references traceable. (`audit/redaction.py`, `audit/models.py`, `audit/admin.py`, `access/admin.py`, `access/dashboard.py`, `catalog/admin.py`, `wallet/admin.py`, `revisions/admin.py`, `outbox/worker.py`)
+- `ManagerAction` model and queryset guards reject direct updates, deletes and bulk mutations. Unfold registrations for audit, financial, recovery and lifecycle records disable bulk actions and direct add, change or delete where records are read-only; Customer records deny direct changes, Discount Codes deny deletion, missing or overlong retention deletion correlation keys are denied, and forged `manager_id` or actor fields cannot override the authenticated session Manager while authorized business actions remain available. (`audit/models.py`, `audit/admin.py`, `access/admin.py`, `orders/admin.py`, `revisions/admin.py`, `wallet/admin.py`, `payments/admin.py`, `outbox/admin.py`)
+
+## Test evidence
+
+The four ticket-02 scenarios cover failed rate audit rollback and identical retry, correlation-key tracing of a price edit, Order decision and recovery action with single-commit retries, redaction of audit details, error logs and private channel captions, and blocked direct, bulk and forged edits to audit, financial and lifecycle records. Targeted Django pytest passed (4 tests); the full pytest suite reported 224 passed and the same 4 pre-existing failures: the three `tests/tdd/spec02-ticket06-test07.py` outbox cases and the `tests/tdd/spec04-ticket08-test05.py` Windows cp1252 failure. Django found no migration drift. The PostgreSQL Vitest scenarios (`spec11-ticket02-test01.test.ts`, `spec11-ticket02-test02.test.ts`, `spec11-ticket02-test04.test.ts`) could not run locally because Docker is unavailable in this environment.
+
+| Scenario | Verified behavior | Test -> implementation |
+| --- | --- | --- |
+| [`spec11-ticket02-test01.test.ts`](../../tests/tdd/spec11-ticket02-test01.test.ts), [`spec11-ticket02-test01.py`](../../tests/tdd/spec11-ticket02-test01.py) | A forced audit write failure rolls back the dashboard rate change and version without a committed audit entry; retrying the same change commits the rate edit and audit entry together. | `8686b84` -> `b727eca` |
+| [`spec11-ticket02-test02.test.ts`](../../tests/tdd/spec11-ticket02-test02.test.ts), [`spec11-ticket02-test02.py`](../../tests/tdd/spec11-ticket02-test02.py) | Price edits, Order decisions and recovery actions are found by correlation key with session actor, timestamp, target, operation, applicable reason and redacted before/after values, and identical retries record one committed change. | `334e506` -> `11ccbc9` |
+| [`spec11-ticket02-test03.py`](../../tests/tdd/spec11-ticket02-test03.py) | Distinctive names, research text, email addresses, tokens and payment payloads stay out of audit details, error logs and private channel captions while safe identifiers remain traceable. | `21f3df2` -> `586bec6` |
+| [`spec11-ticket02-test04.test.ts`](../../tests/tdd/spec11-ticket02-test04.test.ts), [`spec11-ticket02-test04.py`](../../tests/tdd/spec11-ticket02-test04.py) | Direct, bulk and forged edits to audit, financial and lifecycle records are blocked without changes, while authorized business actions commit and record the session Manager. | `a40d29e`, `074960d` -> `074960d`, `1b73f20` |
+
+- `python -m pytest -q tests/tdd/spec11-ticket02-test01.py tests/tdd/spec11-ticket02-test02.py tests/tdd/spec11-ticket02-test03.py tests/tdd/spec11-ticket02-test04.py` passed (4 tests).
+- `python -m pytest -q` reported 224 passed and 4 pre-existing failures: three `tests/tdd/spec02-ticket06-test07.py` outbox cases and the Windows cp1252 failure in `tests/tdd/spec04-ticket08-test05.py`.
+- `python manage.py makemigrations --check --dry-run --settings=openscience.test_settings` found no changes.
+- The PostgreSQL Vitest scenarios could not run locally because Docker is unavailable in this environment.
