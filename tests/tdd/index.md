@@ -407,3 +407,4 @@
 | `spec11-ticket06-test04` | Adjustment retries commit once, changed input conflicts, stale edits show latest balance and racing debits never overspend |
 | `spec11-ticket07-test01` | Forged attempts to disable readiness or remove its required Customer recipient are rejected |
 | `spec11-ticket07-test02` | Saving a Persian notification policy displays RTL text and Tehran schedule and schedules only intended recipients |
+| `spec11-ticket07-test03` | Disabling optional notifications suppresses optional sends while an Order readiness notice remains queued for its owner |
