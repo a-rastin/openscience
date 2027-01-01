@@ -245,4 +245,13 @@ class UpdatePoller:
                 await asyncio.sleep(delay)
                 continue
             poll_attempt = 0
+            report_poll = getattr(self.backend, "report_poll", None)
+            if report_poll is not None:
+                try:
+                    await report_poll(update_count=len(updates))
+                except Exception as exc:
+                    logger.warning(
+                        "poller_heartbeat_failed error_type=%s",
+                        type(exc).__name__,
+                    )
             await asyncio.sleep(self.idle_delay)

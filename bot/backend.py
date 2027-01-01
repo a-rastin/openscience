@@ -89,6 +89,16 @@ class HttpBackend:
                     )
                 return payload
 
+    async def report_poll(self, *, update_count: int = 0) -> dict:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{self._base_url}/private/v1/poller-heartbeat/",
+                headers={"Authorization": f"Bearer {self._token}"},
+                json={"update_count": update_count},
+            ) as response:
+                response.raise_for_status()
+                return await response.json()
+
     async def report_pre_checkout_outcome(
         self,
         sender_id: int,

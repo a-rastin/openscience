@@ -1410,6 +1410,29 @@ def _dispatch_update(data, sender_id, customer):
     return Response({"message": "درخواست شما دریافت شد."})
 
 
+class PollerHeartbeatView(APIView):
+    authentication_classes = [BotCredentialsAuthentication]
+
+    def post(self, request):
+        from openscience.monitoring import record_heartbeat
+
+        update_count = request.data.get("update_count", 0)
+        if (
+            isinstance(update_count, bool)
+            or not isinstance(update_count, int)
+            or update_count < 0
+        ):
+            update_count = 0
+        record_heartbeat(
+            "poller",
+            detail={
+                "empty_poll": update_count == 0,
+                "update_count": update_count,
+            },
+        )
+        return Response({"ok": True})
+
+
 class UpdateView(APIView):
     authentication_classes = [BotCredentialsAuthentication]
 

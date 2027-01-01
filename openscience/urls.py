@@ -4,7 +4,7 @@ from django.urls import path, re_path
 
 from access.dashboard import manager_login_view, manager_mfa_view
 from access.operations import operations_health_view
-from access.views import UpdateView
+from access.views import PollerHeartbeatView, UpdateView
 from payments.report_views import (
     external_stars_report,
     settled_value_report,
@@ -35,6 +35,7 @@ urlpatterns = [
         name="wallet_credit_report",
     ),
     path("admin/", admin.site.urls),
+    path("private/v1/poller-heartbeat/", PollerHeartbeatView.as_view()),
     path("private/v1/updates/", UpdateView.as_view()),
     re_path(r"^static/(?P<path>.*)$", serve_static, {"insecure": True}),
 ]

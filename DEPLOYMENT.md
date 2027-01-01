@@ -169,6 +169,27 @@ docker compose --env-file deploy/test.env exec django \
 
 See [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) for the full checklist.
 
+## Health checks, metrics and troubleshooting
+
+Run the private health check from the Django service or open
+`/admin/operations/health/` as an authenticated Manager:
+
+```sh
+docker compose --env-file deploy/test.env exec django python manage.py deployment_health
+docker compose --env-file deploy/test.env exec django python manage.py deployment_drill
+```
+
+`DEPLOYMENT_CHECK_INTERVAL_SECONDS` defaults to 60 seconds. The check
+distinguishes an idle poller with successful empty polls from a stalled run,
+detects PostgreSQL, dispatch and worker failures, and warns when temporary disk
+or persistent volume capacity is low. Measurements include `peak_update_rate`
+(updates/min), checkout response latency (ms), `oldest_pending_job_age`
+(seconds), queued file bytes, daily storage growth (bytes/day) and
+`failed_sends`. Add workers when queues grow while keeping one poller, and keep
+diagnostics private and redacted. See [OPERATIONS.md](OPERATIONS.md) for every
+failure response, measurement window, storage threshold and the failure drill
+scenarios.
+
 ## Verification checklist
 
 - All seven services are running; only Caddy has published ports.
@@ -178,4 +199,5 @@ See [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) for the full checklist.
 - An invalid DRF credential is rejected.
 - Test and production environment files use distinct tokens, channels, databases, queues and storage names.
 - `python manage.py preflight` reports `Launch readiness: ready` with no failed checks before enabling production traffic.
+- `python manage.py deployment_health` reports healthy checks and redacted metrics, and `deployment_drill` passes all scenarios.
 - A database record and private file keep their values and checksum across container recreation.
