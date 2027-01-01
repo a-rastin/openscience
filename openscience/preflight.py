@@ -205,7 +205,7 @@ def _check_payment_help(configuration, env):
 def _check_manager_mfa():
     User = get_user_model()
     for user in User.objects.filter(is_active=True, is_staff=True):
-        if not user.username.strip():
+        if not user.username.strip() or not user.has_usable_password():
             continue
         factor = ManagerSecondFactor.objects.filter(user=user).first()
         if factor is None:
