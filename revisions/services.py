@@ -4,6 +4,7 @@ from pathlib import Path
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
+from django.db.models import Q
 
 from access.models import MutationRetry
 from orders.delivery import first_confirmed_original_delivery
@@ -290,9 +291,11 @@ def submit_revision(
                 raise RevisionInvalid("invalid_offering")
             submitted_at = (now or clock.now()).astimezone(datetime_timezone.utc)
             cutoff = add_solar_hijri_month(first_send.sent_at)
-            free_claimed = Revision.objects.filter(
-                order=order, eligibility="free"
-            ).exists()
+            free_claimed = (
+                Revision.objects.filter(order=order)
+                .filter(Q(eligibility="free") | Q(fee=0))
+                .exists()
+            )
             if submitted_at <= cutoff and not free_claimed:
                 eligibility = "free"
                 fee = 0
