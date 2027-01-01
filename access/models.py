@@ -53,6 +53,18 @@ class UpdateInbox(models.Model):
         ]
 
 
+class DeploymentHeartbeat(models.Model):
+    component = models.CharField(max_length=32, unique=True)
+    last_success_at = models.DateTimeField()
+    detail = models.JSONField(default=dict, blank=True)
+
+
+class OperationalSample(models.Model):
+    kind = models.CharField(max_length=64)
+    value = models.FloatField()
+    recorded_at = models.DateTimeField(db_index=True)
+
+
 class ManagerSecondFactor(models.Model):
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL,
