@@ -45,6 +45,42 @@ class OutboxWork(models.Model):
         ]
 
 
+class NotificationAttempt(models.Model):
+    OUTCOMES = (
+        ("succeeded", "Succeeded"),
+        ("failed", "Failed"),
+        ("skipped", "Skipped"),
+        ("uncertain", "Uncertain"),
+    )
+
+    work = models.ForeignKey(
+        OutboxWork,
+        on_delete=models.CASCADE,
+        related_name="notification_attempts",
+    )
+    customer = models.ForeignKey(
+        "access.Customer",
+        on_delete=models.SET_NULL,
+        related_name="notification_attempts",
+        null=True,
+        blank=True,
+    )
+    recipient_telegram_id = models.BigIntegerField()
+    attempted_at = models.DateTimeField()
+    outcome = models.CharField(max_length=16, choices=OUTCOMES)
+    failure_reason = models.CharField(max_length=64, blank=True, default="")
+    next_retry_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["attempted_at", "id"]
+        indexes = [
+            models.Index(
+                fields=["work", "attempted_at"],
+                name="notification_attempt_idx",
+            ),
+        ]
+
+
 class NotificationPolicy(models.Model):
     message = models.TextField(default="")
     recipients = models.ManyToManyField(

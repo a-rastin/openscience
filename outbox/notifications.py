@@ -22,6 +22,120 @@ class NotificationPolicyConflict(Exception):
         )
 
 
+class NotificationRetryNotFound(Exception):
+    pass
+
+
+class NotificationRetryConflict(Exception):
+    def __init__(self, reason):
+        self.reason = reason
+        super().__init__(f"notification retry conflict: {reason}")
+
+
+def notification_retry_conflict_reason(work, *, now=None):
+    from outbox import clock
+
+    now = now or clock.now()
+    if work.lease_expires_at is not None and work.lease_expires_at > now:
+        return "notification_in_progress"
+    if work.completed_at is not None or work.status in {
+        "completed",
+        "skipped",
+    }:
+        return "notification_completed"
+    if not (
+        work.status == "exhausted"
+        or (
+            work.status == "pending"
+            and work.attempt_count > 0
+            and work.failure_reason
+        )
+    ):
+        return "notification_not_failed"
+    return None
+
+
+def _retry_state(work):
+    return {
+        "effect_key": work.effect_key,
+        "status": work.status,
+        "attempt_count": work.attempt_count,
+        "failure_reason": work.failure_reason,
+        "next_retry_at": (
+            work.next_retry_at.astimezone(datetime_timezone.utc).isoformat()
+            if work.next_retry_at is not None
+            else None
+        ),
+    }
+
+
+def retry_notification(work_id, *, actor, correlation_key, reason=""):
+    from outbox import clock
+    from outbox.models import OutboxWork
+
+    reason = normalize_reason(reason)
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise NotificationRetryConflict("invalid_correlation_key")
+    if actor is None or not getattr(actor, "pk", None):
+        raise NotificationRetryConflict("unauthorized")
+    with transaction.atomic():
+        work = OutboxWork.objects.select_for_update().filter(pk=work_id).first()
+        if work is None:
+            raise NotificationRetryNotFound()
+        if work.work_type != "notification":
+            raise NotificationRetryConflict("not_notification")
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is not None:
+            if (
+                existing.manager_id == actor.pk
+                and existing.target_type == "outbox_work"
+                and existing.target_id == str(work.pk)
+                and existing.operation == "retry_notification"
+                and existing.reason == reason
+            ):
+                return work
+            raise NotificationRetryConflict("retry_key_conflict")
+        conflict = notification_retry_conflict_reason(work)
+        if conflict is not None:
+            raise NotificationRetryConflict(conflict)
+        before = _retry_state(work)
+        work.status = "pending"
+        work.failure_reason = ""
+        work.outcome = None
+        work.completed_at = None
+        work.next_retry_at = clock.now()
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "status",
+                "failure_reason",
+                "outcome",
+                "completed_at",
+                "next_retry_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        ManagerAction.objects.create(
+            manager=actor,
+            target_type="outbox_work",
+            target_id=str(work.pk),
+            operation="retry_notification",
+            correlation_key=correlation_key,
+            reason=reason,
+            before=before,
+            after=_retry_state(work),
+        )
+        return work
+
+
 def optional_notifications_enabled():
     value = (
         Configuration.objects.filter(pk=1)

@@ -85,6 +85,7 @@ INSTALLED_APPS = [
     "referrals",
     "wallet",
     "outbox",
+    "reports",
 ]
 
 MIDDLEWARE = [
@@ -164,6 +165,16 @@ UNFOLD = {
                         "title": "External Stars receipts",
                         "icon": "receipt_long",
                         "link": reverse_lazy("external_stars_report"),
+                    },
+                    {
+                        "title": "Settled installments and Revision fees",
+                        "icon": "summarize",
+                        "link": reverse_lazy("settled_value_report"),
+                    },
+                    {
+                        "title": "Outstanding Wallet credit",
+                        "icon": "account_balance_wallet",
+                        "link": reverse_lazy("wallet_credit_report"),
                     },
                 ],
             },

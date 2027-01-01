@@ -410,8 +410,28 @@
 | `spec11-ticket07-test03` | Disabling optional notifications suppresses optional sends while an Order readiness notice remains queued for its owner |
 | `spec11-ticket07-test04` | Notification policy rejects invalid schedules and empty messages and stale edits while accepted changes commit redacted audit with idempotent retries |
 | `spec11-ticket07-test05` | Editing notification policy preserves prior send outcomes and rolled-back readiness replays without duplicate work |
+| `spec11-ticket08-test01` | A retry request for an already completed notice is rejected without changing the notice or recording recovery |
+| `spec11-ticket08-test02` | Notification attempt history shows the intended recipient, attempt times, outcomes and safe failure details without exposing message contents or tokens |
+| `spec11-ticket08-test03` | Notification failure respects retry delay, exhaustion is visible and manual retry retains failure and success outcomes without changing policy |
+| `spec11-ticket08-test04` | Concurrent retry requests and worker restart produce a single successful send and no send after recorded completion |
+| `spec11-ticket08-test05` | Manual readiness retry records the initiating Manager and correlation key without changing installments, policy or delivery evidence |
+| `spec11-ticket09-test01` | Overdue Revision links to its exact Revision version with a Tehran Solar Hijri deadline |
+| `spec11-ticket09-test02` | Outstanding amounts separate purposes, show applied credit and remaining Stars, and omit settled amounts |
+| `spec11-ticket09-test03` | Pending refunds show only unresolved portions and link the original Deposit until complete |
+| `spec11-ticket09-test04` | Unfulfilled Orders, overdue Orders and overdue Revisions follow deadlines around the controlled clock |
+| `spec11-ticket09-test05` | Work lists filter mixed records by state and deadline and are backed by indexes |
 | `spec11-ticket10-test01` | Adjacent Tehran dates count each external Stars receipt once across midnight |
 | `spec11-ticket10-test02` | External Stars receipts reject reversed and invalid Solar Hijri ranges |
 | `spec11-ticket10-test03` | Gross external Stars come from verified receipts across all payment purposes |
 | `spec11-ticket10-test04` | External refunds reduce net Stars once in the Tehran range where they complete |
 | `spec11-ticket10-test05` | Dashboard Stars totals reconcile to linked read-only receipts and refund portions |
+| `spec11-ticket11-test01` | Mixed Wallet and external Deposit settles once while top-ups add no settled value |
+| `spec11-ticket11-test02` | Wallet-funded Final Payment and paid Revision fee appear under their own purposes and sources |
+| `spec11-ticket11-test03` | Completed Wallet and external reversals reduce their original Deposit purpose and source in occurrence periods |
+| `spec11-ticket11-test04` | Settled value subtotals link to signed settlements and reversals that reconcile |
+| `spec11-ticket11-test05` | Repeated refund confirmation keeps settled totals once and the report stays read-only |
+| `spec11-ticket12-test01` | Reserved top-up shows 100 outstanding credit with 100 net receipts and zero settled value |
+| `spec11-ticket12-test02` | Settled mixed Deposit shows 425 receipts and settled value with zero outstanding credit |
+| `spec11-ticket12-test03` | Refunded Deposit restores 100 credit while keeping its original grant restrictions visible |
+| `spec11-ticket12-test04` | Reopened earlier cutoffs keep original totals after refund and later spending while the credit report stays read-only |
+| `spec11-ticket12-test05` | Outstanding credit includes opening balance and linked Discount Code, Referral Reward and Manager adjustment grants |

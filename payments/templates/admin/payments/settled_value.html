@@ -1,0 +1,60 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+
+{% block content %}
+<div class="space-y-6">
+  <form method="get" class="space-y-3">
+    <p>Enter Tehran dates in YYYY/MM/DD format.</p>
+    {{ form.as_p }}
+    <button type="submit" class="cursor-pointer rounded-default bg-primary-600 px-4 py-2 font-medium text-white">
+      Show settled value
+    </button>
+  </form>
+
+  {% if net_settled is not None %}
+  <dl class="space-y-1">
+    <dt><a href="#settled-entries" class="underline">Net settled value (Stars)</a></dt>
+    <dd id="net-settled">{{ net_settled|unlocalize }}</dd>
+  </dl>
+
+  <div id="settled-entries" class="space-y-6">
+    {% for purpose in purposes %}
+    <section id="purpose-{{ purpose.purpose }}">
+      <h2 class="font-semibold">{{ purpose.label }}</h2>
+      <dl class="space-y-1">
+        <dt><a href="#purpose-{{ purpose.purpose }}-entries" class="underline">Net {{ purpose.label }} (Stars)</a></dt>
+        <dd id="purpose-{{ purpose.purpose }}-net">{{ purpose.total|unlocalize }}</dd>
+      </dl>
+      <div id="purpose-{{ purpose.purpose }}-entries" class="space-y-4">
+      {% for source in purpose.sources %}
+      <div id="source-{{ purpose.purpose }}-{{ source.source }}">
+        <h3>{{ source.label }}</h3>
+        <dl class="space-y-1">
+          <dt><a href="#entries-{{ purpose.purpose }}-{{ source.source }}" class="underline">{{ source.label }} settled value (Stars)</a></dt>
+          <dd id="source-{{ purpose.purpose }}-{{ source.source }}-net">{{ source.total|unlocalize }}</dd>
+        </dl>
+        <ul id="entries-{{ purpose.purpose }}-{{ source.source }}">
+          {% for entry in source.entries %}
+          <li data-purpose="{{ entry.purpose }}" data-source="{{ entry.source }}" data-kind="{{ entry.kind }}" data-stars="{{ entry.stars|unlocalize }}">
+            {% if entry.entry_type == "wallet_ledger" %}
+            <a href="{% url 'admin:wallet_walletledgerentry_change' entry.id %}" class="underline">Wallet ledger entry #{{ entry.id|unlocalize }}</a>
+            {% elif entry.entry_type == "payment_receipt" %}
+            <a href="{% url 'admin:payments_paymentreceipt_change' entry.id %}" class="underline">Payment receipt #{{ entry.id|unlocalize }}</a>
+            {% else %}
+            <a href="{% url 'admin:outbox_refundportion_change' entry.id %}" class="underline">Refund portion #{{ entry.id|unlocalize }}</a>
+            {% endif %}
+            <span dir="ltr">{{ entry.stars|unlocalize }} Stars</span>
+          </li>
+          {% empty %}
+          <li>No entries in this range.</li>
+          {% endfor %}
+        </ul>
+      </div>
+      {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

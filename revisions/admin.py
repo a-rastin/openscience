@@ -157,7 +157,8 @@ class RevisionAdmin(ModelAdmin):
                     content = "-"
             items.append(
                 format_html(
-                    "<li>Version {} · {} · {}</li>",
+                    '<li id="revision-version-{}">Version {} · {} · {}</li>',
+                    entry.version,
                     entry.version,
                     format_tehran_datetime(entry.submitted_at),
                     content,
