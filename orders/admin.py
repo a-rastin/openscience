@@ -125,9 +125,10 @@ class OrderReviewAdmin(ModelAdmin):
     list_display = ("reference", "title", "customer", "offering", "version")
     fields = (
         *list_display,
-        "researcher_name", "degree", "intake_answers", "source_documents",
-        "consent_evidence", "selected_quote", "deposit_funding",
-        "delivery_deadline", "refund_progress",
+        "researcher_name", "degree", "intake_answers", "instructions",
+        "source_documents", "consent_evidence", "selected_quote",
+        "deposit_funding", "final_payment_funding", "delivery_deadline",
+        "refund_progress",
     )
     readonly_fields = fields
     search_fields = ("reference", "title")
@@ -873,7 +874,14 @@ class OrderReviewAdmin(ModelAdmin):
     def intake_answers(self, obj):
         answers = (
             IntakeAnswer.objects.filter(draft__order=obj)
-            .exclude(field__in=("title", "consent", *SOURCE_ANSWER_PURPOSES))
+            .exclude(
+                field__in=(
+                    "title",
+                    "consent",
+                    "instructions",
+                    *SOURCE_ANSWER_PURPOSES,
+                )
+            )
             .order_by("id")
             .values_list("field", "value")
         )
@@ -882,6 +890,13 @@ class OrderReviewAdmin(ModelAdmin):
             ((field.replace("_", " ").capitalize(), value) for field, value in answers),
         )
         return format_html("<ul>{}</ul>", items) if items else None
+
+    @admin.display(description="Instructions")
+    def instructions(self, obj):
+        answer = IntakeAnswer.objects.filter(
+            draft__order=obj, field="instructions"
+        ).values_list("value", flat=True).first()
+        return answer if answer not in (None, "") else None
 
     @admin.display(description="Source documents")
     def source_documents(self, obj):
@@ -907,14 +922,20 @@ class OrderReviewAdmin(ModelAdmin):
         consent = _synthetic_data_consent(obj)
         if consent is None:
             return None
+        consent_url = reverse(
+            "admin:orders_syntheticdataconsent_change",
+            args=[consent.pk],
+        )
         return format_html(
-            '<p>{}</p><p>Version {} · {} - {} · <time datetime="{}">{}</time></p>',
+            '<p>{}</p><p>Version {} · {} - {} · <time datetime="{}">{}</time></p>'
+            '<p><a href="{}">Synthetic Data consent record</a></p>',
             consent.wording,
             consent.wording_version,
             obj.customer.telegram_id,
             obj.customer.display_name,
             consent.accepted_at.isoformat(),
             consent.accepted_at.isoformat(),
+            consent_url,
         )
 
     @method_decorator(require_GET)
@@ -957,18 +978,33 @@ class OrderReviewAdmin(ModelAdmin):
             days = "day" if quote.duration == 1 else "days"
             return f"{quote.option.title()} · {quote.total} Stars · {quote.duration} {days}"
 
-    @admin.display(description="Deposit funding")
-    def deposit_funding(self, obj):
+    def _installment_funding(self, obj, kind):
+        quote = getattr(obj, "quote", None)
+        if quote is None:
+            return None
+        obligation = quote.obligations.filter(kind=kind).first()
+        if obligation is None:
+            return None
         funding = PaymentAttempt.objects.filter(
-            obligation__quote__order=obj,
-            obligation__kind="deposit",
-            obligation__status="paid",
+            obligation=obligation,
             customer_id=obj.customer_id,
             status="settled",
-        ).values_list("obligation__amount", "credit_applied", "external_amount").first()
+        ).values_list("credit_applied", "external_amount").first()
         if funding is not None:
-            amount, credit, stars = funding
-            return f"{amount} Stars · {credit} Wallet credits · {stars} external Stars"
+            credit, stars = funding
+            return (
+                f"{obligation.amount} Stars · {credit} Wallet credits · "
+                f"{stars} external Stars"
+            )
+        return f"{obligation.amount} Stars · {obligation.status}"
+
+    @admin.display(description="Deposit")
+    def deposit_funding(self, obj):
+        return self._installment_funding(obj, "deposit")
+
+    @admin.display(description="Final Payment")
+    def final_payment_funding(self, obj):
+        return self._installment_funding(obj, "final_payment")
 
     def has_add_permission(self, request):
         return False
