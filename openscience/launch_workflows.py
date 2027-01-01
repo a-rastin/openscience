@@ -37,6 +37,7 @@ from payments.services import (
     start_final_payment,
 )
 from quotes.models import Quote
+from revisions.models import Revision
 from revisions.services import submit_revision
 from wallet.models import (
     WalletAllocation,
@@ -588,11 +589,222 @@ def _scenario_paid_delivery_membership(ctx):
     }
 
 
+def _scenario_free_revision_delivery(ctx):
+    manager = ctx.get_manager()
+    customer = ctx.new_customer("Free Revision")
+    reference = ctx.next_token("launch-revision-order")
+    title = f"Launch revision order {ctx.suffix}"
+    researcher = f"Launch researcher {ctx.suffix}"
+    revision_text = f"Launch free revision text {ctx.suffix}"
+    ctx.sensitive.update({reference, title, researcher, revision_text})
+    now = timezone.now()
+    order = Order.objects.create(
+        customer=customer,
+        reference=reference,
+        title=title,
+        researcher_name=researcher,
+        offering="paper",
+        state="delivered",
+        intake_completed=True,
+        version=2,
+        accepted_at=now - timedelta(days=5),
+        due_at=now - timedelta(days=1),
+    )
+    quote = Quote.objects.create(
+        order=order, option="standard", total=400, duration=4
+    )
+    PaymentObligation.objects.create(
+        quote=quote, kind="deposit", amount=200, status="paid"
+    )
+    PaymentObligation.objects.create(
+        quote=quote, kind="final_payment", amount=200, status="paid"
+    )
+    original = FileReference.objects.create(
+        order=order,
+        reference=ctx.next_token("launch-original-archive"),
+        purpose="archive",
+        available=True,
+        version=2,
+    )
+    DeliverySend.objects.create(
+        order=order,
+        file_reference=original,
+        version=2,
+        recipient_telegram_id=customer.telegram_id,
+        message_id=101,
+        sent_at=now - timedelta(days=2),
+    )
+
+    submitted = submit_revision(
+        customer,
+        reference,
+        text=revision_text,
+        retry_key=ctx.next_token("revision"),
+    )
+    revision = Revision.objects.get(reference=submitted["reference"])
+    ctx.sensitive.add(revision.reference)
+    free_submitted = (
+        submitted.get("eligibility") == "free"
+        and submitted.get("fee") == 0
+        and submitted.get("status") == "awaiting_confirmation"
+    )
+    if not free_submitted:
+        raise RuntimeError("free_revision_not_submitted")
+
+    response = _dashboard_post(
+        ctx,
+        "admin:revisions_revision_confirm",
+        [revision.pk],
+        {
+            "expected_version": str(revision.version),
+            "correlation_key": ctx.next_token("confirm"),
+            "reason": "",
+        },
+    )
+    if response.status_code != 302:
+        raise RuntimeError("revision_confirm_dashboard_failed")
+    revision.refresh_from_db()
+    order.refresh_from_db()
+    if (
+        revision.status != "confirmed"
+        or revision.confirmed_at is None
+        or revision.due_at is None
+    ):
+        raise RuntimeError("revision_not_confirmed")
+    deadline = revision.due_at - revision.confirmed_at
+    deadline_hours = int(deadline.total_seconds() // 3600)
+    if (
+        deadline != timedelta(hours=96)
+        or order.revision_due_at != revision.due_at
+        or order.revision_confirmed_at != revision.confirmed_at
+    ):
+        raise RuntimeError("revision_deadline_mismatch")
+
+    obligations_before = list(
+        PaymentObligation.objects.filter(quote=quote)
+        .order_by("kind", "id")
+        .values_list("kind", "amount", "status")
+    )
+    attempts_before = PaymentAttempt.objects.filter(
+        customer=customer
+    ).count()
+    revised_bytes = _paper_archive(b"launch-workflow-revised-marker")
+    revised = register_delivery_archive(
+        order.pk,
+        content=revised_bytes,
+        filename="launch-revised.zip",
+        expected_version=order.version,
+        actor=manager,
+        correlation_key=ctx.next_token("revised-archive"),
+        revision=revision,
+    )
+    order.refresh_from_db()
+    mirror = OutboxWork.objects.get(
+        work_type="document_mirror",
+        payload__document_reference=revised.reference,
+    )
+    mirrored = process_outbox_work(
+        mirror.id, telegram=ctx.telegram, now=timezone.now()
+    )
+    if mirrored.status != "completed":
+        raise RuntimeError("document_mirror_failed")
+    staff_channel_ok = any(
+        upload["chat_id"] == str(settings.STAFF_CHANNEL_ID)
+        for upload in ctx.telegram.document_uploads
+    )
+    response = _dashboard_post(
+        ctx,
+        "admin:revisions_revision_mark_ready",
+        [revision.pk],
+        {
+            "expected_version": str(order.version),
+            "correlation_key": ctx.next_token("revised-ready"),
+            "reason": "",
+        },
+    )
+    if response.status_code != 302:
+        raise RuntimeError("revision_ready_dashboard_failed")
+    release_work = OutboxWork.objects.get(
+        work_type="file_release",
+        effect_key=f"release:{reference}:v{order.version}",
+    )
+    with patch(
+        "outbox.worker.require_channel_membership", lambda _telegram_id: None
+    ):
+        delivered = process_outbox_work(
+            release_work.id, telegram=ctx.telegram, now=timezone.now()
+        )
+    if delivered.status != "completed":
+        raise RuntimeError("revision_delivery_failed")
+
+    revision.refresh_from_db()
+    order.refresh_from_db()
+    if revision.status != "delivered" or order.state != "delivered":
+        raise RuntimeError("revision_not_delivered")
+    obligations_after = list(
+        PaymentObligation.objects.filter(quote=quote)
+        .order_by("kind", "id")
+        .values_list("kind", "amount", "status")
+    )
+    attempts_after = PaymentAttempt.objects.filter(
+        customer=customer
+    ).count()
+    no_extra_final_payment = (
+        obligations_after == obligations_before
+        and attempts_after == attempts_before
+    )
+    original_preserved = (
+        DeliverySend.objects.filter(
+            order=order, file_reference__revision__isnull=True
+        ).count()
+        == 1
+    )
+    revised_sends = list(
+        DeliverySend.objects.filter(
+            order=order, file_reference__revision=revision
+        )
+    )
+    if not (
+        no_extra_final_payment
+        and original_preserved
+        and len(revised_sends) == 1
+    ):
+        raise RuntimeError("revision_delivery_state_mismatch")
+    revised_uploads = [
+        upload
+        for upload in ctx.telegram.document_uploads
+        if upload["chat_id"] == str(customer.telegram_id)
+    ]
+    revised_zip_match = bool(revised_uploads) and (
+        revised_uploads[-1]["content"] == revised_bytes
+    )
+    if not revised_zip_match:
+        raise RuntimeError("revised_zip_bytes_mismatch")
+
+    return {
+        "free_revision_submitted": free_submitted,
+        "revision_eligibility": submitted.get("eligibility", ""),
+        "revision_confirmed_via_dashboard": True,
+        "revision_deadline_hours_after_confirmation": deadline_hours,
+        "revised_archive_delivered": True,
+        "revised_zip_bytes_match": revised_zip_match,
+        "same_order_delivered": order.state == "delivered",
+        "no_extra_final_payment": no_extra_final_payment,
+        "staff_channel_mirror_sent": staff_channel_ok,
+        "original_delivery_preserved": original_preserved,
+    }
+
+
 SCENARIOS = {
     "mixed_decline_refund": _scenario_mixed_decline_refund,
     "paid_delivery_membership": _scenario_paid_delivery_membership,
+    "free_revision_delivery": _scenario_free_revision_delivery,
 }
-SCENARIO_ORDER = ("mixed_decline_refund", "paid_delivery_membership")
+SCENARIO_ORDER = (
+    "mixed_decline_refund",
+    "paid_delivery_membership",
+    "free_revision_delivery",
+)
 ACTIONS = {
     "mixed_decline_refund": (
         "Check the declined Order mixed refund work, restore the original "
@@ -601,6 +813,11 @@ ACTIONS = {
     "paid_delivery_membership": (
         "Check membership gating, Final Payment settlement and file release, "
         "then rerun --check paid_delivery_membership."
+    ),
+    "free_revision_delivery": (
+        "Check Revision confirmation, revised archive readiness and delivery "
+        "without another Final Payment, then rerun --check "
+        "free_revision_delivery."
     ),
 }
 
