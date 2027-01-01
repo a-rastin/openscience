@@ -368,3 +368,4 @@
 | `spec10-ticket04-test03` | Racing a Revision amendment against confirmation preserves reviewed content or requires fresh review |
 | `spec10-ticket04-test04` | Confirmation commits the reviewed version and exact 96-hour deadline shown in Tehran Solar Hijri time on dashboard and history |
 | `spec10-ticket04-test05` | Replaying confirmation and racing two Managers records one transition and preserves deadlines |
+| `spec10-ticket05-test01` | Manager registers a revised ZIP for a confirmed Revision, rejects invalid uploads and preserves earlier versions |
