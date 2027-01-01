@@ -126,6 +126,49 @@ docker compose --env-file deploy/test.env up -d --force-recreate
 
 To stop the stack, run `docker compose --env-file deploy/test.env down` without the volume-deletion flag. After recreation, an existing database record and a private file must keep their original values and SHA-256 checksum; verify the file hash and the stored record after the containers return.
 
+## Exercise launch workflows
+
+After `manage.py preflight` passes on the isolated deployment, exercise the
+Customer and Manager launch workflows and retain redacted evidence. Set
+`DEPLOYMENT_VERSION` (or pass `--version`) so each scenario records the
+deployment version and outcome:
+
+```sh
+docker compose --env-file deploy/test.env exec django \
+  python manage.py launch_workflows --version <deployment version>
+```
+
+Launch workflows require `OPENSCIENCE_ENV=test`, a test project, the test bot
+and separate test channels. They stop immediately, before creating any
+Customer, Order or Telegram call, if production resources are selected.
+
+The command runs these checks one at a time:
+
+- `mixed_decline_refund` declines an Order with a 425-Star Deposit funded by
+  100 restricted Wallet credits and 325 Stars, and verifies the original
+  credit scope is restored and one completed 325-Star external refund ran.
+- `paid_delivery_membership` verifies that readiness alone releases no ZIP,
+  settles Final Payment, removes public-channel membership before release to
+  verify blocked access and no delivery timestamp, then rejoins and verifies
+  the owning Customer receives the correct ZIP and the first successful send
+  starts the free Revision month.
+- `free_revision_delivery` submits a timely free Revision, confirms it as the
+  Manager with a deadline 96 hours after confirmation, and delivers revised
+  files under the same Order without another Final Payment.
+
+Each scenario prints `PASS` or `FAIL`, its `deployment_version`, outcome and
+redacted evidence. Use `--evidence <path>` to write the same redacted output
+to a file. Evidence never contains tokens, personal details or document
+contents. When a check fails, record the failure and corrective action, fix
+the cause, and rerun only the affected check:
+
+```sh
+docker compose --env-file deploy/test.env exec django \
+  python manage.py launch_workflows --check paid_delivery_membership
+```
+
+See [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) for the full checklist.
+
 ## Verification checklist
 
 - All seven services are running; only Caddy has published ports.

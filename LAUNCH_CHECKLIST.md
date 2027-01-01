@@ -1,0 +1,47 @@
+# Launch Checklist
+
+Use this checklist with the isolated test deployment only. Stop before running
+any workflow if production resources are selected (`OPENSCIENCE_ENV=test` and a
+separate test project, bot and channels are required). Record
+`DEPLOYMENT_VERSION` for every scenario outcome.
+
+## Before workflows
+
+- [ ] `python manage.py preflight` reports `Launch readiness: ready`.
+- [ ] `OPENSCIENCE_ENV=test`, distinct `PUBLIC_CHANNEL_ID` and private test
+      channel IDs, the test bot and a named Manager are configured.
+- [ ] The isolated deployment has disposable Customer accounts and test
+      channels separate from production.
+
+## Launch workflows
+
+Run `python manage.py launch_workflows --version <deployment version>` (or
+record `DEPLOYMENT_VERSION` in the environment) and capture redacted evidence
+from the bot, dashboard and test channels. Use `--evidence <path>` to retain
+the redacted report. Every scenario prints `PASS` or `FAIL`, its deployment
+version, outcome and redacted evidence.
+
+- [ ] `mixed_decline_refund`: decline an Order with a 425-Star Deposit funded
+      by 100 restricted Wallet credits and 325 Stars. Verify restoration of the
+      original credit scope and one completed 325-Star external refund, with no
+      fulfillment.
+- [ ] `paid_delivery_membership`: on an accepted Order, confirm readiness alone
+      releases no ZIP. Settle Final Payment and remove public-channel membership
+      before release. Verify blocked access and no delivery timestamp, then
+      rejoin and verify the owning Customer receives the correct ZIP. Confirm
+      the first successful send starts the free Revision month.
+- [ ] `free_revision_delivery`: submit a timely free Revision, confirm it as
+      the Manager and verify the deadline is 96 hours after confirmation.
+      Deliver the revised files under the same Order without another Final
+      Payment.
+
+## Failures and evidence
+
+- [ ] Record every failed check and its corrective action, fix the cause, and
+      rerun only the affected checks with
+      `python manage.py launch_workflows --check <scenario>`.
+- [ ] Retain no tokens, personal details or document contents in command
+      output or evidence files; evidence records only outcomes, amounts,
+      counts, booleans and deadlines.
+- [ ] Stop if production resources are selected; launch workflows refuse to
+      create Customers, Orders or Telegram calls in production.

@@ -14,6 +14,7 @@ ALLOWED_HOSTS = [host.strip() for host in os.environ.get("ALLOWED_HOSTS", "").sp
 BOT_API_TOKEN = os.environ.get("BOT_API_TOKEN", "")
 TELEGRAM_BOT_TOKEN = os.environ.get("TELEGRAM_BOT_TOKEN", "")
 OPENSCIENCE_ENV = os.environ.get("OPENSCIENCE_ENV", "production")
+DEPLOYMENT_VERSION = os.environ.get("DEPLOYMENT_VERSION", "")
 
 _TELEGRAM_BOT_USERNAME_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{3,30}[A-Za-z0-9]")
 
