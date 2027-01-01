@@ -480,3 +480,4 @@
 | `spec12-ticket07-test02` | Restored configuration stays inert and business records remain isolated and read-only |
 | `spec12-ticket07-test03` | Only File References with matching private bytes survive document recovery |
 | `spec12-ticket07-test04` | Restore distinguishes valid 801-Star Quote splits and Wallet balances from corrupted records |
+| `spec12-ticket07-test05` | Recovery evidence identifies the Manager and outstanding exceptions without disclosing private details |
