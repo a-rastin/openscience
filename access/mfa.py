@@ -90,6 +90,7 @@ def verify_manager_mfa(user, code):
     instant = current_time()
     max_failures = int(getattr(settings, "MANAGER_MFA_MAX_FAILURES", 5))
     lockout_seconds = int(getattr(settings, "MANAGER_MFA_LOCKOUT_SECONDS", 300))
+    locked_out = False
     with transaction.atomic():
         locked = ManagerSecondFactor.objects.select_for_update().get(pk=factor.pk)
         if locked.locked_until is not None:
@@ -107,7 +108,8 @@ def verify_manager_mfa(user, code):
         locked.failed_attempts += 1
         if locked.failed_attempts >= max_failures:
             locked.locked_until = instant + timedelta(seconds=lockout_seconds)
-            locked.save(update_fields=["failed_attempts", "locked_until"])
-            raise ManagerMfaLocked(lockout_seconds)
+            locked_out = True
         locked.save(update_fields=["failed_attempts", "locked_until"])
+    if locked_out:
+        raise ManagerMfaLocked(lockout_seconds)
     raise ManagerMfaInvalid()
