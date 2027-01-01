@@ -1,4 +1,5 @@
 import logging
+import uuid
 from datetime import datetime as datetime_type
 
 from django import forms
@@ -67,6 +68,10 @@ class DiscountCodeAdminForm(forms.ModelForm):
         required=False, label="Redemption deadline (Tehran Solar Hijri)"
     )
     version = forms.IntegerField(min_value=1, initial=1, label="Last seen version")
+    correlation_key = forms.CharField(
+        required=False, max_length=64, label="Correlation key"
+    )
+    reason = forms.CharField(required=False, label="Reason")
 
     class Meta:
         model = DiscountCode
@@ -77,6 +82,8 @@ class DiscountCodeAdminForm(forms.ModelForm):
             "offering_scope",
             "deadline",
             "version",
+            "correlation_key",
+            "reason",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -92,6 +99,8 @@ class DiscountCodeAdminForm(forms.ModelForm):
             self.fields["version"].initial = 1
             self.initial.setdefault("version", 1)
             self.initial.setdefault("scope", "shop")
+        if not self.is_bound:
+            self.initial.setdefault("correlation_key", uuid.uuid4().hex)
 
     def clean_code(self):
         code = self.cleaned_data["code"].strip()
@@ -152,6 +161,8 @@ class DiscountCodeAdmin(ModelAdmin):
         "offering_scope",
         "deadline",
         "version",
+        "correlation_key",
+        "reason",
     )
     search_fields = ("code",)
 
@@ -232,6 +243,10 @@ class DiscountCodeAdmin(ModelAdmin):
             ),
             "deadline": form.cleaned_data["deadline"],
             "actor": request.user,
+            "correlation_key": (
+                form.cleaned_data.get("correlation_key") or None
+            ),
+            "reason": form.cleaned_data.get("reason", ""),
         }
         if change:
             return update_discount_code(

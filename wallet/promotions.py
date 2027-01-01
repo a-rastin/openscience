@@ -5,6 +5,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from audit.models import ManagerAction
+from audit.redaction import normalize_reason
 from catalog.models import Offering
 from wallet.models import DISCOUNT_CODE_UNIQUE_CONSTRAINT, DiscountCode
 
@@ -95,6 +96,13 @@ def _validate_correlation_key(correlation_key):
     return correlation_key
 
 
+def _validate_reason(reason):
+    try:
+        return normalize_reason(reason)
+    except ValueError as exc:
+        raise InvalidDiscountCode(str(exc)) from exc
+
+
 def _terms(discount):
     return {
         "code": discount.code,
@@ -121,6 +129,7 @@ def issue_discount_code(
     deadline=None,
     actor,
     correlation_key=None,
+    reason="",
 ):
     code = _validate_code(code)
     amount = _validate_amount(amount)
@@ -128,6 +137,7 @@ def issue_discount_code(
     deadline = _validate_deadline(deadline)
     actor = _validate_actor(actor)
     correlation_key = _validate_correlation_key(correlation_key)
+    reason = _validate_reason(reason)
     try:
         with transaction.atomic():
             if DiscountCode.objects.filter(code__iexact=code).exists():
@@ -142,6 +152,7 @@ def issue_discount_code(
                 target_id=str(discount.pk),
                 operation="issue_discount_code",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={},
                 after=_terms(discount),
             )
@@ -162,6 +173,7 @@ def update_discount_code(
     deadline,
     actor,
     correlation_key=None,
+    reason="",
 ):
     code = _validate_code(code)
     amount = _validate_amount(amount)
@@ -169,6 +181,7 @@ def update_discount_code(
     deadline = _validate_deadline(deadline)
     actor = _validate_actor(actor)
     correlation_key = _validate_correlation_key(correlation_key)
+    reason = _validate_reason(reason)
     if isinstance(expected_version, bool) or not isinstance(expected_version, int) or expected_version < 1:
         raise InvalidDiscountCode("expected_version must be a positive whole number")
     with transaction.atomic():
@@ -203,6 +216,7 @@ def update_discount_code(
             target_id=str(discount.pk),
             operation="update_discount_code",
             correlation_key=correlation_key,
+            reason=reason,
             before=before,
             after=_terms(discount),
         )
