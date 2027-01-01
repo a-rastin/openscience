@@ -1062,17 +1062,329 @@ def _scenario_throttled_delivery(ctx):
     }
 
 
+def _scenario_backlog_drainage(ctx):
+    import hashlib
+    import queue
+    import re
+    import threading
+    from concurrent.futures import ThreadPoolExecutor
+    from datetime import timedelta
+    from pathlib import Path
+
+    from django.db import close_old_connections, connection
+    from django.test import override_settings
+    from django.utils import timezone
+
+    from access.models import UpdateInbox
+    from openscience.monitoring import (
+        collect_operational_metrics,
+        record_checkout_latency,
+    )
+    from orders.models import FileReference, Order
+    from outbox.models import NotificationAttempt, OutboxWork
+    from outbox.worker import process_outbox_work
+
+    suffix = ctx["suffix"]
+    now = timezone.now()
+    root = Path(settings.PRIVATE_DOCUMENT_ROOT)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    customer = Customer.objects.create(
+        telegram_id=_next_telegram_id(),
+        display_name=f"Load Backlog Customer {suffix}",
+    )
+    ctx["sensitive"].update(
+        {customer.display_name, str(customer.telegram_id)}
+    )
+
+    update_ids = []
+    base_update_id = 9_000_000_000 + (uuid.uuid4().int % 100_000_000) * 10
+    for index in range(5):
+        row = UpdateInbox.objects.create(
+            update_id=base_update_id + index,
+            customer=customer,
+            sender_id=customer.telegram_id,
+            payload={"kind": "message"},
+        )
+        UpdateInbox.objects.filter(pk=row.pk).update(
+            created_at=now - timedelta(seconds=1)
+        )
+        update_ids.append(row.pk)
+
+    work_ids = []
+    notifications = []
+    for index in range(6):
+        work = OutboxWork.objects.create(
+            work_type="notification",
+            effect_key=f"load-backlog-notification-{suffix}-{index}",
+            target_version=1,
+            payload={
+                "telegram_id": customer.telegram_id,
+                "text": f"Load backlog message {index} {suffix}",
+            },
+            next_retry_at=now,
+        )
+        notifications.append(work)
+        work_ids.append(work.pk)
+    OutboxWork.objects.filter(pk=notifications[0].pk).update(
+        created_at=now - timedelta(seconds=120)
+    )
+    NotificationAttempt.objects.create(
+        work=notifications[0],
+        customer=customer,
+        recipient_telegram_id=customer.telegram_id,
+        attempted_at=now - timedelta(seconds=60),
+        outcome="failed",
+        failure_reason="telegram_failure",
+    )
+
+    order = Order.objects.create(
+        customer=customer,
+        reference=f"load-backlog-order-{suffix}",
+        title=f"Load backlog order {suffix}",
+        offering="paper",
+        state="accepted",
+        intake_completed=True,
+        version=1,
+    )
+    content = b"PK\x03\x04" + (b"x" * 4092)
+    storage = root / f"load-backlog-{suffix}"
+    storage.write_bytes(content)
+    document = FileReference.objects.create(
+        order=order,
+        reference=f"load-backlog-document-{suffix}",
+        purpose="archive",
+        available=True,
+        storage_path=str(storage),
+        checksum=hashlib.sha256(content).hexdigest(),
+        size=len(content),
+        version=1,
+    )
+    mirror_work = OutboxWork.objects.create(
+        work_type="document_mirror",
+        effect_key=f"load-backlog-mirror-{suffix}",
+        target_version=1,
+        payload={
+            "order_reference": order.reference,
+            "document_reference": document.reference,
+            "version": 1,
+            "purpose": "archive",
+        },
+        next_retry_at=now,
+    )
+    work_ids.append(mirror_work.pk)
+    ctx["sensitive"].update(
+        {
+            order.reference,
+            document.reference,
+            f"Load backlog message 0 {suffix}",
+        }
+    )
+
+    checkout_customer, checkout_order, _q, _d, _attempt, payload = (
+        _seed_checkout_customer("Backlog", f"{suffix}-checkout")
+    )
+    ctx["sensitive"].update(
+        {
+            checkout_customer.display_name,
+            str(checkout_customer.telegram_id),
+            checkout_order.reference,
+            payload,
+        }
+    )
+    checkout_started = time.monotonic()
+    validation = handle_precheckout(
+        checkout_customer,
+        {
+            "id": f"load-backlog-pre-{suffix}",
+            "from": {"id": checkout_customer.telegram_id},
+            "currency": "XTR",
+            "total_amount": 425,
+            "invoice_payload": payload,
+        },
+    )
+    checkout_response_ms = round(
+        (time.monotonic() - checkout_started) * 1000.0, 2
+    )
+    record_checkout_latency(checkout_response_ms, at=now)
+
+    metrics_before = collect_operational_metrics(
+        now=now,
+        window_hours=24,
+        storage_days=7,
+        document_root=root,
+    )
+    queued_before = metrics_before["queued_file_bytes"].value
+
+    class LoadTelegram:
+        def __init__(self):
+            self.lock = threading.Lock()
+            self.sequence = 0
+            self.messages = []
+            self.documents = []
+
+        def send_message(self, chat_id, text):
+            with self.lock:
+                self.sequence += 1
+                self.messages.append((chat_id, text))
+                return {
+                    "ok": True,
+                    "result": {
+                        "message_id": self.sequence,
+                        "date": int(now.timestamp()),
+                    },
+                }
+
+        def send_document_bytes(
+            self, chat_id, filename, content, *, caption=None
+        ):
+            with self.lock:
+                self.sequence += 1
+                self.documents.append((chat_id, filename))
+                return {
+                    "ok": True,
+                    "result": {
+                        "message_id": self.sequence,
+                        "date": int(now.timestamp()),
+                    },
+                }
+
+    workers = int(ctx.get("workers") or 3)
+    if workers < 1:
+        workers = 1
+    telegram = LoadTelegram()
+    with override_settings(
+        STAFF_CHANNEL_ID="-100staff",
+        PRIVATE_CHANNEL_ID="-100staff",
+    ):
+        if connection.vendor == "sqlite":
+            for work_id in work_ids:
+                process_outbox_work(
+                    work_id, telegram=telegram, now=now
+                )
+        else:
+            pending_ids = queue.Queue()
+            for work_id in work_ids:
+                pending_ids.put(work_id)
+
+            def run_worker():
+                close_old_connections()
+                try:
+                    while True:
+                        try:
+                            work_id = pending_ids.get_nowait()
+                        except queue.Empty:
+                            return
+                        process_outbox_work(
+                            work_id, telegram=telegram, now=now
+                        )
+                finally:
+                    close_old_connections()
+
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futures = [
+                    pool.submit(run_worker) for _ in range(workers)
+                ]
+                for future in futures:
+                    future.result()
+
+    remaining = OutboxWork.objects.filter(pk__in=work_ids).exclude(
+        status="completed"
+    ).count()
+    queue_drained = (
+        remaining == 0 and len(work_ids) == 7
+    )
+    metrics_after = collect_operational_metrics(
+        now=now,
+        window_hours=24,
+        storage_days=7,
+        document_root=root,
+    )
+    queued_after = metrics_after["queued_file_bytes"].value
+
+    compose_path = Path(__file__).resolve().parent.parent / "compose.yaml"
+    compose_text = compose_path.read_text(encoding="utf-8")
+    poller_count = len(
+        re.findall(r"^  poller:\s*$", compose_text, re.MULTILINE)
+    )
+    one_poller = poller_count == 1
+
+    metrics_recorded = (
+        metrics_before["peak_update_rate"].value >= 5
+        and metrics_before["checkout_response_latency"].value
+        >= checkout_response_ms
+        and metrics_before["oldest_pending_job_age"].value >= 119.0
+        and queued_before >= 4096
+        and metrics_before["failed_sends"].value >= 1
+    )
+    checkout_responsive = (
+        validation.get("ok") is True and checkout_response_ms < 10_000.0
+    )
+
+    return {
+        "workload_updates": 5,
+        "workload_jobs": len(work_ids),
+        "backlog_jobs_before": len(work_ids),
+        "backlog_jobs_after": remaining,
+        "worker_count": workers,
+        "workers_added": workers > 1,
+        "queue_drained": queue_drained,
+        "queue_bytes_released": queued_after < queued_before,
+        "checkout_response_ms": checkout_response_ms,
+        "checkout_responsive": checkout_responsive,
+        "poller_count": poller_count,
+        "one_poller": one_poller,
+        "metrics_recorded": metrics_recorded,
+        "peak_update_rate": (
+            f"{metrics_before['peak_update_rate'].value} updates/min"
+        ),
+        "checkout_response_latency": (
+            f"{metrics_before['checkout_response_latency'].value} ms"
+        ),
+        "oldest_pending_job_age": (
+            f"{metrics_before['oldest_pending_job_age'].value} seconds"
+        ),
+        "queued_file_bytes": (
+            f"{metrics_before['queued_file_bytes'].value} bytes"
+        ),
+        "daily_storage_growth": (
+            f"{metrics_before['daily_storage_growth'].value} bytes/day"
+        ),
+        "failed_sends": f"{metrics_before['failed_sends'].value} sends",
+        "resource_transfer_max_concurrency": int(
+            getattr(settings, "TRANSFER_MAX_CONCURRENCY", 2)
+        ),
+        "resource_transfer_max_in_flight_bytes": int(
+            getattr(settings, "TRANSFER_MAX_IN_FLIGHT_BYTES", 64 * 1024**2)
+        ),
+        "resource_transfer_min_free_bytes": int(
+            getattr(settings, "TRANSFER_MIN_FREE_BYTES", 256 * 1024**2)
+        ),
+        "resource_outbox_max_attempts": int(
+            settings.OUTBOX_MAX_ATTEMPTS
+        ),
+        "resource_outbox_retry_backoff_seconds": int(
+            settings.OUTBOX_RETRY_BACKOFF_SECONDS
+        ),
+        "resource_celery_concurrency": int(
+            ctx["env"].get("CELERY_CONCURRENCY") or 1
+        ),
+    }
+
+
 SCENARIOS = {
     "slow_upload_checkout": _scenario_slow_upload_checkout,
     "transfer_capacity": _scenario_transfer_capacity,
     "transfer_limits": _scenario_transfer_limits,
     "throttled_delivery": _scenario_throttled_delivery,
+    "backlog_drainage": _scenario_backlog_drainage,
 }
 SCENARIO_ORDER = (
     "slow_upload_checkout",
     "transfer_capacity",
     "transfer_limits",
     "throttled_delivery",
+    "backlog_drainage",
 )
 ACTIONS = {
     "slow_upload_checkout": (
@@ -1090,6 +1402,10 @@ ACTIONS = {
     "throttled_delivery": (
         "Check Telegram throttling retry delay, release backoff and exhausted "
         "send visibility, then rerun --scenario throttled_delivery."
+    ),
+    "backlog_drainage": (
+        "Check worker capacity, queue drainage, checkout latency and single "
+        "poller configuration, then rerun --scenario backlog_drainage."
     ),
 }
 
