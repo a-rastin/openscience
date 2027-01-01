@@ -462,3 +462,4 @@
 | `spec12-ticket04-test04` | Low temporary disk and nearly full persistent volume identify their storage and clear when capacity returns |
 | `spec12-ticket04-test05` | Operational diagnostics are private and redact Customer data, payment payloads, document names and credentials |
 | `spec12-ticket04-test06` | Poller heartbeat and dispatcher progress are recorded and the operations guide documents metrics, failures, capacity and worker scaling |
+| `spec12-ticket04-test07` | Pre-checkout requests record checkout response latency samples used by operational measurements |
