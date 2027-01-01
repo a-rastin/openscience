@@ -13,7 +13,12 @@ from orders.documents import (
     register_telegram_document,
 )
 from orders.models import DocumentDeletion, FileReference, Order
-from orders.services import format_tehran_datetime
+from orders.services import (
+    TEHRAN_TZ,
+    _gregorian,
+    _solar_hijri,
+    format_tehran_datetime,
+)
 from outbox import clock
 from revisions.models import (
     OPEN_REVISION_STATUSES,
@@ -60,9 +65,38 @@ class RevisionRetryConflict(RevisionError):
     pass
 
 
+def _solar_month_length(jy, jm):
+    if jm <= 6:
+        return 31
+    if jm <= 11:
+        return 30
+    return (
+        30
+        if _solar_hijri(*_gregorian(jy, 12, 30)) == (jy, 12, 30)
+        else 29
+    )
+
+
 def add_solar_hijri_month(instant):
-    # Interim month window until the Solar Hijri calendar scenario is added.
-    return instant.astimezone(datetime_timezone.utc) + timedelta(days=31)
+    local = instant.astimezone(TEHRAN_TZ)
+    jy, jm, jd = _solar_hijri(local.year, local.month, local.day)
+    if jm == 12:
+        target_year, target_month = jy + 1, 1
+    else:
+        target_year, target_month = jy, jm + 1
+    target_day = min(jd, _solar_month_length(target_year, target_month))
+    gy, gm, gd = _gregorian(target_year, target_month, target_day)
+    target = datetime(
+        gy,
+        gm,
+        gd,
+        local.hour,
+        local.minute,
+        local.second,
+        local.microsecond,
+        tzinfo=TEHRAN_TZ,
+    )
+    return target.astimezone(datetime_timezone.utc)
 
 
 def _prompt_view(order):
