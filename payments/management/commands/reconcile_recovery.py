@@ -8,7 +8,14 @@ from django.db import connection, transaction
 from audit.models import ManagerAction
 from openscience.recovery_context import validated_recovery
 from outbox.telegram import TelegramAdapter, TelegramError
-from payments.recovery import IncompleteStarHistory, reconcile_charges, reconcile_refunds, recovery_history
+from payments.recovery import (
+    IncompleteStarHistory,
+    quarantine_unverified_updates,
+    reconcile_charges,
+    reconcile_refunds,
+    recovery_history,
+    restored_payment_updates,
+)
 
 
 class Command(BaseCommand):
@@ -30,8 +37,14 @@ class Command(BaseCommand):
             try:
                 with transaction.atomic():
                     transactions = recovery_history(TelegramAdapter())
-                    decisions = reconcile_charges(transactions, point)
+                    updates = restored_payment_updates()
+                    pending_charges = {
+                        charge for row in updates
+                        if isinstance(charge := row.payload.get("telegram_payment_charge_id"), str)
+                    }
+                    decisions = reconcile_charges(transactions, point, pending_charges=pending_charges)
                     decisions.extend(reconcile_refunds(transactions, point))
+                    decisions.extend(quarantine_unverified_updates(updates))
             except (IncompleteStarHistory, TelegramError):
                 result = {"history_complete": False, "decisions": []}
             else:

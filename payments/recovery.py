@@ -3,16 +3,18 @@ from uuid import uuid4
 
 from django.db.models import Q
 
-from access.models import Customer
+from access.models import Customer, UpdateInbox
 from outbox import clock
 from outbox.models import RECOVERY_REFUND_HOLD, OutboxWork, RefundPortion
 from outbox.refunds import ensure_refund_portions, record_refund_evidence, telegram_refund_target
 from outbox.telegram import fetch_star_transactions
 from payments.models import PaymentAttempt, PaymentReceipt, PaymentReconciliationCase
 from payments.services import (
+    _amount,
     _fingerprint,
     _receipt_matches_evidence,
     _record_case,
+    _text,
     handle_successful_payment,
 )
 
@@ -58,11 +60,11 @@ def _attempt_matches_charge(attempt, customer, evidence):
     )
 
 
-def reconcile_charges(transactions, cutoff):
+def reconcile_charges(transactions, cutoff, *, pending_charges=()):
     decisions = []
     charges = []
     for row in transactions:
-        if row["date"] < int(cutoff.timestamp()):
+        if row["date"] < int(cutoff.timestamp()) and row["id"] not in pending_charges:
             continue
         source = row.get("source")
         if not isinstance(source, dict) or source.get("transaction_type") != "invoice_payment":
@@ -109,7 +111,11 @@ def reconcile_charges(transactions, cutoff):
             and receipt.attempt_id == attempt.pk and receipt.purpose == attempt.purpose
             and _receipt_matches_evidence(receipt, customer, evidence)
         ):
-            decisions.append({"receipt_id": receipt.pk, "decision": "receipt_verified"})
+            _resolve_verified_charge_cases(receipt)
+            decisions.append({
+                "receipt_id": receipt.pk, "decision": "receipt_verified",
+                "transaction_date": evidence["transaction_date"],
+            })
             continue
         if (
             not multiple and receipt is None and charge not in refunded_charges
@@ -121,7 +127,11 @@ def reconcile_charges(transactions, cutoff):
             )
             receipt = PaymentReceipt.objects.filter(telegram_payment_charge_id=charge).first()
             if receipt is not None:
-                decisions.append({"receipt_id": receipt.pk, "decision": "receipt_recovered"})
+                _resolve_verified_charge_cases(receipt)
+                decisions.append({
+                    "receipt_id": receipt.pk, "decision": "receipt_recovered",
+                    "transaction_date": evidence["transaction_date"],
+                })
                 continue
 
         related = {customer.pk: (customer, attempt, receipt)}
@@ -133,6 +143,54 @@ def reconcile_charges(transactions, cutoff):
             reason = "recovery_charge_conflict" if attempt or receipt or multiple else "recovery_missing_attempt"
             case = quarantine(affected, evidence, reason=reason, attempt=linked_attempt, receipt=linked_receipt)
             decisions.append({"case_id": case.pk, "decision": "quarantined"})
+    return decisions
+
+
+def _resolve_verified_charge_cases(receipt):
+    PaymentReconciliationCase.objects.filter(
+        customer=receipt.customer,
+        telegram_payment_charge_id=receipt.telegram_payment_charge_id,
+        invoice_payload=receipt.invoice_payload,
+        amount=receipt.amount,
+        status="pending",
+        reason__in=["recovery_missing_attempt", "recovery_unverified_inbox_payment"],
+    ).update(status="resolved", resolved_at=clock.now())
+
+
+def restored_payment_updates():
+    return [
+        row for row in UpdateInbox.objects.filter(
+            completed_at__isnull=True, payload__kind="successful_payment",
+            payload__chat_type="private",
+        ).select_related("customer").iterator()
+        if row.sender_id == row.customer.telegram_id
+    ]
+
+
+def quarantine_unverified_updates(rows):
+    decisions = []
+    for row in rows:
+        payload = row.payload
+        charge = _text(payload, "telegram_payment_charge_id")[:255]
+        invoice = _text(payload, "invoice_payload")[:255]
+        receipt = PaymentReceipt.objects.filter(telegram_payment_charge_id=charge).first()
+        if receipt is not None and _receipt_matches_evidence(receipt, row.customer, payload):
+            continue
+        attempt = PaymentAttempt.objects.filter(customer=row.customer, invoice_payload=invoice).first() if invoice else None
+        amount = _amount(payload)
+        case = quarantine(
+            row.customer,
+            {
+                "telegram_payment_charge_id": charge,
+                "invoice_payload": invoice,
+                "total_amount": amount if amount is not None and 0 < amount < 2**63 else None,
+                "inbox_id": row.pk,
+            },
+            reason="recovery_unverified_inbox_payment",
+            attempt=attempt,
+            receipt=receipt,
+        )
+        decisions.append({"case_id": case.pk, "inbox_id": row.pk, "decision": "inbox_payment_quarantined"})
     return decisions
 
 
