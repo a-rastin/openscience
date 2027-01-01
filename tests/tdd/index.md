@@ -485,3 +485,4 @@
 | `spec12-ticket08-test02` | A verified Final Payment on a later Stars page settles with one Wallet debit and Referral Reward |
 | `spec12-ticket08-test03` | An overlapping Stars page keeps the recovery unresolved without applying partial evidence |
 | `spec12-ticket08-test04` | Refund recovery verifies Telegram evidence before retry and preserves completed Wallet portions |
+| `spec12-ticket08-test05` | A conflicting Stars charge stays quarantined when earlier Checkout and successful payment updates are replayed |
