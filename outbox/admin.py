@@ -14,7 +14,12 @@ from unfold.admin import ModelAdmin
 
 from access.models import Configuration, Customer
 from orders.services import format_tehran_datetime
-from outbox.models import NotificationPolicy, OutboxWork, RefundPortion
+from outbox.models import (
+    NotificationAttempt,
+    NotificationPolicy,
+    OutboxWork,
+    RefundPortion,
+)
 from outbox.notifications import (
     InvalidNotificationPolicy,
     NotificationPolicyConflict,
@@ -271,20 +276,40 @@ class OutboxWorkAdmin(ModelAdmin):
         "effect_key",
         "work_type",
         "status",
+        "notification_state",
         "target",
+        "recipient",
         "target_version",
         "attempt_count",
         "failure_reason",
+        "notification_attempts_display",
         "unresolved_portions",
         "refund_progress_display",
-        "next_retry_at",
+        "next_retry_display",
     )
     list_filter = ("work_type", "status")
     search_fields = ("effect_key",)
     readonly_fields = (
+        "effect_key",
+        "work_type",
+        "status",
+        "notification_state",
+        "target",
+        "recipient",
+        "target_version",
+        "attempt_count",
+        "verification_attempt_count",
+        "failure_reason",
+        "outcome_state",
+        "next_retry_display",
+        "lease_expires_at",
+        "completed_at",
+        "created_at",
+        "notification_attempts_display",
+        "unresolved_portions",
         "refund_progress_display",
-        *tuple(field.name for field in OutboxWork._meta.fields),
     )
+    fields = readonly_fields
 
     def get_urls(self):
         return [
@@ -304,6 +329,88 @@ class OutboxWorkAdmin(ModelAdmin):
             or payload.get("reference")
             or "-"
         )
+
+    @admin.display(description="State")
+    def notification_state(self, obj):
+        if obj.work_type != "notification":
+            return obj.status
+        if obj.completed_at is not None and obj.status == "completed":
+            return "completed"
+        if obj.status == "exhausted":
+            return "failed (exhausted)"
+        if obj.status == "pending" and obj.failure_reason:
+            return "failed (pending retry)"
+        return obj.status
+
+    @admin.display(description="Recipient")
+    def recipient(self, obj):
+        if obj.work_type != "notification":
+            return "-"
+        attempt = obj.notification_attempts.order_by("-id").first()
+        payload = obj.payload if isinstance(obj.payload, dict) else {}
+        customer_id = (
+            attempt.customer_id
+            if attempt is not None
+            else payload.get("customer_id")
+        )
+        telegram_id = (
+            attempt.recipient_telegram_id
+            if attempt is not None
+            else (payload.get("telegram_id") or payload.get("user_id"))
+        )
+        parts = []
+        if customer_id:
+            parts.append(
+                format_html(
+                    '<a href="{}">Customer #{}</a>',
+                    reverse(
+                        "admin:access_customer_change",
+                        args=[customer_id],
+                    ),
+                    customer_id,
+                )
+            )
+        if telegram_id:
+            parts.append(f"Telegram {telegram_id}")
+        if not parts:
+            return "-"
+        return format_html("{}", " · ".join(str(part) for part in parts))
+
+    @admin.display(description="Outcome")
+    def outcome_state(self, obj):
+        if isinstance(obj.outcome, dict) and obj.outcome.get("state"):
+            return obj.outcome["state"]
+        return "-"
+
+    @admin.display(description="Notification attempts")
+    def notification_attempts_display(self, obj):
+        if obj.work_type != "notification":
+            return "-"
+        lines = []
+        for attempt in obj.notification_attempts.order_by("attempted_at", "id"):
+            line = (
+                f"{attempt.outcome} · "
+                f"{format_tehran_datetime(attempt.attempted_at, include_seconds=True)}"
+            )
+            if attempt.failure_reason:
+                line += f" · {attempt.failure_reason}"
+            if attempt.next_retry_at is not None:
+                line += (
+                    " · next retry "
+                    f"{format_tehran_datetime(attempt.next_retry_at, include_seconds=True)}"
+                )
+            lines.append(line)
+        if not lines:
+            return "-"
+        return format_html("{}", " | ".join(lines))
+
+    @admin.display(description="Next retry at")
+    def next_retry_display(self, obj):
+        if obj.completed_at is not None or obj.next_retry_at is None:
+            return "-"
+        if obj.status in {"completed", "skipped", "exhausted"}:
+            return "-"
+        return format_tehran_datetime(obj.next_retry_at, include_seconds=True)
 
     def retry_notification_view(self, request, work_id):
         opts = self.opts
@@ -402,6 +509,74 @@ class OutboxWorkAdmin(ModelAdmin):
 
     def has_delete_permission(self, request, obj=None):
         return False
+
+
+@admin.register(NotificationAttempt)
+class NotificationAttemptAdmin(ModelAdmin):
+    actions = None
+    list_display = (
+        "work_effect_key",
+        "recipient",
+        "attempted_at_display",
+        "outcome",
+        "failure_reason_display",
+        "next_retry_display",
+    )
+    list_filter = ("outcome",)
+    search_fields = ("work__effect_key", "failure_reason")
+    readonly_fields = (
+        "work_effect_key",
+        "recipient",
+        "attempted_at_display",
+        "outcome",
+        "failure_reason_display",
+        "next_retry_display",
+    )
+    fields = readonly_fields
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
+
+    @admin.display(description="Effect key", ordering="work_id")
+    def work_effect_key(self, obj):
+        return obj.work.effect_key
+
+    @admin.display(description="Recipient")
+    def recipient(self, obj):
+        parts = []
+        if obj.customer_id:
+            parts.append(
+                format_html(
+                    '<a href="{}">Customer #{}</a>',
+                    reverse(
+                        "admin:access_customer_change",
+                        args=[obj.customer_id],
+                    ),
+                    obj.customer_id,
+                )
+            )
+        parts.append(f"Telegram {obj.recipient_telegram_id}")
+        return format_html("{}", " · ".join(str(part) for part in parts))
+
+    @admin.display(description="Attempted at")
+    def attempted_at_display(self, obj):
+        return format_tehran_datetime(obj.attempted_at, include_seconds=True)
+
+    @admin.display(description="Failure reason")
+    def failure_reason_display(self, obj):
+        return obj.failure_reason or "-"
+
+    @admin.display(description="Next retry at")
+    def next_retry_display(self, obj):
+        if obj.next_retry_at is None:
+            return "-"
+        return format_tehran_datetime(obj.next_retry_at, include_seconds=True)
 
 
 @admin.register(RefundPortion)
