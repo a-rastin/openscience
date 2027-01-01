@@ -502,3 +502,4 @@
 | `spec12-ticket10-test04` | A failed Order check rolls back the image while retaining schema, Manager pricing and one refund |
 | `spec12-ticket10-test05` | An incompatible rollback pauses the deployment, restores and reconciles before resuming the old image |
 | `spec12-ticket10-test06` | A release decision blocks production traffic when required rehearsal evidence is missing or failed |
+| `spec12-ticket10-test07` | Upgrade and rollback rehearsal runbook and release decision evidence are documented |
