@@ -23,6 +23,7 @@ def healthy_capacity_probe(_path):
 def test_stalled_poller_is_distinguished_from_idle_empty_polls_and_recovery():
     base = datetime(2027, 1, 1, 12, 0, tzinfo=timezone.utc)
     record_heartbeat("poller", at=base, detail={"empty_poll": True})
+    record_heartbeat("dispatcher", at=base, detail={"dispatched": 0})
 
     idle = run_deployment_checks(
         now=base + timedelta(seconds=30),
