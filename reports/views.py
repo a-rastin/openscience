@@ -8,6 +8,7 @@ from orders.services import format_tehran_datetime
 from outbox import clock
 from reports.queries import (
     InvalidWorkListFilter,
+    outstanding_amounts,
     overdue_revisions,
 )
 
@@ -40,6 +41,37 @@ def work_lists_view(request):
     except InvalidWorkListFilter as exc:
         return HttpResponse(str(exc), status=400)
 
+    amount_rows = []
+    for row in outstanding_amounts():
+        if row["obligation"] is not None:
+            origin_url = reverse(
+                "admin:payments_paymentobligation_change",
+                args=[row["obligation"].pk],
+            )
+            origin_label = f"Payment obligation #{row['obligation'].pk}"
+        else:
+            origin_url = (
+                reverse(
+                    "admin:revisions_revision_change",
+                    args=[row["revision"].pk],
+                )
+                + f"#revision-version-{row['revision'].version}"
+            )
+            origin_label = f"Revision {row['revision'].reference}"
+        amount_rows.append(
+            {
+                **row,
+                "customer_url": reverse(
+                    "admin:access_customer_change",
+                    args=[row["customer"].pk],
+                ),
+                "order_url": reverse(
+                    "admin:orders_order_change", args=[row["order"].pk]
+                ),
+                "origin_url": origin_url,
+                "origin_label": origin_label,
+            }
+        )
     revision_rows = [
         {
             "revision": revision,
@@ -67,6 +99,7 @@ def work_lists_view(request):
             **admin.site.each_context(request),
             "title": "Outstanding and overdue work",
             "filters": {"state": state or "", "deadline": deadline or ""},
+            "amount_rows": amount_rows,
             "revision_rows": revision_rows,
         },
     )

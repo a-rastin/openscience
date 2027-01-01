@@ -16,6 +16,40 @@
     <button type="submit">Filter</button>
   </form>
 
+  <section id="outstanding-amounts">
+    <h2>Outstanding amounts</h2>
+    {% if amount_rows %}
+    <table>
+      <thead>
+        <tr>
+          <th>Customer</th>
+          <th>Order</th>
+          <th>Purpose</th>
+          <th>Amount</th>
+          <th>Credit applied</th>
+          <th>Remaining Stars</th>
+          <th>Originating item</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in amount_rows %}
+        <tr>
+          <td><a href="{{ row.customer_url }}">{{ row.customer.telegram_id }} - {{ row.customer.display_name }}</a></td>
+          <td><a href="{{ row.order_url }}">{{ row.order.reference }}</a></td>
+          <td>{{ row.purpose_label }}</td>
+          <td>{{ row.amount }} Stars</td>
+          <td>{{ row.credit_applied }} Stars</td>
+          <td>{{ row.remaining_stars }} Stars</td>
+          <td><a href="{{ row.origin_url }}">{{ row.origin_label }}</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No outstanding amounts.</p>
+    {% endif %}
+  </section>
+
   <section id="overdue-revisions">
     <h2>Overdue Revisions</h2>
     {% if revision_rows %}
