@@ -404,3 +404,4 @@
 | `spec11-ticket06-test01` | Manager debit against reserved credit is rejected while a partial debit and compensating credit keep the original grant |
 | `spec11-ticket06-test02` | Adjustment validation rejects blank reasons and non-whole amounts while a compensating credit keeps the original ledger entry and grant |
 | `spec11-ticket06-test03` | Adjustment audit traces a redacted change and a failed audit write rolls back credits and debits |
+| `spec11-ticket06-test04` | Adjustment retries commit once, changed input conflicts, stale edits show latest balance and racing debits never overspend |
