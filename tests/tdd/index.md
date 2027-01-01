@@ -478,3 +478,4 @@
 | `spec12-ticket06-test07` | Private bytes are archived at the path retained in the File Reference |
 | `spec12-ticket07-test01` | A File Reference deleted after the recovery point stays inaccessible after restore |
 | `spec12-ticket07-test02` | Restored configuration stays inert and business records remain isolated and read-only |
+| `spec12-ticket07-test03` | Only File References with matching private bytes survive document recovery |
