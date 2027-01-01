@@ -359,3 +359,4 @@
 | `spec10-ticket02-test04` | Revision fee replay records one receipt and settlement while a conflicting charge enters reconciliation without other effects |
 | `spec10-ticket02-test05` | Bot renders Revision fee checkout invoice and history confirmation views |
 | `spec10-ticket03-test01` | A Customer replaces Revision text with a Word document then text while retaining every version |
+| `spec10-ticket03-test02` | Paid Revision amendments preserve fee, payment reference and settlement before and after payment |
