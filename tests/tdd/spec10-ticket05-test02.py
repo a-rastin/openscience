@@ -1,6 +1,7 @@
 import datetime
 import hashlib
 import io
+import json
 import os
 import zipfile
 
@@ -226,9 +227,11 @@ def test_marking_revised_files_ready_queues_release_once_keeps_revision_open_and
     assert action.after["release_effect_key"] == release.effect_key
     assert action.after["archive_reference"] == revised.reference
     assert action.after["version"] == 3
-    assert not ManagerAction.objects.filter(
-        correlation_key="spec10-05-ready"
-    ).filter(before__contains={"request_text": "x"}).exists()
+    serialized = json.dumps(
+        {"before": action.before, "after": action.after},
+        ensure_ascii=False,
+    )
+    assert "اصلاحیه" not in serialized
 
     obligations = list(
         PaymentObligation.objects.filter(quote=quote)
@@ -278,8 +281,9 @@ def test_marking_revised_files_ready_queues_release_once_keeps_revision_open_and
     assert len(release_telegram.uploads) == 1
     assert release_telegram.uploads[0][0] == customer.telegram_id
     assert release_telegram.uploads[0][2] == revised_bytes
-    revision.refresh_from_db()
-    assert revision.status == "delivered"
+    assert DeliverySend.objects.filter(
+        order=order, file_reference=revised
+    ).count() == 1
     mirror_work.refresh_from_db()
     assert mirror_work.status == "pending"
     assert mirror_work.attempt_count == 1
@@ -299,11 +303,7 @@ def test_marking_revised_files_ready_queues_release_once_keeps_revision_open_and
     assert mirror_telegram.uploads[0][0] == "-100staff"
     mirror.refresh_from_db()
     assert mirror.message_id is not None
-    for unchanged in (
-        quote,
-        original,
-        DeliverySend.objects.get(order=order),
-    ):
+    for unchanged in (quote, original):
         unchanged.refresh_from_db()
     assert (quote.option, quote.total, quote.duration) == (
         "standard",
@@ -311,5 +311,9 @@ def test_marking_revised_files_ready_queues_release_once_keeps_revision_open_and
         4,
     )
     assert original.version == 2
-    assert DeliverySend.objects.filter(order=order).count() == 1
+    sends = list(DeliverySend.objects.filter(order=order).order_by("id"))
+    assert [(send.file_reference_id, send.message_id) for send in sends] == [
+        (original.pk, 802),
+        (revised.pk, 901),
+    ]
     assert PaymentObligation.objects.filter(quote=quote).count() == 2

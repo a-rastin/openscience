@@ -15,7 +15,12 @@ from orders.documents import (
     _is_editable_docx,
     register_telegram_document,
 )
-from orders.models import DocumentDeletion, FileReference, Order
+from orders.models import (
+    DELIVERY_ARCHIVE_PURPOSES,
+    DocumentDeletion,
+    FileReference,
+    Order,
+)
 from orders.services import (
     TEHRAN_TZ,
     _gregorian,
@@ -23,6 +28,7 @@ from orders.services import (
     format_tehran_datetime,
 )
 from outbox import clock
+from outbox.services import commit_obligation
 from revisions.models import (
     OPEN_REVISION_STATUSES,
     Revision,
@@ -103,6 +109,32 @@ class RevisionConfirmStale(RevisionError):
 
 
 class RevisionConfirmUnavailable(RevisionError):
+    def __init__(self, revision, reason):
+        super().__init__(reason)
+        self.revision = revision
+        self.reason = reason
+
+
+class RevisionReadyUnauthorized(RevisionError):
+    pass
+
+
+class RevisionReadyNotFound(RevisionError):
+    pass
+
+
+class RevisionReadyRetryConflict(RevisionError):
+    pass
+
+
+class RevisionReadyStale(RevisionError):
+    def __init__(self, revision, order):
+        super().__init__("order_version_conflict")
+        self.revision = revision
+        self.order = order
+
+
+class RevisionReadyUnavailable(RevisionError):
     def __init__(self, revision, reason):
         super().__init__(reason)
         self.revision = revision
@@ -766,6 +798,150 @@ def confirm_revision(
             )
         ):
             raise RevisionConfirmRetryConflict()
+        return revision
+
+
+def _ready_matches(existing, revision, order, actor, reviewed_version):
+    return (
+        existing.manager_id == actor.pk
+        and existing.target_type == "revision"
+        and existing.target_id == str(revision.pk)
+        and existing.operation == "mark_revision_ready"
+        and existing.before.get("version") == reviewed_version
+        and existing.before.get("order_reference") == order.reference
+    )
+
+
+def mark_revision_ready(
+    revision_id, *, reviewed_version, actor, correlation_key
+):
+    if not _confirmation_authorized(actor):
+        raise RevisionReadyUnauthorized()
+    if (
+        isinstance(reviewed_version, bool)
+        or not isinstance(reviewed_version, int)
+        or reviewed_version < 1
+    ):
+        raise ValueError("reviewed_version must be a positive integer")
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise ValueError(
+            "correlation_key must be a non-empty string up to 64 characters"
+        )
+    stub = Revision.objects.filter(pk=revision_id).first()
+    if stub is None:
+        raise RevisionReadyNotFound()
+    try:
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .select_related("customer")
+                .filter(pk=stub.order_id)
+                .first()
+            )
+            if order is None:
+                raise RevisionReadyNotFound()
+            revision = (
+                Revision.objects.select_for_update()
+                .filter(pk=revision_id)
+                .first()
+            )
+            if revision is None:
+                raise RevisionReadyNotFound()
+            existing = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            if existing is not None:
+                if not _ready_matches(
+                    existing, revision, order, actor, reviewed_version
+                ):
+                    raise RevisionReadyRetryConflict()
+                return revision
+            if revision.status == "delivered":
+                raise RevisionReadyUnavailable(revision, "already_delivered")
+            if revision.status != "confirmed":
+                raise RevisionReadyUnavailable(revision, "not_confirmed")
+            if order.version != reviewed_version:
+                raise RevisionReadyStale(revision, order)
+            if ManagerAction.objects.filter(
+                target_type="revision",
+                target_id=str(revision.pk),
+                operation="mark_revision_ready",
+            ).exists():
+                raise RevisionReadyUnavailable(revision, "already_ready")
+            archive = (
+                FileReference.objects.filter(
+                    order=order,
+                    revision=revision,
+                    purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+                )
+                .order_by("-id")
+                .first()
+            )
+            if (
+                archive is None
+                or not archive.available
+                or DocumentDeletion.objects.filter(
+                    file_reference=archive
+                ).exists()
+            ):
+                raise RevisionReadyUnavailable(
+                    revision, "archive_unavailable"
+                )
+            if archive.version != order.version:
+                raise RevisionReadyStale(revision, order)
+            work = commit_obligation(
+                work_type="file_release",
+                effect_key=f"release:{order.reference}:v{archive.version}",
+                target_version=archive.version,
+                payload={
+                    "order_reference": order.reference,
+                    "telegram_id": order.customer.telegram_id,
+                    "document_reference": archive.reference,
+                },
+            )
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="revision",
+                target_id=str(revision.pk),
+                operation="mark_revision_ready",
+                correlation_key=correlation_key,
+                before={
+                    "status": revision.status,
+                    "order_reference": order.reference,
+                    "version": reviewed_version,
+                    "archive_reference": archive.reference,
+                    "archive_version": archive.version,
+                },
+                after={
+                    "status": revision.status,
+                    "order_reference": order.reference,
+                    "version": archive.version,
+                    "archive_reference": archive.reference,
+                    "archive_version": archive.version,
+                    "release_effect_key": work.effect_key,
+                },
+            )
+            return revision
+    except IntegrityError:
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is None:
+            raise
+        revision = Revision.objects.filter(pk=revision_id).first()
+        order = Order.objects.filter(pk=stub.order_id).first()
+        if (
+            revision is None
+            or order is None
+            or not _ready_matches(
+                existing, revision, order, actor, reviewed_version
+            )
+        ):
+            raise RevisionReadyRetryConflict() from None
         return revision
 
 

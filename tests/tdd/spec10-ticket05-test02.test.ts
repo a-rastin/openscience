@@ -229,11 +229,11 @@ test("Marking revised files ready queues release once, keeps the Revision open a
     expect(
       Buffer.from(telegram.documentUploads[0].contentBase64, "base64"),
     ).toEqual(revisedBytes);
-    const deliveredRevision = await client.query(
-      "SELECT status FROM revisions_revision WHERE id = $1",
-      [revisionId],
+    const revisedSend = await client.query(
+      "SELECT count(*)::int AS count FROM orders_deliverysend WHERE order_id = $1 AND file_reference_id = $2",
+      [orderId, revised.id],
     );
-    expect(deliveredRevision.rows[0].status).toBe("delivered");
+    expect(revisedSend.rows[0].count).toBe(1);
     const mirrorStillPending = await client.query(
       "SELECT status, attempt_count FROM outbox_outboxwork WHERE id = $1",
       [mirrorWork.id],

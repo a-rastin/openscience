@@ -176,16 +176,111 @@ class RevisionAdmin(ModelAdmin):
         )
         if revision is None:
             raise Http404
-        return render(
-            request,
-            "admin/revisions/revision/mark_ready.html",
-            {
-                "title": "Mark revised files ready",
-                "revision": revision,
-                "order": revision.order,
-                "expected_version": revision.order.version,
-                "correlation_key": uuid4().hex,
-            },
+
+        def render_page(*, status=200, error=None, version=None, key=None):
+            return render(
+                request,
+                "admin/revisions/revision/mark_ready.html",
+                {
+                    "title": "Mark revised files ready",
+                    "revision": revision,
+                    "order": revision.order,
+                    "expected_version": (
+                        version
+                        if version is not None
+                        else revision.order.version
+                    ),
+                    "correlation_key": key or uuid4().hex,
+                    "error": error,
+                },
+                status=status,
+            )
+
+        if request.method != "POST":
+            return render_page()
+        version_raw = next(
+            (
+                value
+                for value in (
+                    request.POST.get("expected_version"),
+                    request.POST.get("version"),
+                    request.POST.get("reviewed_version"),
+                )
+                if value
+            ),
+            "",
+        ).strip()
+        if (
+            not version_raw.isascii()
+            or not version_raw.isdigit()
+            or int(version_raw) < 1
+        ):
+            return render_page(
+                status=400,
+                error="Reviewed version must be a positive whole number.",
+            )
+        key = next(
+            (
+                value
+                for value in (
+                    request.POST.get("correlation_key"),
+                    request.POST.get("retry_key"),
+                    request.POST.get("idempotency_key"),
+                    request.headers.get("Idempotency-Key"),
+                )
+                if value
+            ),
+            "",
+        )
+        if not key:
+            key = uuid4().hex
+        if len(key) > 64:
+            return render_page(
+                status=400,
+                error="Retry key must be at most 64 characters.",
+            )
+        try:
+            ready = revisions_services.mark_revision_ready(
+                revision.pk,
+                reviewed_version=int(version_raw),
+                actor=request.user,
+                correlation_key=key,
+            )
+        except revisions_services.RevisionReadyUnauthorized:
+            raise PermissionDenied
+        except revisions_services.RevisionReadyNotFound:
+            raise Http404
+        except revisions_services.RevisionReadyStale as exc:
+            revision = exc.revision
+            return render_page(
+                status=409,
+                error=(
+                    "Order changed since review. "
+                    f"Latest version is {exc.order.version}."
+                ),
+                version=exc.order.version,
+                key=key,
+            )
+        except revisions_services.RevisionReadyUnavailable as exc:
+            revision = exc.revision
+            if exc.reason == "already_delivered":
+                error = "Revision is already delivered."
+            elif exc.reason == "already_ready":
+                error = "Revised files are already marked ready."
+            elif exc.reason == "archive_unavailable":
+                error = "No available revised delivery archive exists."
+            else:
+                error = "Revision is not confirmed."
+            return render_page(status=409, error=error, key=key)
+        except revisions_services.RevisionReadyRetryConflict:
+            return render_page(
+                status=409,
+                error="Retry key belongs to a different readiness action.",
+                key=key,
+            )
+        messages.success(request, "Revised files marked ready.")
+        return redirect(
+            reverse("admin:revisions_revision_change", args=[ready.pk])
         )
 
     def confirm_view(self, request, revision_id):
