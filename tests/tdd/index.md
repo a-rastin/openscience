@@ -411,3 +411,4 @@
 | `spec11-ticket07-test04` | Notification policy rejects invalid schedules and empty messages and stale edits while accepted changes commit redacted audit with idempotent retries |
 | `spec11-ticket07-test05` | Editing notification policy preserves prior send outcomes and rolled-back readiness replays without duplicate work |
 | `spec11-ticket08-test01` | A retry request for an already completed notice is rejected without changing the notice or recording recovery |
+| `spec11-ticket08-test02` | Notification attempt history shows the intended recipient, attempt times, outcomes and safe failure details without exposing message contents or tokens |
