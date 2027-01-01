@@ -381,3 +381,4 @@
 | `spec11-ticket01-test02` | MFA throttling locks at the limit, recovers after the delay, and expired sessions are rejected |
 | `spec11-ticket01-test03` | Two named Managers sign in with MFA, get secure HttpOnly cookies, full access, and logout invalidates sessions |
 | `spec11-ticket01-test04` | Forged writes without valid CSRF fail and valid submissions derive the actor from the session |
+| `spec11-ticket01-test05` | Successful sign-in is audited to the Manager with time, target, operation and correlation key without secrets or tokens |
