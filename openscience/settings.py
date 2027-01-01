@@ -166,6 +166,11 @@ UNFOLD = {
                         "icon": "receipt_long",
                         "link": reverse_lazy("external_stars_report"),
                     },
+                    {
+                        "title": "Settled installments and Revision fees",
+                        "icon": "summarize",
+                        "link": reverse_lazy("settled_value_report"),
+                    },
                 ],
             },
         ],

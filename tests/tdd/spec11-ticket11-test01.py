@@ -139,7 +139,7 @@ def test_settled_value_counts_mixed_deposit_once_without_top_up():
     client = Client()
     client.force_login(manager)
     page = client.get(
-        reverse("admin:settled_value_report"),
+        reverse("settled_value_report"),
         {"start": "1404/08/01", "end": "1404/08/01"},
         secure=True,
     )

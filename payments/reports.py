@@ -1,7 +1,100 @@
 from django.db.models import F, Value
 
 from outbox.models import RefundPortion
-from payments.models import PaymentReceipt
+from payments.models import PaymentAttempt, PaymentReceipt
+from wallet.models import WalletLedgerEntry
+
+PURPOSES = (("deposit", "Deposit"),)
+SOURCES = (("wallet", "Wallet credit"), ("external", "External Stars"))
+
+
+def _settled_entries(start, stop):
+    purpose_keys = [key for key, _label in PURPOSES]
+    entries = []
+    wallet_entries = (
+        WalletLedgerEntry.objects.filter(
+            allocation__isnull=False,
+            amount__lt=0,
+            created_at__gte=start,
+            created_at__lt=stop,
+        )
+        .select_related("allocation")
+        .order_by("id")
+    )
+    references = {row.allocation.attempt_reference for row in wallet_entries}
+    attempt_purposes = dict(
+        PaymentAttempt.objects.filter(reference__in=references).values_list(
+            "reference", "purpose"
+        )
+    )
+    for row in wallet_entries:
+        purpose = attempt_purposes.get(row.allocation.attempt_reference)
+        if purpose not in purpose_keys:
+            continue
+        entries.append(
+            {
+                "entry_type": "wallet_ledger",
+                "id": row.pk,
+                "stars": -row.amount,
+                "kind": "settlement",
+                "purpose": purpose,
+                "source": "wallet",
+            }
+        )
+    receipts = PaymentReceipt.objects.filter(
+        purpose__in=purpose_keys,
+        created_at__gte=start,
+        created_at__lt=stop,
+    ).order_by("id")
+    for row in receipts:
+        entries.append(
+            {
+                "entry_type": "payment_receipt",
+                "id": row.pk,
+                "stars": row.amount,
+                "kind": "settlement",
+                "purpose": row.purpose,
+                "source": "external",
+            }
+        )
+    return entries
+
+
+def settled_value(start, stop):
+    grouped = {
+        (purpose, source): []
+        for purpose, _label in PURPOSES
+        for source, _source_label in SOURCES
+    }
+    for entry in _settled_entries(start, stop):
+        grouped[(entry["purpose"], entry["source"])].append(entry)
+    purposes = []
+    net_settled = 0
+    for purpose, label in PURPOSES:
+        sources = []
+        purpose_total = 0
+        for source, source_label in SOURCES:
+            source_entries = grouped[(purpose, source)]
+            total = sum(entry["stars"] for entry in source_entries)
+            purpose_total += total
+            sources.append(
+                {
+                    "source": source,
+                    "label": source_label,
+                    "total": total,
+                    "entries": source_entries,
+                }
+            )
+        purposes.append(
+            {
+                "purpose": purpose,
+                "label": label,
+                "total": purpose_total,
+                "sources": sources,
+            }
+        )
+        net_settled += purpose_total
+    return {"purposes": purposes, "net_settled": net_settled}
 
 
 def external_stars(start, stop):
