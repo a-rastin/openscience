@@ -152,6 +152,22 @@ When a later worker invocation loads an `uncertain` refund whose completion time
 
 **Rejected alternative:** automatically resend after any timeout, treat uncertainty as terminal, or complete a portion from any negative transaction matching the amount without checking the original charge ID. Blind resending can duplicate an applied refund, treating uncertainty as terminal can hide an unapplied refund indefinitely, and ignoring the charge ID would let unrelated Telegram evidence complete or reopen the wrong portion.
 
+## Versioned notification policies keep required readiness immutable and preserve send outcomes
+
+**Id:** a9d823e7-e822-4cc6-8804-0c433e3d55bb
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-11 implementation decisions; ticket-07 acceptance criteria; commits 83dfbaa, 5ba15ba, 18de6cd
+**Revisit when:** readiness notices become optional or notification scheduling moves out of the outbox
+
+Notification configuration lives in one versioned `NotificationPolicy` row separate from `OutboxWork` send attempts, while the optional notification switch stays on `Configuration`. Each accepted policy edit locks both rows, increments the policy version, commits a redacted `update_notification_policy` audit entry in the same transaction and schedules optional `notification:policy:<version>:<customer>` work per intended recipient at the Tehran scheduled instant. Readiness remains enabled for the Order Customer and forged attempts to disable it or change its recipient are rejected; optional sends are suppressed at commit and rechecked by worker eligibility, while required readiness notices stay queued.
+
+**Reason:** keeping policy separate from attempts preserves prior send outcomes when Managers edit the message or recipients, and pinning scheduled work to the policy version prevents a later edit from rewriting or duplicating earlier obligations. A required readiness notice is the Customer's signal that Final Payment is available, so it must not be disableable through the same form that controls optional messages, and checking optional suppression in the worker too handles already-queued work when the setting is turned off. Committing policy, configuration, audit and scheduled work together keeps a failed audit write from leaving queued sends behind.
+
+**Rejected alternative:** store the policy on the mutable `Configuration` row with a single per-customer notification key, or allow readiness to be disabled through the form. A single mutable key and shared row would let policy edits overwrite schedule intent or lose prior attempt context, and disabling readiness would leave Customers unable to know Final Payment is available. Whether a separate policy history table was considered is unknown.
+
 ## Refund completion requires completed portions to total the Deposit
 
 **Id:** 957c1796-931c-4681-b234-5d432e1c09f1
