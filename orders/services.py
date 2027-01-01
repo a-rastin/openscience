@@ -8,6 +8,8 @@ from access.models import MutationRetry
 from audit.models import ManagerAction
 from orders.intake import intake_missing_step, intake_view
 from orders.models import (
+    DELIVERY_ARCHIVE_PURPOSES,
+    FileReference,
     IntakeAnswer,
     IntakeDraft,
     Order,
@@ -226,6 +228,19 @@ def order_detail(customer, reference):
                 "action": f"pay:final_payment:{order.reference}",
             }
         )
+    if order.state in {"paid_awaiting_delivery", "delivered"}:
+        archives = FileReference.objects.filter(
+            order=order,
+            available=True,
+            purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+        ).order_by("version", "id")
+        for archive in archives:
+            buttons.append(
+                {
+                    "text": "دریافت فایل",
+                    "action": f"file:{archive.pk}",
+                }
+            )
     if buttons:
         detail["buttons"] = buttons
     return detail
@@ -660,6 +675,162 @@ def decline_order(order_id, *, reviewed_version, actor, correlation_key):
             existing, order, actor, reviewed_version
         ):
             raise OrderDeclineRetryConflict()
+        return order
+
+
+class OrderReadinessError(Exception):
+    pass
+
+
+class OrderReadinessNotFound(OrderReadinessError):
+    pass
+
+
+class OrderReadinessUnauthorized(OrderReadinessError):
+    pass
+
+
+class OrderReadinessUnavailable(OrderReadinessError):
+    def __init__(self, order, reason="not_accepted"):
+        super().__init__(reason)
+        self.order = order
+        self.reason = reason
+
+
+class OrderReadinessStale(OrderReadinessError):
+    def __init__(self, order):
+        super().__init__("order_version_conflict")
+        self.order = order
+
+
+class OrderReadinessRetryConflict(OrderReadinessError):
+    pass
+
+
+def _readiness_authorized(actor):
+    return (
+        getattr(actor, "is_authenticated", False)
+        and getattr(actor, "is_active", False)
+        and getattr(actor, "is_staff", False)
+        and actor.has_perm("orders.change_order")
+    )
+
+
+def _readiness_matches(existing, order, actor, reviewed_version):
+    return (
+        existing.manager_id == actor.pk
+        and existing.target_type == "order"
+        and existing.target_id == str(order.pk)
+        and existing.operation == "mark_order_ready"
+        and existing.before.get("version") == reviewed_version
+    )
+
+
+def readiness_notice_text(order):
+    return (
+        f"فایل‌های سفارش {order.reference} آماده است. "
+        "اکنون می‌توانید تسویه‌حساب را پرداخت کنید."
+    )
+
+
+def mark_order_ready(order_id, *, reviewed_version, actor, correlation_key):
+    if not _readiness_authorized(actor):
+        raise OrderReadinessUnauthorized()
+    if (
+        isinstance(reviewed_version, bool)
+        or not isinstance(reviewed_version, int)
+        or reviewed_version < 1
+    ):
+        raise ValueError("reviewed_version must be a positive integer")
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise ValueError(
+            "correlation_key must be a non-empty string up to 64 characters"
+        )
+    try:
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .select_related("customer")
+                .filter(pk=order_id)
+                .first()
+            )
+            if order is None:
+                raise OrderReadinessNotFound()
+            existing = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            if existing is not None:
+                if not _readiness_matches(
+                    existing, order, actor, reviewed_version
+                ):
+                    raise OrderReadinessRetryConflict()
+                return order
+            if order.state != "accepted":
+                raise OrderReadinessUnavailable(order, "not_accepted")
+            if order.version != reviewed_version:
+                raise OrderReadinessStale(order)
+            archive = (
+                FileReference.objects.filter(
+                    order=order,
+                    purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+                    revision__isnull=True,
+                    available=True,
+                )
+                .order_by("-id")
+                .first()
+            )
+            if archive is None:
+                raise OrderReadinessUnavailable(order, "archive_unavailable")
+            previous_state = order.state
+            order.state = "ready_for_final_payment"
+            order.save(update_fields=["state"])
+            work = commit_obligation(
+                work_type="notification",
+                effect_key=f"notification:order_ready:{order.reference}",
+                target_version=order.version,
+                payload={
+                    "order_reference": order.reference,
+                    "customer_id": order.customer_id,
+                    "telegram_id": order.customer.telegram_id,
+                    "text": readiness_notice_text(order),
+                },
+            )
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="order",
+                target_id=str(order.pk),
+                operation="mark_order_ready",
+                correlation_key=correlation_key,
+                before={
+                    "state": previous_state,
+                    "version": order.version,
+                    "archive_reference": archive.reference,
+                    "archive_version": archive.version,
+                },
+                after={
+                    "state": order.state,
+                    "version": order.version,
+                    "archive_reference": archive.reference,
+                    "archive_version": archive.version,
+                    "notice_effect_key": work.effect_key,
+                },
+            )
+            return order
+    except IntegrityError:
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is None:
+            raise
+        order = Order.objects.filter(pk=order_id).first()
+        if order is None or not _readiness_matches(
+            existing, order, actor, reviewed_version
+        ):
+            raise OrderReadinessRetryConflict()
         return order
 
 

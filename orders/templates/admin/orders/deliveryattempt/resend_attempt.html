@@ -1,0 +1,24 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Controlled resend</h1>
+<p>
+  This delivery attempt has an uncertain Telegram outcome. Telegram may
+  already have accepted the original attempt, so resending may deliver a
+  duplicate physical message to the Customer.
+</p>
+<p>Order: {{ attempt.order.reference }}</p>
+<p>Document: {{ attempt.file_reference.purpose }} - version {{ attempt.version }}</p>
+<p>Recipient: {{ attempt.recipient_telegram_id }}</p>
+<p>Status: {{ attempt.status }} - Kind: {{ attempt.kind }} - Failure: {{ attempt.failure_reason|default:"-" }}</p>
+<p>Outcome: {{ attempt.outcome }}</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <p>
+    <label for="id_correlation_key">Retry key</label>
+    <input id="id_correlation_key" name="correlation_key" value="{{ correlation_key }}">
+  </p>
+  <button type="submit">Resend once</button>
+</form>
+{% endblock %}

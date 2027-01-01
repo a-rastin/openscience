@@ -1,4 +1,5 @@
 import datetime
+import hashlib
 
 import pytest
 
@@ -13,10 +14,11 @@ NOW = datetime.datetime(2027, 1, 3, 10, 0, tzinfo=datetime.UTC)
 class RecordingTelegram:
     def __init__(self):
         self.documents = []
+        self.uploads = []
 
-    def send_document(self, chat_id, document):
-        self.documents.append((chat_id, document))
-        return {"message_id": 1}
+    def send_document_bytes(self, chat_id, filename, content, *, caption=None):
+        self.uploads.append((chat_id, filename, content, caption))
+        return {"ok": True, "result": {"message_id": 1, "date": 1800000000}}
 
     def send_message(self, chat_id, text):
         raise AssertionError("unexpected message send")
@@ -119,7 +121,12 @@ def test_file_release_rejects_document_owned_by_another_order(member_checks):
 
 
 @pytest.mark.django_db
-def test_file_release_sends_order_document_to_order_customer(member_checks):
+def test_file_release_sends_order_document_to_order_customer(
+    settings, tmp_path, member_checks
+):
+    settings.PRIVATE_DOCUMENT_ROOT = tmp_path / "private-documents"
+    settings.PRIVATE_DOCUMENT_ROOT.mkdir()
+    content = b"%PDF-1.4\\narchive 850603\\n%%EOF\\n"
     customer = Customer.objects.create(telegram_id=850603)
     order = Order.objects.create(
         customer=customer,
@@ -128,7 +135,16 @@ def test_file_release_sends_order_document_to_order_customer(member_checks):
         state="paid_awaiting_delivery",
         version=1,
     )
-    FileReference.objects.create(order=order, reference="doc-850603")
+    path = settings.PRIVATE_DOCUMENT_ROOT / "doc-850603"
+    path.write_bytes(content)
+    FileReference.objects.create(
+        order=order,
+        reference="doc-850603",
+        purpose="archive",
+        storage_path=str(path),
+        checksum=hashlib.sha256(content).hexdigest(),
+        size=len(content),
+    )
     work = OutboxWork.objects.create(
         work_type="file_release",
         effect_key="release:850603",
@@ -142,11 +158,14 @@ def test_file_release_sends_order_document_to_order_customer(member_checks):
 
     result = process_outbox_work(work.id, telegram=telegram, now=NOW)
 
-    assert telegram.documents == [(customer.telegram_id, "doc-850603")]
+    assert telegram.uploads == [
+        (customer.telegram_id, "order-850603.zip", content, None)
+    ]
     assert member_checks == [customer.telegram_id]
     assert result.status == "completed"
-    assert result.outcome == {
-        "state": "succeeded",
-        "action": "send_document",
-        "response": {"message_id": 1},
-    }
+    assert result.outcome["state"] == "succeeded"
+    assert result.outcome["action"] == "send_document"
+    assert result.outcome["message_id"] == 1
+    assert result.outcome["sent_at"] == "2027-01-15T08:00:00+00:00"
+    order.refresh_from_db()
+    assert order.state == "delivered"

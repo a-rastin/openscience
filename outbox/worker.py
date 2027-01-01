@@ -1,6 +1,8 @@
+import hashlib
 import inspect
 import secrets
 from datetime import timedelta
+from pathlib import Path
 
 from django.conf import settings
 from django.db import transaction
@@ -8,6 +10,14 @@ from django.db import transaction
 from access.membership import (
     ChannelMembershipRequired,
     require_channel_membership,
+)
+from orders.delivery import (
+    DeliveryDeferred,
+    DeliveryMembershipUnavailable,
+    DeliveryRejected,
+    DeliveryUncertain,
+    DeliveryWaitingForMembership,
+    deliver_order_archive,
 )
 from orders.models import DELIVERY_ARCHIVE_PURPOSES, FileReference, Order
 from outbox import clock
@@ -71,9 +81,36 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
         return token, work
 
 
+def _record_mirror_evidence(work, outcome):
+    if work.work_type != "document_mirror" or not isinstance(outcome, dict):
+        return
+    channel_id = outcome.get("channel_id")
+    message_id = outcome.get("message_id")
+    if not (
+        outcome.get("state") == "succeeded"
+        and isinstance(channel_id, str)
+        and channel_id
+        and isinstance(message_id, int)
+        and not isinstance(message_id, bool)
+        and message_id > 0
+    ):
+        return
+    from orders.models import DocumentMirror
+
+    mirror = (
+        DocumentMirror.objects.select_for_update().filter(work=work).first()
+    )
+    if mirror is not None and mirror.message_id is None:
+        mirror.channel_id = channel_id
+        mirror.message_id = message_id
+        mirror.sent_at = clock.now()
+        mirror.save(update_fields=["channel_id", "message_id", "sent_at"])
+
+
 def record_work_outcome(work_id, *, token, outcome):
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        _record_mirror_evidence(work, outcome)
         if (
             work.completed_at is not None
             or work.status != "pending"
@@ -124,6 +161,43 @@ def _mark_refunded_obligation(work):
 def _check_eligibility(work):
     payload = work.payload if isinstance(work.payload, dict) else {}
     reference = payload.get("order_reference") or payload.get("reference")
+    if work.work_type == "document_mirror":
+        if not isinstance(reference, str) or not reference:
+            raise WorkSkipped("mirror_document_missing")
+        order = Order.objects.filter(reference=reference).first()
+        if order is None:
+            raise WorkSkipped("mirror_document_missing")
+        document_reference = payload.get("document_reference") or payload.get(
+            "document"
+        )
+        if not isinstance(document_reference, str) or not document_reference:
+            raise WorkSkipped("mirror_document_missing")
+        document = FileReference.objects.filter(
+            order=order, reference=document_reference
+        ).first()
+        if document is None:
+            raise WorkSkipped("mirror_document_missing")
+        from orders.models import DocumentDeletion
+
+        if DocumentDeletion.objects.filter(file_reference=document).exists():
+            raise WorkSkipped("document_deleted")
+        if not document.available:
+            raise WorkSkipped("document_unavailable")
+        if document.version != work.target_version:
+            raise WorkSkipped("document_version_changed")
+        if (
+            payload.get("version") is not None
+            and payload.get("version") != document.version
+        ):
+            raise WorkSkipped("document_version_changed")
+        from orders.models import DocumentMirror
+
+        mirror = DocumentMirror.objects.filter(
+            file_reference=document
+        ).only("message_id").first()
+        if mirror is not None and mirror.message_id is not None:
+            raise WorkSkipped("mirror_completed")
+        return order
     order = None
     if isinstance(reference, str) and reference:
         order = Order.objects.filter(reference=reference).first()
@@ -150,17 +224,18 @@ def _check_eligibility(work):
             if not FileReference.objects.filter(reference=document).exists():
                 raise WorkDeferred("release_archive_unavailable")
             raise WorkSkipped("release_ineligible")
+        from orders.models import DocumentDeletion
+
+        if DocumentDeletion.objects.filter(
+            file_reference=document_reference
+        ).exists():
+            raise WorkSkipped("document_deleted")
         if not document_reference.available:
             raise WorkDeferred("release_archive_unavailable")
-        if (
-            document_reference.purpose
-            and document_reference.purpose not in DELIVERY_ARCHIVE_PURPOSES
-        ):
+        if document_reference.purpose not in DELIVERY_ARCHIVE_PURPOSES:
             raise WorkSkipped("release_ineligible")
-        try:
-            require_channel_membership(telegram_id)
-        except ChannelMembershipRequired:
-            raise WorkWaitingForMembership("channel_membership_required")
+        if document_reference.version != work.target_version:
+            raise WorkSkipped("target_version_changed")
     return order
 
 
@@ -236,6 +311,21 @@ def _record_uncertain(
     now = now or clock.now()
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
+        if (
+            work.work_type == "document_mirror"
+            and work.status == "skipped"
+            and work.completed_at is not None
+            and isinstance(work.outcome, dict)
+            and work.outcome.get("reason") == "document_deleted"
+        ):
+            from orders.retention import preserve_uncertain_mirror_copy
+
+            preserve_uncertain_mirror_copy(
+                work,
+                reason=reason,
+                outcome={"state": "uncertain", "reason": reason},
+            )
+            return work
         if (
             work.completed_at is not None
             or work.status != "pending"
@@ -330,19 +420,216 @@ def _record_retry(
         return work
 
 
+def _extract_message_id(response):
+    if not isinstance(response, dict):
+        return None
+    result = response.get("result")
+    container = result if isinstance(result, dict) else response
+    message_id = container.get("message_id")
+    if (
+        isinstance(message_id, bool)
+        or not isinstance(message_id, int)
+        or message_id < 1
+    ):
+        return None
+    return message_id
+
+
+def _process_document_mirror(work, *, token, telegram, now, order):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    document_reference = payload.get("document_reference") or payload.get(
+        "document"
+    )
+    document = FileReference.objects.filter(
+        order=order, reference=document_reference
+    ).first()
+    if (
+        document is None
+        or not document.available
+        or document.version != work.target_version
+    ):
+        return _record_skipped(
+            work.id,
+            token=token,
+            reason="document_unavailable",
+            now=now,
+        )
+    try:
+        root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
+        path = Path(document.storage_path).resolve(strict=True)
+        if not path.is_relative_to(root) or not path.is_file():
+            raise OSError("invalid private path")
+        content = path.read_bytes()
+    except OSError:
+        return _record_skipped(
+            work.id,
+            token=token,
+            reason="document_unavailable",
+            now=now,
+        )
+    if (
+        (document.size is not None and len(content) != document.size)
+        or (
+            document.checksum
+            and hashlib.sha256(content).hexdigest() != document.checksum
+        )
+    ):
+        return _record_skipped(
+            work.id,
+            token=token,
+            reason="document_unavailable",
+            now=now,
+        )
+    channel_id = (
+        getattr(settings, "STAFF_CHANNEL_ID", "")
+        or getattr(settings, "PRIVATE_CHANNEL_ID", "")
+    )
+    if not isinstance(channel_id, str) or not channel_id.strip():
+        return _record_retry(
+            work.id,
+            token=token,
+            now=now,
+            reason="staff_channel_not_configured",
+        )
+    caption = f"Document v{document.version} · {document.purpose or 'file'}"
+    filename = f"document-v{document.version}"
+    try:
+        response = telegram.send_document_bytes(
+            channel_id, filename, content, caption=caption
+        )
+    except TelegramError as error:
+        if error.ambiguous:
+            return _record_uncertain(work.id, token=token, now=now)
+        return _record_retry(
+            work.id,
+            token=token,
+            now=now,
+            retry_after=error.retry_after,
+            reason=error.reason,
+        )
+    except Exception:
+        return _record_uncertain(work.id, token=token, now=now)
+    message_id = _extract_message_id(response)
+    if message_id is None:
+        return _record_uncertain(
+            work.id,
+            token=token,
+            now=now,
+            reason="telegram_invalid_response",
+        )
+    from orders.models import DocumentDeletion
+    from orders.retention import track_channel_copy_for_removal
+
+    deletion = (
+        DocumentDeletion.objects.filter(file_reference=document)
+        .only("pk")
+        .first()
+    )
+    if deletion is not None:
+        track_channel_copy_for_removal(
+            deletion.pk,
+            channel_id=channel_id,
+            message_id=message_id,
+            now=now,
+        )
+        return OutboxWork.objects.get(pk=work.id)
+    outcome = {
+        "state": "succeeded",
+        "action": "send_document",
+        "channel_id": channel_id,
+        "message_id": message_id,
+    }
+    if record_work_outcome(work.id, token=token, outcome=outcome) is None:
+        deletion = (
+            DocumentDeletion.objects.filter(file_reference=document)
+            .only("pk")
+            .first()
+        )
+        if deletion is not None:
+            track_channel_copy_for_removal(
+                deletion.pk,
+                channel_id=channel_id,
+                message_id=message_id,
+                now=now,
+            )
+        return OutboxWork.objects.get(pk=work.id)
+    return complete_work(work.id, token=token, now=now)
+
+
+def _process_file_release(work, *, token, telegram, now, order):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    document = payload.get("document_reference") or payload.get("document")
+    if not isinstance(document, str) or not document:
+        return _record_skipped(
+            work.id, token=token, reason="release_ineligible", now=now
+        )
+    recipient = payload.get("telegram_id")
+    if recipient is None:
+        recipient = payload.get("user_id")
+    if recipient is None:
+        recipient = order.customer.telegram_id
+    try:
+        result = deliver_order_archive(
+            order_reference=order.reference,
+            document_reference=document,
+            target_version=work.target_version,
+            recipient_telegram_id=recipient,
+            work=work,
+            telegram=telegram,
+            now=now,
+            membership_check=require_channel_membership,
+        )
+    except DeliveryRejected as error:
+        return _record_skipped(
+            work.id, token=token, reason=error.reason, now=now
+        )
+    except DeliveryDeferred as error:
+        return _record_retry(
+            work.id, token=token, now=now, reason=error.reason
+        )
+    except DeliveryWaitingForMembership as error:
+        return _record_waiting_for_membership(
+            work.id, token=token, reason=error.reason
+        )
+    except DeliveryMembershipUnavailable as error:
+        return _record_retry(
+            work.id, token=token, now=now, reason=error.reason
+        )
+    except DeliveryUncertain as error:
+        return _record_uncertain(
+            work.id, token=token, now=now, reason=error.reason
+        )
+    except TelegramError as error:
+        if error.ambiguous:
+            return _record_uncertain(work.id, token=token, now=now)
+        return _record_retry(
+            work.id,
+            token=token,
+            now=now,
+            retry_after=error.retry_after,
+            reason=error.reason,
+        )
+    except Exception:
+        return _record_uncertain(work.id, token=token, now=now)
+    send = result.send
+    outcome = {
+        "state": "succeeded",
+        "action": "send_document",
+        "version": send.version,
+        "recipient_telegram_id": send.recipient_telegram_id,
+        "message_id": send.message_id,
+        "sent_at": send.sent_at.isoformat(),
+        "response": result.response,
+    }
+    if record_work_outcome(work.id, token=token, outcome=outcome) is None:
+        return OutboxWork.objects.get(pk=work.id)
+    return complete_work(work.id, token=token, now=now)
+
+
 def _prepare_action(work, telegram, *, order=None):
-    if work.work_type not in {"notification", "file_release", "refund"}:
+    if work.work_type not in {"notification", "refund"}:
         raise ValueError(f"unsupported work type: {work.work_type}")
     payload = work.payload if isinstance(work.payload, dict) else {}
-    if work.work_type == "file_release":
-        document = payload.get("document_reference") or payload.get("document")
-        if not isinstance(document, str) or not document:
-            raise ValueError("invalid file release payload")
-        if order is None:
-            raise ValueError("file release requires an order")
-        return "send_document", lambda: telegram.send_document(
-            order.customer.telegram_id, document
-        )
     telegram_id = payload.get("telegram_id") or payload.get("user_id")
     if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
         raise ValueError("invalid telegram recipient")
@@ -813,7 +1100,9 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
             telegram=telegram or TelegramAdapter(),
             now=now,
         )
-    if work.outcome is not None:
+    if work.outcome is not None and isinstance(work.outcome, dict) and (
+        work.outcome.get("state") == "succeeded"
+    ):
         return complete_work(work_id, token=token, now=now)
     try:
         order = _check_eligibility(work)
@@ -832,6 +1121,22 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
     telegram = telegram or TelegramAdapter()
     if work.work_type == "refund":
         return _process_refund(work, token=token, telegram=telegram, now=now)
+    if work.work_type == "document_mirror":
+        return _process_document_mirror(
+            work,
+            token=token,
+            telegram=telegram,
+            now=now,
+            order=order,
+        )
+    if work.work_type == "file_release":
+        return _process_file_release(
+            work,
+            token=token,
+            telegram=telegram,
+            now=now,
+            order=order,
+        )
     action, perform = _prepare_action(work, telegram, order=order)
     try:
         response = perform()

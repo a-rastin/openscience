@@ -306,3 +306,44 @@
 | `spec08-ticket06-test06` | A mixed Deposit timeout after Telegram applies the refund reconciles once with Manager and Customer views |
 | `spec08-bug03-test01` | Stale unsuccessful refund evidence cannot overwrite an in-flight refund claim |
 | `spec08-bug03-test02` | Concurrent reconciliation workers with delayed Telegram responses cannot overwrite an in-flight refund claim |
+| `spec09-ticket01-test01` | An oversized Telegram document is rejected with a Persian smaller-file prompt while the exact limit advances |
+| `spec09-ticket01-test02` | Unsafe and malformed uploads are rejected and quarantined while truncated downloads stay unavailable |
+| `spec09-ticket01-test03` | Accepted uploads persist verified bytes with metadata, ownership checks and authorized Manager review access |
+| `spec09-ticket01-test04` | A storage write failure leaves no reference or advancement and retries without duplicating |
+| `spec09-ticket01-test05` | Document registration binds version and revision to the owning Order |
+| `spec09-ticket02-test01` | A Customer upload queues one pending mirror and rollback schedules no copy |
+| `spec09-ticket02-test02` | The worker mirrors exact validated bytes to the staff channel with a redacted caption |
+| `spec09-ticket02-test03` | Completed mirrors do not repeat and a second document gets a distinct copy without counting as delivery |
+| `spec09-ticket02-test04` | Exhausted mirrors stay visible and only an audited Manager retry resends |
+| `spec09-ticket02-test05` | Withdrawn or quarantined documents produce no outgoing bytes and failed mirrors leave fulfillment eligible |
+| `spec09-ticket02-test06` | Mirror persistence, redacted delivery, audited retry and availability checks work at the Django seam |
+| `spec09-ticket03-test01` | A Manager uploads a complete accepted Order ZIP while unauthorized, unaccepted, unconfirmed Revision and stale submissions are rejected and consent is shown |
+| `spec09-ticket03-test02` | A 50,000,000-byte ZIP is accepted while 50,000,001 bytes is rejected with a Persian smaller-file request and no side effects |
+| `spec09-ticket03-test03` | Unsafe archives are rejected and quarantined without creating archives, mirrors or work |
+| `spec09-ticket03-test04` | All six offerings require main PDF and DOCX, slide offerings require separate PDF and HTML slides, and paper accepts just its two files |
+| `spec09-ticket03-test05` | The original ZIP is verified in private storage with one mirror and a redacted audit while a revised archive keeps its own version and Revision link |
+| `spec09-ticket03-test06` | Racing two uploads for one version lets one archive win while identical retries return it and replacements cannot change bytes or schedule another copy |
+| `spec09-ticket03-test07` | Manager consent view guards, archive safety and format checks, mirror and audit evidence, revision links and retries work at the Django seam |
+| `spec09-ticket04-test01` | Original readiness denies payment and release before marking and rejects unavailable archives, stale versions and unauthorized actions without changing the Order |
+| `spec09-ticket04-test02` | A failed private mirror does not block original readiness, the owner sees the Persian ready status and fixed payment while exactly one required notice is queued even with optional notifications disabled |
+| `spec09-ticket04-test03` | Readiness commits its transition, notice and audit atomically, rolls back on notice enqueue failure, retries a later Telegram outage and deduplicates repeated or concurrent actions |
+| `spec09-ticket04-test04` | Notice receipt and checkout approval alone never release bytes while Stars and Wallet settlements each queue one release for the registered original archive and revised archives reopen nothing |
+| `spec09-ticket04-test05` | Manager readiness guards, mirror-independent original transition with required notice and audit, rollback and outage retry, original-archive releases on Stars and Wallet settlements, and revised-archive non-reopening work at the Django seam |
+| `spec09-ticket05-test01` | Paid release waits for membership and an inconclusive membership check retries without sending bytes |
+| `spec09-ticket05-test02` | Rejoined Customer retrieves the pending version once while concurrent retrieval and queued release cannot duplicate the initial send |
+| `spec09-ticket05-test03` | Release and retrieval reject unauthorized, mismatched, unpaid, non-delivery, unavailable and tampered files without sending bytes |
+| `spec09-ticket05-test04` | Definite send failure keeps paid release pending without evidence and a failed staff mirror does not block Customer delivery |
+| `spec09-ticket05-test05` | Sent ZIP matches the Manager upload and confirmed delivery records Telegram evidence and timestamp without replay duplication |
+| `spec09-ticket05-test06` | Delivery evidence, failover retry, rejected targets, membership waiting and retrieval work at the Django seam |
+| `spec09-ticket06-test01` | A lost Telegram response records an uncertain delivery attempt and leaves the paid Order pending without delivery evidence |
+| `spec09-ticket06-test02` | Replaying recovered uncertain work or retrieving it sends nothing and shows the Manager the duplicate-message risk |
+| `spec09-ticket06-test03` | Unauthorized resend is denied and racing authorized resends confirm once with a redacted audit while retaining the uncertain attempt |
+| `spec09-ticket06-test04` | Controlled resend and Customer redelivery repeat release checks for departure, tampering and deletion then send retained bytes unchanged |
+| `spec09-ticket06-test05` | First confirmed original resend stays the eligibility start across later redelivery and a confirmed revised version |
+| `spec09-ticket06-test06` | Uncertain attempts, replay refusal, controlled resend authorization and audit, and repeated release checks work at the Django seam |
+| `spec09-ticket07-test01` | Repeated retention reviews keep retained versions accessible past the free Revision month and show channel copy status |
+| `spec09-ticket07-test02` | Authorized deletion atomically records deletion, blocks access, cancels queued work and audits redacted while unrelated documents stay accessible |
+| `spec09-ticket07-test03` | Deletion blocks leased release and queued mirror workers, denied retrieval and resend, and tracks an in-flight channel copy for removal |
+| `spec09-ticket07-test04` | Deletion removes private bytes and requests channel copy removal while unresolved Telegram outcomes stay visible and retry without claimed success |
+| `spec09-ticket07-test05` | Restored pre-deletion snapshot bytes and stale jobs stay blocked after reapplying deletion records while an unrelated retained archive is retrievable |
+| `spec09-ticket07-test06` | Retention review, deletion authorization and audit, cleanup failures, deletion races and restore reapply work at the Django seam |

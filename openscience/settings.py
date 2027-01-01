@@ -34,8 +34,15 @@ PRIVATE_DOCUMENT_ROOT = Path(
         "PRIVATE_DOCUMENT_ROOT", Path.home() / ".local/share/openscience/private-documents"
     )
 ).resolve()
+PRIVATE_DOCUMENT_QUARANTINE_ROOT = os.environ.get(
+    "PRIVATE_DOCUMENT_QUARANTINE_ROOT", ""
+)
 PUBLIC_CHANNEL_ID = os.environ.get("PUBLIC_CHANNEL_ID", "")
 PUBLIC_CHANNEL_JOIN_URL = os.environ.get("PUBLIC_CHANNEL_JOIN_URL", "")
+PRIVATE_CHANNEL_ID = os.environ.get(
+    "PRIVATE_CHANNEL_ID", os.environ.get("STAFF_CHANNEL_ID", "")
+)
+STAFF_CHANNEL_ID = os.environ.get("STAFF_CHANNEL_ID", PRIVATE_CHANNEL_ID)
 OUTBOX_LEASE_SECONDS = int(os.environ.get("OUTBOX_LEASE_SECONDS", "60"))
 OUTBOX_RETRY_BACKOFF_SECONDS = int(
     os.environ.get("OUTBOX_RETRY_BACKOFF_SECONDS", "5")
@@ -44,6 +51,9 @@ OUTBOX_VERIFICATION_BACKOFF_SECONDS = int(
     os.environ.get("OUTBOX_VERIFICATION_BACKOFF_SECONDS", "5")
 )
 OUTBOX_MAX_ATTEMPTS = int(os.environ.get("OUTBOX_MAX_ATTEMPTS", "3"))
+RETENTION_REVIEW_PERIOD_DAYS = int(
+    os.environ.get("RETENTION_REVIEW_PERIOD_DAYS", "30")
+)
 CELERY_BROKER_URL = os.environ.get(
     "CELERY_BROKER_URL", "redis://127.0.0.1:6379/0"
 )

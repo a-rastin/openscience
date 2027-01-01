@@ -1,3 +1,6 @@
+import { createHash } from "node:crypto";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import pg from "pg";
 import { expect, test } from "vitest";
 import { runOutbox } from "../harness/outbox";
@@ -159,11 +162,21 @@ test("Link opening, Deposit settlement, top-up, paid Revision and redelivery add
               ($1, 'final_payment', 425, 'unpaid')`,
       [quote.rows[0].id],
     );
+    const archiveBytes = Buffer.from("PK\x03\x04referral-archive-974702");
+    mkdirSync(state.privateDocumentRoot, { recursive: true });
+    const archivePath = join(state.privateDocumentRoot, archiveRef);
+    writeFileSync(archivePath, archiveBytes);
     await client.query(
       `INSERT INTO orders_filereference
          (order_id, reference, purpose, available, storage_path, checksum, size)
-       VALUES ($1, $2, 'archive', TRUE, $3, 'checksum', 100)`,
-      [orderId, archiveRef, `/private/${archiveRef}`],
+       VALUES ($1, $2, 'archive', TRUE, $3, $4, $5)`,
+      [
+        orderId,
+        archiveRef,
+        archivePath,
+        createHash("sha256").update(archiveBytes).digest("hex"),
+        archiveBytes.length,
+      ],
     );
 
     const depositStarted = await sendUpdate(invitedId, {
@@ -300,16 +313,21 @@ test("Link opening, Deposit settlement, top-up, paid Revision and redelivery add
     };
     await queueDelivery("delivery-fixture-974702");
     let telegram = await control("GET");
-    expect(telegram.documents).toEqual([
-      { chatId: invitedId, document: archiveRef },
-    ]);
+    expect(telegram.documents).toEqual([]);
+    expect(telegram.documentUploads).toHaveLength(1);
+    expect(telegram.documentUploads[0]).toMatchObject({ chatId: invitedId });
+    expect(
+      Buffer.from(telegram.documentUploads[0].contentBase64, "base64"),
+    ).toEqual(archiveBytes);
     await assertNoRewards();
     await queueDelivery("redelivery-fixture-974702");
     telegram = await control("GET");
-    expect(telegram.documents).toEqual([
-      { chatId: invitedId, document: archiveRef },
-      { chatId: invitedId, document: archiveRef },
-    ]);
+    expect(telegram.documents).toEqual([]);
+    expect(telegram.documentUploads).toHaveLength(2);
+    expect(telegram.documentUploads[1]).toMatchObject({ chatId: invitedId });
+    expect(
+      Buffer.from(telegram.documentUploads[1].contentBase64, "base64"),
+    ).toEqual(archiveBytes);
     await assertNoRewards();
   } finally {
     await client.end();

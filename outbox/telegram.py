@@ -3,6 +3,7 @@ import json
 import urllib.error
 import urllib.parse
 import urllib.request
+import uuid
 
 from django.conf import settings
 
@@ -36,6 +37,45 @@ class TelegramAdapter:
         return self._post(
             "sendDocument", {"chat_id": chat_id, "document": document}
         )
+
+    def delete_message(self, chat_id, message_id):
+        return self._post(
+            "deleteMessage",
+            {"chat_id": chat_id, "message_id": message_id},
+        )
+
+    def send_document_bytes(self, chat_id, filename, content, *, caption=None):
+        boundary = f"----openscience{uuid.uuid4().hex}"
+        fields = {"chat_id": str(chat_id)}
+        if caption:
+            fields["caption"] = caption
+        parts = [
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; '
+                f'name="{name}"\r\n\r\n{value}\r\n'
+            ).encode()
+            for name, value in fields.items()
+        ]
+        safe_name = filename.replace('"', "").replace("\r", "").replace("\n", "")
+        parts.append(
+            (
+                f"--{boundary}\r\nContent-Disposition: form-data; "
+                f'name="document"; filename="{safe_name}"\r\n'
+                "Content-Type: application/octet-stream\r\n\r\n"
+            ).encode()
+            + content
+            + b"\r\n"
+        )
+        parts.append(f"--{boundary}--\r\n".encode())
+        request = urllib.request.Request(
+            f"{self.base_url}/bot{self.token}/sendDocument",
+            data=b"".join(parts),
+            headers={
+                "Content-Type": f"multipart/form-data; boundary={boundary}"
+            },
+            method="POST",
+        )
+        return self._execute(request)
 
     def refund_stars(self, user_id, telegram_payment_charge_id):
         return self._post(
@@ -83,6 +123,9 @@ class TelegramAdapter:
             headers={"Content-Type": "application/json"},
             method="POST",
         )
+        return self._execute(request)
+
+    def _execute(self, request):
         try:
             with urllib.request.urlopen(request, timeout=10) as response:
                 return json.loads(response.read())

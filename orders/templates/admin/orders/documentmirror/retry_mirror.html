@@ -1,0 +1,17 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Retry document mirror</h1>
+<p>Order: {{ mirror.file_reference.order.reference }}</p>
+<p>Document: {{ mirror.file_reference.purpose }} - version {{ mirror.file_reference.version }}</p>
+<p>Status: {{ work.status }} - Attempts: {{ work.attempt_count }} - Failure: {{ work.failure_reason|default:"-" }}</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <p>
+    <label for="id_correlation_key">Retry key</label>
+    <input id="id_correlation_key" name="correlation_key" value="{{ correlation_key }}">
+  </p>
+  <button type="submit">Queue retry</button>
+</form>
+{% endblock %}
