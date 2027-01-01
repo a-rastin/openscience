@@ -1,5 +1,6 @@
 from django.contrib import admin
-from django.urls import path
+from django.contrib.staticfiles.views import serve as serve_static
+from django.urls import path, re_path
 
 from access.dashboard import manager_login_view, manager_mfa_view
 from access.views import UpdateView
@@ -29,4 +30,5 @@ urlpatterns = [
     ),
     path("admin/", admin.site.urls),
     path("private/v1/updates/", UpdateView.as_view()),
+    re_path(r"^static/(?P<path>.*)$", serve_static, {"insecure": True}),
 ]

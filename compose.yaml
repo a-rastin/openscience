@@ -1,0 +1,198 @@
+name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    depends_on:
+      django:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DASHBOARD_HOST: ${DASHBOARD_HOST:?set DASHBOARD_HOST}
+      DJANGO_UPSTREAM: http://django:8000
+    volumes:
+      - type: bind
+        source: ./Caddyfile
+        target: /etc/caddy/Caddyfile
+        read_only: true
+      - type: volume
+        source: caddy_data
+        target: /data
+      - type: volume
+        source: caddy_config
+        target: /config
+    labels:
+      openscience.environment: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+
+  django:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    command: sh -c "python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000 --noreload"
+    environment:
+      OPENSCIENCE_ENV: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      DEBUG: "False"
+      ALLOWED_HOSTS: ${ALLOWED_HOSTS:?set ALLOWED_HOSTS}
+      BOT_API_TOKEN: ${BOT_API_TOKEN:?set BOT_API_TOKEN}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:?set TELEGRAM_BOT_USERNAME}
+      TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-https://api.telegram.org}
+      PUBLIC_CHANNEL_ID: ${PUBLIC_CHANNEL_ID:?set PUBLIC_CHANNEL_ID}
+      PUBLIC_CHANNEL_JOIN_URL: ${PUBLIC_CHANNEL_JOIN_URL:?set PUBLIC_CHANNEL_JOIN_URL}
+      PRIVATE_CHANNEL_ID: ${PRIVATE_CHANNEL_ID:?set PRIVATE_CHANNEL_ID}
+      STAFF_CHANNEL_ID: ${STAFF_CHANNEL_ID:?set STAFF_CHANNEL_ID}
+      DB_NAME: ${DB_NAME:?set DB_NAME}
+      DB_USER: ${DB_USER:?set DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      CELERY_BROKER_URL: redis://valkey:6379/${VALKEY_DB:-0}
+      PRIVATE_DOCUMENT_ROOT: /var/lib/openscience/private-documents
+      PRIVATE_DOCUMENT_QUARANTINE_ROOT: /var/lib/openscience/private-documents/quarantine
+    volumes:
+      - type: volume
+        source: private_documents
+        target: /var/lib/openscience/private-documents
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/admin/login/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+    labels:
+      openscience.environment: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+
+  poller:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      django:
+        condition: service_healthy
+    command: python -m bot.main
+    environment:
+      OPENSCIENCE_ENV: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
+      TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-https://api.telegram.org}
+      BOT_API_TOKEN: ${BOT_API_TOKEN:?set BOT_API_TOKEN}
+      BOT_API_BASE_URL: http://django:8000
+      SUPPORT_TELEGRAM_CONTACT: ${SUPPORT_TELEGRAM_CONTACT:-}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+    labels:
+      openscience.environment: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+
+  dispatcher:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      django:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    command: sh -c "while true; do python manage.py dispatch_outbox || true; sleep ${DISPATCH_INTERVAL_SECONDS:-5}; done"
+    environment:
+      OPENSCIENCE_ENV: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      DEBUG: "False"
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:?set TELEGRAM_BOT_USERNAME}
+      DB_NAME: ${DB_NAME:?set DB_NAME}
+      DB_USER: ${DB_USER:?set DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      CELERY_BROKER_URL: redis://valkey:6379/${VALKEY_DB:-0}
+    labels:
+      openscience.environment: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+
+  worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    depends_on:
+      django:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      valkey:
+        condition: service_healthy
+    command: sh -c "celery -A outbox.tasks worker --loglevel=INFO --concurrency=${CELERY_CONCURRENCY:-2}"
+    environment:
+      OPENSCIENCE_ENV: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+      SECRET_KEY: ${SECRET_KEY:?set SECRET_KEY}
+      DEBUG: "False"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?set TELEGRAM_BOT_TOKEN}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:?set TELEGRAM_BOT_USERNAME}
+      TELEGRAM_API_BASE_URL: ${TELEGRAM_API_BASE_URL:-https://api.telegram.org}
+      PUBLIC_CHANNEL_ID: ${PUBLIC_CHANNEL_ID:?set PUBLIC_CHANNEL_ID}
+      PUBLIC_CHANNEL_JOIN_URL: ${PUBLIC_CHANNEL_JOIN_URL:?set PUBLIC_CHANNEL_JOIN_URL}
+      PRIVATE_CHANNEL_ID: ${PRIVATE_CHANNEL_ID:?set PRIVATE_CHANNEL_ID}
+      STAFF_CHANNEL_ID: ${STAFF_CHANNEL_ID:?set STAFF_CHANNEL_ID}
+      DB_NAME: ${DB_NAME:?set DB_NAME}
+      DB_USER: ${DB_USER:?set DB_USER}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+      DB_HOST: postgres
+      DB_PORT: "5432"
+      CELERY_BROKER_URL: redis://valkey:6379/${VALKEY_DB:-0}
+      PRIVATE_DOCUMENT_ROOT: /var/lib/openscience/private-documents
+      PRIVATE_DOCUMENT_QUARANTINE_ROOT: /var/lib/openscience/private-documents/quarantine
+    volumes:
+      - type: volume
+        source: private_documents
+        target: /var/lib/openscience/private-documents
+    labels:
+      openscience.environment: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${DB_NAME:?set DB_NAME}
+      POSTGRES_USER: ${DB_USER:?set DB_USER}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD}
+    volumes:
+      - type: volume
+        source: postgres_data
+        target: /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    labels:
+      openscience.environment: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+
+  valkey:
+    image: valkey/valkey:8-alpine
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "valkey-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    labels:
+      openscience.environment: ${OPENSCIENCE_ENV:?set OPENSCIENCE_ENV}
+
+volumes:
+  postgres_data:
+    name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}_postgres_data
+  private_documents:
+    name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}_private_documents
+  caddy_data:
+    name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}_caddy_data
+  caddy_config:
+    name: ${COMPOSE_PROJECT_NAME:?set COMPOSE_PROJECT_NAME}_caddy_config
