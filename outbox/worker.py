@@ -31,6 +31,7 @@ from outbox.refunds import (
 )
 from outbox.telegram import TelegramAdapter, TelegramError, fetch_star_transactions
 from orders.transfers import TransferRejected, default_transfer_gate
+from payments.models import PaymentReconciliationCase
 
 RELEASE_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
 
@@ -913,6 +914,24 @@ def _process_refund(work, *, token, telegram, now):
     payload = work.payload if isinstance(work.payload, dict) else {}
     telegram_id = payload.get("telegram_id") or payload.get("user_id")
     portions = ensure_refund_portions(work)
+    external = {
+        portion.telegram_payment_charge_id: portion
+        for portion in portions
+        if portion.wallet_allocation_id is None and portion.status != "completed"
+    }
+    held_charge = PaymentReconciliationCase.objects.filter(
+        telegram_payment_charge_id__in=external,
+        status="pending",
+        reason__startswith="recovery_",
+    ).values_list("telegram_payment_charge_id", flat=True).first()
+    if held_charge is not None:
+        return _record_uncertain(
+            work.id,
+            token=token,
+            now=now,
+            portion_key=external[held_charge].portion_key,
+            reason=RECOVERY_REFUND_HOLD,
+        )
     in_flight = [portion for portion in portions if portion.status == "in_flight"]
     if in_flight:
         return _record_uncertain(
