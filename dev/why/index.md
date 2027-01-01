@@ -29,6 +29,7 @@ One line per topic file; load only the topics needed.
 ## B
 
 ## C
+- [capacity.md](capacity.md): streaming file transfers through one bounded admission gate that checks temporary disk space and in-flight bytes, cleans staged partial files and keeps deployment limits configurable.
 - [catalog.md](catalog.md): insert-only catalog seeding that preserves edits, partial uniqueness for Degree-less rate rows, and transactional versioned rate edits with read-only Manager action history.
 
 ## D
