@@ -490,3 +490,4 @@
 | `spec12-ticket08-test07` | A post-backup external refund without a restored refund obligation holds the affected payment |
 | `spec12-ticket08-test08` | An unverified durable payment update is preserved for review without blocking later non-payment updates |
 | `spec12-ticket08-test09` | A different Telegram bot cannot provide evidence to reconcile or reopen the restored deployment |
+| `spec12-ticket08-test10` | A refund queued after recovery cannot send against a quarantined charge |
