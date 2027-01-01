@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -9,6 +10,33 @@ from django.conf import settings
 
 
 TELEGRAM_MESSAGE_LIMIT = 4096
+
+
+def _telegram_error_from_response(status, raw):
+    retry_after = None
+    try:
+        body = json.loads(raw)
+        value = (body.get("parameters") or {}).get("retry_after")
+        if (
+            isinstance(value, int)
+            and not isinstance(value, bool)
+            and value > 0
+        ):
+            retry_after = value
+    except (ValueError, AttributeError, TypeError):
+        pass
+    if status == 429:
+        reason = "telegram_retry_after"
+    elif status >= 500:
+        reason = "telegram_server_error"
+    else:
+        reason = "telegram_rejected"
+    return TelegramError(
+        "telegram request failed",
+        status_code=status,
+        retry_after=retry_after,
+        reason=reason,
+    )
 
 
 def _telegram_length(text):
@@ -155,6 +183,127 @@ class TelegramAdapter:
             KeyError, TypeError, AttributeError, ValueError, OSError, http.client.HTTPException
         ):
             raise TelegramError("telegram file download failed") from None
+
+    def download_file_to(
+        self, file_id, destination, limit, *, chunk_size=64 * 1024
+    ):
+        try:
+            info = self._post("getFile", {"file_id": file_id})["result"]
+            segments = info["file_path"].split("/")
+            if any(segment in {"", ".", ".."} for segment in segments):
+                raise ValueError("invalid file path")
+            path = "/".join(
+                urllib.parse.quote(segment, safe="") for segment in segments
+            )
+            url = f"{self.base_url}/file/bot{self.token}/{path}"
+            total = 0
+            with urllib.request.urlopen(url, timeout=10) as response:
+                with open(destination, "wb") as target:
+                    while True:
+                        chunk = response.read(chunk_size)
+                        if not chunk:
+                            break
+                        total += len(chunk)
+                        if total > limit:
+                            raise TelegramError(
+                                "telegram file too large",
+                                reason="telegram_file_too_large",
+                            )
+                        target.write(chunk)
+            return total, info.get("file_size")
+        except TelegramError:
+            raise
+        except (
+            KeyError,
+            TypeError,
+            AttributeError,
+            ValueError,
+            OSError,
+            http.client.HTTPException,
+        ):
+            raise TelegramError("telegram file download failed") from None
+
+    def send_document_file(
+        self, chat_id, filename, path, *, caption=None
+    ):
+        boundary = f"----openscience{uuid.uuid4().hex}"
+        fields = {"chat_id": str(chat_id)}
+        if caption:
+            fields["caption"] = caption
+        prefix = b"".join(
+            (
+                f'--{boundary}\r\nContent-Disposition: form-data; '
+                f'name="{name}"\r\n\r\n{value}\r\n'
+            ).encode()
+            for name, value in fields.items()
+        )
+        safe_name = (
+            filename.replace('"', "").replace("\r", "").replace("\n", "")
+        )
+        prefix += (
+            f"--{boundary}\r\nContent-Disposition: form-data; "
+            f'name="document"; filename="{safe_name}"\r\n'
+            "Content-Type: application/octet-stream\r\n\r\n"
+        ).encode()
+        suffix = f"\r\n--{boundary}--\r\n".encode()
+        size = os.path.getsize(path)
+        parsed = urllib.parse.urlsplit(self.base_url)
+        connection_class = (
+            http.client.HTTPSConnection
+            if parsed.scheme == "https"
+            else http.client.HTTPConnection
+        )
+        connection = connection_class(
+            parsed.hostname,
+            parsed.port,
+            timeout=10,
+        )
+        request_path = (
+            parsed.path.rstrip("/")
+            + f"/bot{self.token}/sendDocument"
+        )
+        try:
+            connection.putrequest("POST", request_path)
+            connection.putheader(
+                "Content-Type", f"multipart/form-data; boundary={boundary}"
+            )
+            connection.putheader(
+                "Content-Length", str(len(prefix) + size + len(suffix))
+            )
+            connection.endheaders()
+            connection.send(prefix)
+            with open(path, "rb") as handle:
+                while True:
+                    chunk = handle.read(64 * 1024)
+                    if not chunk:
+                        break
+                    connection.send(chunk)
+            connection.send(suffix)
+            response = connection.getresponse()
+            status = response.status
+            raw = response.read()
+        except (
+            OSError,
+            TimeoutError,
+            http.client.HTTPException,
+        ) as error:
+            raise TelegramError(
+                "telegram request uncertain",
+                ambiguous=True,
+                reason="telegram_outcome_uncertain",
+            ) from error
+        finally:
+            connection.close()
+        if status >= 400:
+            raise _telegram_error_from_response(status, raw)
+        try:
+            return json.loads(raw)
+        except ValueError as error:
+            raise TelegramError(
+                "telegram request uncertain",
+                ambiguous=True,
+                reason="telegram_outcome_uncertain",
+            ) from error
 
     def _post(self, method, payload):
         request = urllib.request.Request(

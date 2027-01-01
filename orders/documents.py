@@ -24,6 +24,11 @@ from outbox import clock
 from outbox.models import OutboxWork
 from outbox.services import commit_obligation
 from outbox.telegram import TelegramAdapter, TelegramError
+from orders.transfers import (
+    TransferRejected,
+    default_transfer_gate,
+    stage_transfer,
+)
 
 MAX_UPLOAD_SIZE = 20_000_000
 MAX_ARCHIVE_SIZE = 50_000_000
@@ -331,6 +336,25 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key, reason=""):
         return mirror
 
 
+def _uses_legacy_download(adapter):
+    method = getattr(type(adapter), "download_file", None)
+    return (
+        getattr(method, "__module__", "") != "outbox.telegram"
+        or getattr(method, "__name__", "") != "download_file"
+    )
+
+
+def _sha256_file(path):
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        while True:
+            chunk = handle.read(64 * 1024)
+            if not chunk:
+                break
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def register_telegram_document(
     order,
     purpose,
@@ -340,6 +364,8 @@ def register_telegram_document(
     version=1,
     revision=None,
     word_only=False,
+    telegram=None,
+    transfer_gate=None,
 ):
     if not isinstance(document, dict):
         raise DocumentError("invalid_document")
@@ -359,54 +385,94 @@ def register_telegram_document(
             raise DocumentError("invalid_document")
         if declared_size > MAX_UPLOAD_SIZE:
             raise DocumentError("document_too_large")
+    expected_bytes = declared_size if declared_size is not None else 0
+    gate = transfer_gate or default_transfer_gate()
+    adapter = telegram or TelegramAdapter()
     try:
-        content, telegram_size = TelegramAdapter().download_file(file_id, MAX_UPLOAD_SIZE)
-    except TelegramError:
-        raise DocumentError("document_unavailable") from None
-    size = len(content)
-    if size > MAX_UPLOAD_SIZE:
-        raise DocumentError("document_too_large")
-    if any(expected not in (None, size) for expected in (declared_size, telegram_size)):
-        raise DocumentError("document_unavailable")
-    kind = _document_kind(content)
-    expected = _expected_kind(document)
-    if kind is None or (expected is not None and expected != kind):
-        _quarantine(content)
-        raise DocumentError("invalid_document")
-    if word_only and not _is_editable_docx(content):
-        _quarantine(content)
-        raise DocumentError("invalid_document")
+        with stage_transfer(expected_bytes, gate=gate) as (
+            staged_path,
+            _gate,
+        ):
+            if _uses_legacy_download(adapter):
+                content, telegram_size = adapter.download_file(
+                    file_id, MAX_UPLOAD_SIZE
+                )
+                if len(content) > MAX_UPLOAD_SIZE:
+                    raise DocumentError("document_too_large")
+                staged_path.write_bytes(content)
+                size = len(content)
+            else:
+                try:
+                    size, telegram_size = adapter.download_file_to(
+                        file_id, staged_path, MAX_UPLOAD_SIZE
+                    )
+                except TelegramError as exc:
+                    if (
+                        getattr(exc, "reason", "")
+                        == "telegram_file_too_large"
+                    ):
+                        raise DocumentError("document_too_large") from None
+                    raise DocumentError("document_unavailable") from None
+                if size > MAX_UPLOAD_SIZE:
+                    raise DocumentError("document_too_large")
+            if any(
+                expected not in (None, size)
+                for expected in (declared_size, telegram_size)
+            ):
+                raise DocumentError("document_unavailable")
+            content = staged_path.read_bytes()
+            if len(content) != size:
+                raise DocumentError("document_unavailable")
+            kind = _document_kind(content)
+            expected = _expected_kind(document)
+            if kind is None or (expected is not None and expected != kind):
+                _quarantine(content)
+                raise DocumentError("invalid_document")
+            if word_only and not _is_editable_docx(content):
+                _quarantine(content)
+                raise DocumentError("invalid_document")
 
-    # A retry after a database rollback replaces the same private file.
-    revision_key = revision.pk if revision is not None else ""
-    reference = salted_hmac(
-        "orders.private_document",
-        f"{order.pk}:{purpose}:{version}:{revision_key}:{retry_key}",
-        algorithm="sha256",
-    ).hexdigest()
-    checksum = hashlib.sha256(content).hexdigest()
-    root = Path(settings.PRIVATE_DOCUMENT_ROOT)
-    path = root / reference
-    temp_name = None
-    try:
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=root, delete=False) as upload:
-            temp_name = upload.name
-            upload.write(content)
-            upload.flush()
-            os.fsync(upload.fileno())
-        os.replace(temp_name, path)
-        temp_name = None
-        stored = path.read_bytes()
-        if len(stored) != size or hashlib.sha256(stored).hexdigest() != checksum:
-            raise OSError("stored document verification failed")
-    except OSError:
-        if temp_name:
+            # A retry after a database rollback replaces the same private file.
+            revision_key = revision.pk if revision is not None else ""
+            reference = salted_hmac(
+                "orders.private_document",
+                f"{order.pk}:{purpose}:{version}:{revision_key}:{retry_key}",
+                algorithm="sha256",
+            ).hexdigest()
+            checksum = hashlib.sha256(content).hexdigest()
+            root = Path(settings.PRIVATE_DOCUMENT_ROOT)
+            path = root / reference
+            temp_name = None
             try:
-                os.unlink(temp_name)
+                root.mkdir(mode=0o700, parents=True, exist_ok=True)
+                with tempfile.NamedTemporaryFile(
+                    dir=root, delete=False
+                ) as upload:
+                    temp_name = upload.name
+                    with open(staged_path, "rb") as source:
+                        while True:
+                            chunk = source.read(64 * 1024)
+                            if not chunk:
+                                break
+                            upload.write(chunk)
+                    upload.flush()
+                    os.fsync(upload.fileno())
+                os.replace(temp_name, path)
+                temp_name = None
+                if (
+                    path.stat().st_size != size
+                    or _sha256_file(path) != checksum
+                ):
+                    raise OSError("stored document verification failed")
             except OSError:
-                pass
-        raise DocumentStorageError() from None
+                if temp_name:
+                    try:
+                        os.unlink(temp_name)
+                    except OSError:
+                        pass
+                raise DocumentStorageError() from None
+    except TransferRejected:
+        raise DocumentError("document_unavailable") from None
     with transaction.atomic():
         file_reference = FileReference.objects.create(
             order=order,
@@ -433,23 +499,32 @@ def register_telegram_document(
     return reference
 
 
-def _store_private_archive(reference, content):
+def _store_private_archive(reference, content, gate=None):
     checksum = hashlib.sha256(content).hexdigest()
     root = Path(settings.PRIVATE_DOCUMENT_ROOT)
     path = root / reference
     temp_name = None
+    gate = gate or default_transfer_gate()
     try:
-        root.mkdir(mode=0o700, parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile(dir=root, delete=False) as upload:
-            temp_name = upload.name
-            upload.write(content)
-            upload.flush()
-            os.fsync(upload.fileno())
-        os.replace(temp_name, path)
-        temp_name = None
-        stored = path.read_bytes()
-        if len(stored) != len(content) or hashlib.sha256(stored).hexdigest() != checksum:
-            raise OSError("stored archive verification failed")
+        with gate.admit(len(content)):
+            root.mkdir(mode=0o700, parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                dir=root, delete=False
+            ) as upload:
+                temp_name = upload.name
+                upload.write(content)
+                upload.flush()
+                os.fsync(upload.fileno())
+            os.replace(temp_name, path)
+            temp_name = None
+            stored = path.read_bytes()
+            if (
+                len(stored) != len(content)
+                or hashlib.sha256(stored).hexdigest() != checksum
+            ):
+                raise OSError("stored archive verification failed")
+    except TransferRejected:
+        raise DocumentStorageError() from None
     except OSError:
         if temp_name:
             try:
@@ -598,6 +673,7 @@ def register_delivery_archive(
     correlation_key,
     revision=None,
     reason="",
+    transfer_gate=None,
 ):
     reason = normalize_reason(reason)
     if (
@@ -624,6 +700,11 @@ def register_delivery_archive(
     if len(content) > MAX_ARCHIVE_SIZE:
         raise DeliveryArchiveError("archive_too_large")
     raw_content = bytes(content)
+    gate = transfer_gate or default_transfer_gate()
+    try:
+        gate.check_capacity(len(raw_content))
+    except TransferRejected:
+        raise DocumentStorageError() from None
     checksum = hashlib.sha256(raw_content).hexdigest()
     revision_id = revision.pk if revision is not None else None
 
@@ -710,7 +791,9 @@ def register_delivery_archive(
                 f"{order.pk}:{expected_version}:{revision_key}:{correlation_key}",
                 algorithm="sha256",
             ).hexdigest()
-            path, checksum = _store_private_archive(reference, raw_content)
+            path, checksum = _store_private_archive(
+                reference, raw_content, gate=gate
+            )
             new_version = order.version + 1
             file_reference = FileReference.objects.create(
                 order=order,

@@ -310,14 +310,249 @@ def _scenario_slow_upload_checkout(ctx):
     }
 
 
+def _scenario_transfer_capacity(ctx):
+    from pathlib import Path
+
+    from orders.documents import (
+        DocumentError,
+        register_telegram_document,
+    )
+    from orders.models import DocumentMirror, FileReference, Order
+    from orders.transfers import (
+        TransferGate,
+        TransferRejected,
+        stage_transfer,
+    )
+    from outbox.models import OutboxWork
+    from outbox.telegram import TelegramAdapter, TelegramError
+
+    suffix = ctx["suffix"]
+    with tempfile.TemporaryDirectory() as directory:
+        gate_dir = Path(directory) / "transfer-temp"
+        gate_dir.mkdir()
+
+        def healthy_disk(_path):
+            return (10_000, 1_000, 9_000)
+
+        low_disk = TransferGate(
+            max_concurrency=2,
+            max_in_flight_bytes=10_000,
+            min_free_bytes=1_000,
+            directory=gate_dir,
+            disk_probe=lambda _path: (10_000, 9_900, 100),
+        )
+        low_disk_rejected = False
+        try:
+            with low_disk.admit(100):
+                pass
+        except TransferRejected as error:
+            low_disk_rejected = (
+                error.reason == "insufficient_temporary_space"
+            )
+
+        constrained = TransferGate(
+            max_concurrency=4,
+            max_in_flight_bytes=1_000,
+            min_free_bytes=100,
+            directory=gate_dir,
+            disk_probe=healthy_disk,
+        )
+        constrained_memory_rejected = False
+        try:
+            with constrained.admit(1_500):
+                pass
+        except TransferRejected as error:
+            constrained_memory_rejected = (
+                error.reason == "transfer_exceeds_memory_limit"
+            )
+
+        bounded = TransferGate(
+            max_concurrency=2,
+            max_in_flight_bytes=10_000,
+            min_free_bytes=100,
+            directory=gate_dir,
+            disk_probe=healthy_disk,
+        )
+        active = {"now": 0, "peak": 0}
+        lock = threading.Lock()
+
+        def use_slot():
+            with bounded.admit(100):
+                with lock:
+                    active["now"] += 1
+                    active["peak"] = max(active["peak"], active["now"])
+                time.sleep(0.02)
+                with lock:
+                    active["now"] -= 1
+
+        threads = [
+            threading.Thread(target=use_slot) for _ in range(4)
+        ]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(2.0)
+        bounded_concurrency = (
+            bounded.peak_concurrency <= 2
+            and active["peak"] <= 2
+            and active["peak"] == 2
+        )
+
+        cleanup_gate = TransferGate(
+            max_concurrency=1,
+            max_in_flight_bytes=10_000,
+            min_free_bytes=100,
+            directory=gate_dir,
+            disk_probe=healthy_disk,
+        )
+        interrupted_path = None
+        try:
+            with stage_transfer(
+                500, gate=cleanup_gate
+            ) as (staged_path, _gate):
+                interrupted_path = staged_path
+                staged_path.write_bytes(b"partial")
+                raise RuntimeError("interrupted")
+        except RuntimeError:
+            pass
+        interrupted_cleanup = (
+            interrupted_path is not None
+            and not interrupted_path.exists()
+            and not list(gate_dir.glob("transfer-*"))
+        )
+
+        class FailingTelegram(TelegramAdapter):
+            def __init__(self):
+                pass
+
+            def download_file_to(self, file_id, destination, limit):
+                destination.write_bytes(b"%PDF-1.4\npartial")
+                raise TelegramError(
+                    "download failed", reason="telegram_failure"
+                )
+
+        class StreamingTelegram(TelegramAdapter):
+            def __init__(self):
+                self.calls = []
+
+            def download_file_to(self, file_id, destination, limit):
+                self.calls.append((file_id, limit))
+                content = (
+                    b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\n"
+                    b"endobj\n%%EOF\n"
+                )
+                with destination.open("wb") as handle:
+                    for offset in range(0, len(content), 8):
+                        handle.write(content[offset : offset + 8])
+                return len(content), len(content)
+
+        customer = Customer.objects.create(
+            telegram_id=_next_telegram_id(),
+            display_name=f"Load Streaming Customer {suffix}",
+        )
+        order = Order.objects.create(
+            customer=customer,
+            reference=f"load-stream-order-{suffix}",
+            title=f"Load streaming order {suffix}",
+            offering="paper",
+            state="accepted",
+            intake_completed=True,
+        )
+        ctx["sensitive"].update(
+            {
+                customer.display_name,
+                str(customer.telegram_id),
+                order.reference,
+            }
+        )
+        partial_not_available = False
+        try:
+            register_telegram_document(
+                order,
+                "source",
+                {
+                    "file_id": "partial-file",
+                    "file_size": 500,
+                    "file_name": "x.pdf",
+                },
+                retry_key=f"load-partial-{suffix}",
+                telegram=FailingTelegram(),
+                transfer_gate=cleanup_gate,
+            )
+        except DocumentError as error:
+            partial_not_available = (
+                str(error) == "document_unavailable"
+                and not FileReference.objects.filter(order=order).exists()
+                and not list(gate_dir.glob("transfer-*"))
+            )
+
+        adapter = StreamingTelegram()
+        streaming_transfer_completed = False
+        document = None
+        work = None
+        try:
+            reference = register_telegram_document(
+                order,
+                "source",
+                {
+                    "file_id": "stream-file",
+                    "file_size": 51,
+                    "file_name": "x.pdf",
+                },
+                retry_key=f"load-stream-{suffix}",
+                telegram=adapter,
+                transfer_gate=cleanup_gate,
+            )
+            document = FileReference.objects.get(reference=reference)
+            storage = Path(document.storage_path)
+            streaming_transfer_completed = (
+                adapter.calls == [("stream-file", 20_000_000)]
+                and document.available is True
+                and document.size == storage.stat().st_size
+                and storage.read_bytes().startswith(b"%PDF-1.4")
+            )
+            work = OutboxWork.objects.filter(
+                payload__document_reference=reference
+            ).first()
+        finally:
+            if document is not None:
+                DocumentMirror.objects.filter(
+                    file_reference=document
+                ).delete()
+                if work is not None:
+                    work.delete()
+                storage = Path(document.storage_path)
+                document.delete()
+                try:
+                    storage.unlink()
+                except OSError:
+                    pass
+            order.delete()
+            customer.delete()
+
+        return {
+            "low_disk_rejected": low_disk_rejected,
+            "constrained_memory_rejected": constrained_memory_rejected,
+            "bounded_concurrency": bounded_concurrency,
+            "interrupted_cleanup": interrupted_cleanup,
+            "partial_not_available": partial_not_available,
+            "streaming_transfer_completed": streaming_transfer_completed,
+        }
+
+
 SCENARIOS = {
     "slow_upload_checkout": _scenario_slow_upload_checkout,
+    "transfer_capacity": _scenario_transfer_capacity,
 }
-SCENARIO_ORDER = ("slow_upload_checkout",)
+SCENARIO_ORDER = ("slow_upload_checkout", "transfer_capacity")
 ACTIONS = {
     "slow_upload_checkout": (
         "Check poller pre-checkout handling and validation timeout, then rerun "
         "--scenario slow_upload_checkout."
+    ),
+    "transfer_capacity": (
+        "Check transfer admission, disk and memory limits, temp cleanup and "
+        "streaming download, then rerun --scenario transfer_capacity."
     ),
 }
 

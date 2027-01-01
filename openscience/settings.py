@@ -72,6 +72,19 @@ DEPLOYMENT_MIN_FREE_BYTES = int(
 DEPLOYMENT_MIN_FREE_RATIO = float(
     os.environ.get("DEPLOYMENT_MIN_FREE_RATIO", "0.10")
 )
+TRANSFER_MAX_CONCURRENCY = int(
+    os.environ.get("TRANSFER_MAX_CONCURRENCY", "2")
+)
+TRANSFER_MAX_IN_FLIGHT_BYTES = int(
+    os.environ.get("TRANSFER_MAX_IN_FLIGHT_BYTES", str(64 * 1024**2))
+)
+TRANSFER_MIN_FREE_BYTES = int(
+    os.environ.get(
+        "TRANSFER_MIN_FREE_BYTES",
+        os.environ.get("DEPLOYMENT_MIN_FREE_BYTES", str(256 * 1024**2)),
+    )
+)
+TRANSFER_TEMP_ROOT = os.environ.get("TRANSFER_TEMP_ROOT", "")
 CELERY_BROKER_URL = os.environ.get(
     "CELERY_BROKER_URL", "redis://127.0.0.1:6379/0"
 )

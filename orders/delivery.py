@@ -21,6 +21,10 @@ from orders.models import (
 )
 from outbox.models import OutboxWork
 from outbox.telegram import TelegramAdapter, TelegramError
+from orders.transfers import (
+    TransferRejected,
+    default_transfer_gate,
+)
 
 DELIVERY_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
 UNRESOLVED_ATTEMPT_STATUSES = ("in_flight", "uncertain")
@@ -150,6 +154,14 @@ def _synthetic_response(send):
 
 
 def _load_verified_bytes(document):
+    path = _verify_document_file(document)
+    try:
+        return path.read_bytes()
+    except OSError:
+        raise _Unavailable() from None
+
+
+def _verify_document_file(document):
     if not document.storage_path or not document.checksum or document.size is None:
         raise _Unavailable()
     root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
@@ -160,15 +172,20 @@ def _load_verified_bytes(document):
     if not path.is_relative_to(root) or not path.is_file():
         raise _Unavailable()
     try:
-        content = path.read_bytes()
+        if path.stat().st_size != document.size:
+            raise _Unavailable()
+        digest = hashlib.sha256()
+        with open(path, "rb") as handle:
+            while True:
+                chunk = handle.read(64 * 1024)
+                if not chunk:
+                    break
+                digest.update(chunk)
     except OSError:
         raise _Unavailable() from None
-    if (
-        len(content) != document.size
-        or hashlib.sha256(content).hexdigest() != document.checksum
-    ):
+    if digest.hexdigest() != document.checksum:
         raise _Unavailable()
-    return content
+    return path
 
 
 def _final_payment_paid(order):
@@ -238,10 +255,10 @@ def _validate_release_locked(
     elif document.version != target_version:
         raise DeliveryRejected("target_version_changed")
     try:
-        content = _load_verified_bytes(document)
+        path = _verify_document_file(document)
     except _Unavailable:
         raise DeliveryRejected("release_archive_unavailable") from None
-    return document, content
+    return document, path
 
 
 def unresolved_attempts(*, order, document=None, version=None):
@@ -295,34 +312,54 @@ def _begin_attempt(
     )
 
 
-def _send_document(telegram, *, recipient, filename, content):
+def _send_document(
+    telegram, *, recipient, filename, document, path, gate=None
+):
+    gate = gate or default_transfer_gate()
+    expected_size = document.size or path.stat().st_size
     try:
-        response = telegram.send_document_bytes(
-            recipient, filename, content
-        )
-    except TelegramError as error:
-        if error.ambiguous:
-            reason = error.reason or "telegram_outcome_uncertain"
-            return {
-                "response": None,
-                "status": "uncertain",
-                "reason": reason,
-                "failure": DeliveryUncertain(reason),
-            }
-        reason = error.reason or "telegram_failure"
+        with gate.admit(expected_size):
+            try:
+                if callable(getattr(telegram, "send_document_file", None)):
+                    response = telegram.send_document_file(
+                        recipient, filename, path
+                    )
+                else:
+                    response = telegram.send_document_bytes(
+                        recipient, filename, path.read_bytes()
+                    )
+            except TelegramError as error:
+                if error.ambiguous:
+                    reason = (
+                        error.reason or "telegram_outcome_uncertain"
+                    )
+                    return {
+                        "response": None,
+                        "status": "uncertain",
+                        "reason": reason,
+                        "failure": DeliveryUncertain(reason),
+                    }
+                reason = error.reason or "telegram_failure"
+                return {
+                    "response": None,
+                    "status": "failed",
+                    "reason": reason,
+                    "failure": error,
+                }
+            except Exception:
+                reason = "telegram_outcome_uncertain"
+                return {
+                    "response": None,
+                    "status": "uncertain",
+                    "reason": reason,
+                    "failure": DeliveryUncertain(reason),
+                }
+    except TransferRejected:
         return {
             "response": None,
             "status": "failed",
-            "reason": reason,
-            "failure": error,
-        }
-    except Exception:
-        reason = "telegram_outcome_uncertain"
-        return {
-            "response": None,
-            "status": "uncertain",
-            "reason": reason,
-            "failure": DeliveryUncertain(reason),
+            "reason": "insufficient_temporary_space",
+            "failure": DeliveryDeferred("insufficient_temporary_space"),
         }
     message_id = _extract_message_id(response)
     sent_at = _extract_timestamp(response)
@@ -476,6 +513,7 @@ def deliver_order_archive(
             recipient_telegram_id,
             historical=kind in {"redelivery", "resend"},
         )
+        document_path = content
         unresolved = list(
             unresolved_attempts(
                 order=order, document=document, version=target_version
@@ -535,7 +573,8 @@ def deliver_order_archive(
         telegram,
         recipient=recipient,
         filename=f"{order_reference}.zip",
-        content=content,
+        document=document,
+        path=document_path,
     )
     with transaction.atomic():
         order = (
@@ -698,6 +737,7 @@ def resend_delivery_attempt(
             attempt.recipient_telegram_id,
             historical=True,
         )
+        document_path = content
         checker = membership_check or require_channel_membership
         try:
             checker(order.customer.telegram_id)
@@ -721,7 +761,8 @@ def resend_delivery_attempt(
         telegram,
         recipient=recipient,
         filename=f"{order_reference}.zip",
-        content=content,
+        document=document,
+        path=document_path,
     )
     with transaction.atomic():
         order = (

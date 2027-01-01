@@ -30,6 +30,7 @@ from outbox.refunds import (
     record_refund_evidence,
 )
 from outbox.telegram import TelegramAdapter, TelegramError
+from orders.transfers import TransferRejected, default_transfer_gate
 
 RELEASE_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
 
@@ -580,6 +581,7 @@ def _process_document_mirror(work, *, token, telegram, now, order):
             reason="document_unavailable",
             now=now,
         )
+    gate = default_transfer_gate()
     channel_id = (
         getattr(settings, "STAFF_CHANNEL_ID", "")
         or getattr(settings, "PRIVATE_CHANNEL_ID", "")
@@ -595,9 +597,23 @@ def _process_document_mirror(work, *, token, telegram, now, order):
 
     caption = format_channel_caption(document.version, document.purpose)
     filename = f"document-v{document.version}"
+    expected_size = document.size or path.stat().st_size
     try:
-        response = telegram.send_document_bytes(
-            channel_id, filename, content, caption=caption
+        with gate.admit(expected_size):
+            if callable(getattr(telegram, "send_document_file", None)):
+                response = telegram.send_document_file(
+                    channel_id, filename, path, caption=caption
+                )
+            else:
+                response = telegram.send_document_bytes(
+                    channel_id, filename, content, caption=caption
+                )
+    except TransferRejected:
+        return _record_retry(
+            work.id,
+            token=token,
+            now=now,
+            reason="insufficient_temporary_space",
         )
     except TelegramError as error:
         if error.ambiguous:
