@@ -184,6 +184,19 @@ def _order_history_response(customer, cursor):
                 "action": f"order:{order.reference}",
             }
         )
+        if open_revision is not None and open_revision.status in {
+            "awaiting_fee",
+            "awaiting_confirmation",
+        }:
+            buttons.append(
+                {
+                    "text": "ویرایش درخواست اصلاحیه",
+                    "action": (
+                        f"revision:amend:{order.reference}:"
+                        f"{open_revision.version}"
+                    ),
+                }
+            )
         if open_revision is not None and open_revision.status == "awaiting_fee":
             buttons.append(
                 {

@@ -214,6 +214,10 @@ def order_detail(customer, reference):
             f"{revision_labels.get(open_revision.status, open_revision.status)}\n"
             f"کد اصلاحیه: {open_revision.reference}"
         )
+        if open_revision.request_text:
+            lines.append(f"درخواست: {open_revision.request_text}")
+        elif open_revision.document_reference:
+            lines.append("درخواست: فایل Word")
     detail = {
         "view": "order_detail",
         "message": "\n".join(lines),
@@ -260,6 +264,19 @@ def order_detail(customer, reference):
                 }
             )
     if open_revision is not None:
+        if open_revision.status in {
+            "awaiting_fee",
+            "awaiting_confirmation",
+        }:
+            buttons.append(
+                {
+                    "text": "ویرایش درخواست اصلاحیه",
+                    "action": (
+                        f"revision:amend:{order.reference}:"
+                        f"{open_revision.version}"
+                    ),
+                }
+            )
         if open_revision.status == "awaiting_fee":
             buttons.append(
                 {

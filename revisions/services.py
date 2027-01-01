@@ -162,7 +162,7 @@ def begin_revision_prompt(customer, order_reference, version=None):
                 "awaiting_fee",
                 "awaiting_confirmation",
             }:
-                raise RevisionAlreadyOpen()
+                raise RevisionLocked(revision, order)
         RevisionPrompt.objects.update_or_create(
             customer=customer,
             defaults={
@@ -509,13 +509,13 @@ def amend_revision(
                 and not normalized_text
             ):
                 raise RevisionInvalid("invalid_revision_content")
-            if expected_version != revision.version:
-                raise RevisionVersionConflict(revision, order)
             if revision.status not in {
                 "awaiting_fee",
                 "awaiting_confirmation",
             }:
                 raise RevisionLocked(revision, order)
+            if expected_version != revision.version:
+                raise RevisionVersionConflict(revision, order)
             raw_submitted = now or clock.now()
             if raw_submitted.tzinfo is None:
                 submitted_at = raw_submitted.replace(tzinfo=datetime_timezone.utc)
