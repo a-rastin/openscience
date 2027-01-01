@@ -1,3 +1,4 @@
+import os
 import shutil
 import tempfile
 from collections import Counter
@@ -13,6 +14,37 @@ from access.models import (
     OperationalSample,
     UpdateInbox,
 )
+from audit.redaction import redact_text
+
+SENSITIVE_ENV_KEYS = (
+    "TELEGRAM_BOT_TOKEN",
+    "BOT_API_TOKEN",
+    "SECRET_KEY",
+    "DB_PASSWORD",
+    "PUBLIC_CHANNEL_ID",
+    "PRIVATE_CHANNEL_ID",
+    "STAFF_CHANNEL_ID",
+)
+
+
+def _sensitive_values(env=None):
+    env = os.environ if env is None else env
+    values = set()
+    for key in SENSITIVE_ENV_KEYS:
+        for value in (env.get(key), getattr(settings, key, "")):
+            if value is None:
+                continue
+            text = str(value)
+            if len(text) >= 3:
+                values.add(text)
+    return tuple(sorted(values, key=len, reverse=True))
+
+
+def redact_diagnostic(value, *, env=None):
+    text = redact_text(str(value))
+    for secret in _sensitive_values(env):
+        text = text.replace(secret, "[REDACTED]")
+    return text
 
 
 @dataclass(frozen=True)
@@ -69,7 +101,7 @@ class DeploymentHealthReport:
         lines.append(
             "Deployment health: " + ("healthy" if self.healthy else "unhealthy")
         )
-        return lines
+        return [redact_diagnostic(line) for line in lines]
 
 
 def _clock_now():
@@ -541,7 +573,7 @@ class FailureDrillReport:
             if not check.passed and check.action:
                 lines.append(f"  action: {check.action}")
         lines.append("Failure drill: " + ("passed" if self.ready else "failed"))
-        return lines
+        return [redact_diagnostic(line) for line in lines]
 
     def check(self, name):
         return next(check for check in self.checks if check.name == name)
@@ -1000,6 +1032,95 @@ def _run_storage_capacity_drill():
             settings.PRIVATE_DOCUMENT_ROOT = old_root
 
 
+def _run_redaction_drill():
+    import uuid
+
+    from django.contrib.auth import get_user_model
+    from django.test import Client
+    from django.urls import reverse
+
+    from access.models import Customer
+    from orders.models import FileReference, Order
+    from payments.models import PaymentEvent
+
+    tag = uuid.uuid4().hex
+    customer = None
+    order = None
+    try:
+        customer = Customer.objects.create(
+            telegram_id=9990405005,
+            display_name=f"Secret Customer {tag}",
+        )
+        order = Order.objects.create(
+            customer=customer,
+            reference=f"secret-doc-ref-{tag}",
+            title=f"Secret Thesis Title {tag}",
+        )
+        FileReference.objects.create(
+            order=order,
+            reference=f"secret-doc-ref-{tag}",
+            purpose="proposal",
+            storage_path=f"secret-path-{tag}/secret-file-{tag}.pdf",
+            size=321,
+        )
+        PaymentEvent.objects.create(
+            customer=customer,
+            kind="successful_payment",
+            currency="XTR",
+            total_amount=425,
+            invoice_payload=f"secret-payload-{tag}",
+            payload={
+                "invoice_payload": f"secret-payload-{tag}",
+                "display_name": f"Secret Customer {tag}",
+                "document_name": f"secret-file-{tag}.pdf",
+            },
+        )
+        report = run_deployment_checks(
+            now=_clock_now(),
+            database=lambda: True,
+            capacity_probe=_healthy_capacity,
+        )
+        rendered = "\n".join(report.output_lines())
+        secrets_to_redact = [
+            f"Secret Customer {tag}",
+            f"Secret Thesis Title {tag}",
+            f"secret-doc-ref-{tag}",
+            f"secret-payload-{tag}",
+            f"secret-file-{tag}.pdf",
+            getattr(settings, "TELEGRAM_BOT_TOKEN", ""),
+            getattr(settings, "BOT_API_TOKEN", ""),
+            getattr(settings, "SECRET_KEY", ""),
+            getattr(settings, "PUBLIC_CHANNEL_ID", ""),
+            getattr(settings, "STAFF_CHANNEL_ID", ""),
+        ]
+        sensitive_redacted = all(
+            not secret or secret not in rendered
+            for secret in secrets_to_redact
+        )
+        response = Client().get(
+            reverse("operations_health"),
+            secure=True,
+            HTTP_HOST="127.0.0.1",
+        )
+        private_view_protected = (
+            response.status_code == 302
+            and response.get("Location", "").startswith("/admin/login/")
+        )
+        evidence = {
+            "sensitive_data_redacted": str(sensitive_redacted).lower(),
+            "private_view_protected": str(private_view_protected).lower(),
+        }
+        passed = all(value == "true" for value in evidence.values())
+        return DrillCheck("redaction", passed, evidence)
+    finally:
+        if customer is not None:
+            PaymentEvent.objects.filter(customer=customer).delete()
+            if order is not None:
+                FileReference.objects.filter(order=order).delete()
+                order.delete()
+            customer.delete()
+
+
 def run_failure_drill(*, scenarios=None, now=None):
     base = now or _clock_now()
     selected = list(scenarios) if scenarios else ["poller_progress"]
@@ -1013,6 +1134,8 @@ def run_failure_drill(*, scenarios=None, now=None):
             report.checks.append(_run_operational_metrics_drill())
         elif name == "storage_capacity":
             report.checks.append(_run_storage_capacity_drill())
+        elif name == "redaction":
+            report.checks.append(_run_redaction_drill())
         else:
             report.checks.append(
                 DrillCheck(

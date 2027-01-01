@@ -22,6 +22,7 @@ from access.models import (  # noqa: E402
 )
 from openscience.monitoring import record_heartbeat  # noqa: E402
 from orders.models import FileReference, Order  # noqa: E402
+from outbox.clock import now as clock_now  # noqa: E402
 from payments.models import PaymentEvent  # noqa: E402
 
 SECRETS = (
@@ -80,6 +81,8 @@ def test_operational_diagnostics_are_private_and_redact_sensitive_data(
     settings.PUBLIC_CHANNEL_ID = "-100999888777"
     settings.STAFF_CHANNEL_ID = "-100999888777"
     settings.PRIVATE_CHANNEL_ID = "-100999888777"
+    settings.DEPLOYMENT_MIN_FREE_RATIO = 0.01
+    settings.DEPLOYMENT_MIN_FREE_BYTES = 1
 
     DeploymentHeartbeat.objects.all().delete()
     failing_output = io.StringIO()
@@ -93,11 +96,8 @@ def test_operational_diagnostics_are_private_and_redact_sensitive_data(
     for secret in SECRETS:
         assert secret not in failing_text
 
-    record_heartbeat("poller", at=now, detail={"empty_poll": True})
-    record_heartbeat("dispatcher", at=now, detail={"dispatched": 0})
-    settings.OPENSCIENCE_CLOCK_FILE = str(
-        os.devnull
-    )  # keep default clock when the command runs below
+    record_heartbeat("poller", at=clock_now(), detail={"empty_poll": True})
+    record_heartbeat("dispatcher", at=clock_now(), detail={"dispatched": 0})
     healthy_output = io.StringIO()
     call_command("deployment_health", stdout=healthy_output)
     healthy_text = healthy_output.getvalue()

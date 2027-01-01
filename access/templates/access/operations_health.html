@@ -1,0 +1,10 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div class="space-y-4" dir="ltr">
+  <h1 class="font-semibold">Deployment health</h1>
+  <p>Private operational diagnostics. Sensitive values are redacted.</p>
+  <pre id="operations-health" class="whitespace-pre-wrap">{% for line in output_lines %}{{ line }}
+{% endfor %}</pre>
+</div>
+{% endblock %}
