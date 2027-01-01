@@ -57,6 +57,15 @@ isolated test deployment and retain redacted evidence:
       and `failed_sends`; add workers under backlog and demonstrate queue
       drainage with checkout still responsive and exactly one poller.
 
+## Disaster recovery
+
+- [ ] Run the timed disaster recovery drill with disposable resources and
+      retain the redacted results, including any failed checks and their reruns.
+      [Timed recovery runbook](OPERATIONS.md#rehearse-a-timed-disaster-recovery)
+- [ ] Verify the recovery point age and the outage each meet the 24-hour
+      target. Record actual loss, confirm the alert reaches the operator, and
+      review any unresolved file gaps before launch.
+
 ## Failures and evidence
 
 - [ ] Record every failed check and its corrective action, fix the cause, and

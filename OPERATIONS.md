@@ -392,3 +392,54 @@ data loss and remaining exceptions in the drill evidence. If an unexpected
 financial effect or invalid recovery state appears, pause traffic and outbound
 work, retain the audit and database evidence, and investigate before attempting
 another cutover.
+
+### Rehearse a timed disaster recovery
+
+Use disposable data, storage and Telegram credentials for the rehearsal. The
+automated fixture uses PostgreSQL 17, Valkey, an encrypted off-host store adapter
+and a loopback Telegram adapter. It needs Kiri, GnuPG, PostgreSQL client tools,
+the project's Python environment and the installed Vitest dependencies. Have
+`postgres:17` and `valkey/valkey:8-alpine` available locally.
+
+```bash
+set -o pipefail
+git archive HEAD | kiri build --label openscience.release=test-release \
+  --tag openscience-recovery-drill:local -
+drill_evidence_dir=$(mktemp -d)
+OPENSCIENCE_TEST_OCI=kiri RESTORE_FIXTURE_IMAGE=openscience-recovery-drill:local \
+  RECOVERY_DRILL_EVIDENCE="$drill_evidence_dir/evidence.json" \
+  npm test -- tests/tdd/spec12-ticket09-test0{1,2,3,4,5}.test.ts
+```
+
+1. Keep the expected file hash, Quote splits, Wallet totals and record
+   inventory outside the source environment. Capture the coordinated backup
+   and confirm the off-host receiver can verify it. Exercise the freshness
+   check at 20 and 24 hours. Confirm both exit nonzero, check the alert route,
+   then capture again and verify the new cutoff reports healthy. On the
+   isolated recovery host, confirm your operator alert destination receives
+   the freshness failure.
+2. After the latest verified cutoff, delete one document and settle the new
+   Stars charge. Include a completed refund and a separate refund whose outcome
+   cannot be verified. Simulate VPS loss by removing the disposable source
+   database and documents. Record incident time, cutoff and restore start.
+3. Restore from the encrypted off-host set with the separately held key. Drop
+   a different file from the unpacked working copy before validation. Confirm
+   ordinary writes, polling and outbound work stay paused. Check the
+   deletion, intact file hash, unavailable gap, Quote splits and Wallet totals.
+   Keep the gap flagged for Manager review while looking for a verified copy.
+4. Reconcile the new charge and repeat the review to check idempotency. Confirm
+   the uncertain refund remains held. Rebuild pending work into an empty broker,
+   resume one receiver, and observe a throttled retry through completion.
+   Retrieve the intact paid Order as its owning member, repeat the request as
+   another member and request the deleted document. Check that only the owner
+   receives the intact bytes and neither refund sends again.
+5. Record verified resumption after these checks. Compare cutoff age at the
+   incident and incident-to-resumption outage separately against 86,400
+   seconds. Count business records missing from the independent inventory and
+   files still unavailable after reconciliation. Exclude the authorized
+   deletion from involuntary loss. Record each failure, corrective action and
+   rerun result before launch.
+
+Retain the redacted JSON evidence and launch decision. Keep raw restore,
+database and Telegram evidence in restricted storage. The repository records
+the measured fixture run separately. [Recovery drill evidence](dev/recovery-drill-evidence.md)
