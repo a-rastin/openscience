@@ -98,8 +98,15 @@ def status(store, keyring, now):
         except INVALID_SET:
             continue
         if cutoff <= now:
-            print(json.dumps({"cutoff": cutoff.isoformat(), "age_seconds": int((now - cutoff).total_seconds())}))
-            return 0
+            age = int((now - cutoff).total_seconds())
+            if age >= 24 * 3600:
+                state = "stale"
+            elif age >= 20 * 3600:
+                state = "warning"
+            else:
+                state = "healthy"
+            print(json.dumps({"state": state, "cutoff": cutoff.isoformat(), "age_seconds": age}))
+            return int(state != "healthy")
     print(json.dumps({"state": "no_usable_point"}))
     return 1
 
