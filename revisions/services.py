@@ -1,11 +1,18 @@
 from datetime import datetime, timedelta, timezone as datetime_timezone
 import secrets
+from pathlib import Path
 
+from django.conf import settings
 from django.db import IntegrityError, transaction
 
 from access.models import MutationRetry
 from orders.delivery import first_confirmed_original_delivery
-from orders.models import Order
+from orders.documents import (
+    DocumentError,
+    _is_editable_docx,
+    register_telegram_document,
+)
+from orders.models import DocumentDeletion, FileReference, Order
 from orders.services import format_tehran_datetime
 from outbox import clock
 from revisions.models import (
@@ -148,6 +155,51 @@ def _revision_result(revision, order):
     return result
 
 
+def _validate_revision_file_reference(order, revision, file_reference):
+    if not isinstance(file_reference, str) or not file_reference.strip():
+        raise DocumentError("invalid_document")
+    document = (
+        FileReference.objects.select_for_update()
+        .filter(order=order, reference=file_reference.strip())
+        .first()
+    )
+    if (
+        document is None
+        or not document.available
+        or DocumentDeletion.objects.filter(file_reference=document).exists()
+        or (
+            document.revision_id is not None
+            and document.revision_id != revision.pk
+        )
+    ):
+        raise DocumentError("invalid_document")
+    if not document.storage_path:
+        raise DocumentError("invalid_document")
+    root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
+    try:
+        path = Path(document.storage_path).resolve(strict=True)
+        if not path.is_relative_to(root) or not path.is_file():
+            raise DocumentError("invalid_document")
+        content = path.read_bytes()
+    except OSError:
+        raise DocumentError("document_unavailable") from None
+    import hashlib
+
+    if (
+        (document.size is not None and len(content) != document.size)
+        or (
+            document.checksum
+            and hashlib.sha256(content).hexdigest() != document.checksum
+        )
+        or not _is_editable_docx(content)
+    ):
+        raise DocumentError("invalid_document")
+    document.revision = revision
+    document.version = revision.version
+    document.save(update_fields=["revision", "version"])
+    return document.reference
+
+
 def submit_revision(
     customer,
     order_reference,
@@ -186,9 +238,11 @@ def submit_revision(
                 RevisionPrompt.objects.filter(customer=customer).delete()
                 return existing.result
             if telegram_document is not None or file_reference:
-                raise RevisionInvalid("invalid_document")
-            if not normalized_text:
+                pass
+            elif not normalized_text:
                 raise RevisionInvalid("invalid_revision_content")
+            if telegram_document is not None and file_reference:
+                raise DocumentError("invalid_document")
             if order.state != "delivered":
                 raise RevisionIneligible()
             first_send = first_confirmed_original_delivery(order)
@@ -221,9 +275,29 @@ def submit_revision(
                 eligibility=eligibility,
                 version=1,
                 submitted_at=submitted_at,
-                request_text=normalized_text,
+                request_text=(
+                    normalized_text if telegram_document is None and not file_reference else ""
+                ),
                 created_at=submitted_at,
             )
+            if telegram_document is not None:
+                document_reference = register_telegram_document(
+                    order,
+                    "revision",
+                    telegram_document,
+                    retry_key=retry_key,
+                    version=1,
+                    revision=revision,
+                    word_only=True,
+                )
+                revision.document_reference = document_reference
+                revision.save(update_fields=["document_reference"])
+            elif file_reference is not None:
+                document_reference = _validate_revision_file_reference(
+                    order, revision, file_reference
+                )
+                revision.document_reference = document_reference
+                revision.save(update_fields=["document_reference"])
             result = _revision_result(revision, order)
             MutationRetry.objects.create(
                 customer=customer,

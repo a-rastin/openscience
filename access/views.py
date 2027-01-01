@@ -1214,7 +1214,7 @@ def _dispatch_update(data, sender_id, customer):
             and (
                 telegram_document is not None
                 or file_reference
-                or (text and not text.startswith("/"))
+                or not text.startswith("/")
             )
         ):
             retry_key = _require_retry_key(data)

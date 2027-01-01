@@ -293,7 +293,14 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
 
 
 def register_telegram_document(
-    order, purpose, document, *, retry_key, version=1, revision=None
+    order,
+    purpose,
+    document,
+    *,
+    retry_key,
+    version=1,
+    revision=None,
+    word_only=False,
 ):
     if not isinstance(document, dict):
         raise DocumentError("invalid_document")
@@ -325,6 +332,9 @@ def register_telegram_document(
     kind = _document_kind(content)
     expected = _expected_kind(document)
     if kind is None or (expected is not None and expected != kind):
+        _quarantine(content)
+        raise DocumentError("invalid_document")
+    if word_only and not _is_editable_docx(content):
         _quarantine(content)
         raise DocumentError("invalid_document")
 
