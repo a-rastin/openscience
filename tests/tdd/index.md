@@ -442,3 +442,4 @@
 | `spec12-ticket01-test02` | Compose starts the full stack with one isolated poller, aiogram in the poller image and a separate DRF credential |
 | `spec12-ticket01-test03` | Test and production deployments use distinct tokens, channels, databases, queues and storage with synthetic test markers |
 | `spec12-ticket01-test04` | Two outbox jobs submit after startup and its first dispatch cycle, complete through Valkey and survive a server recreation with the private file |
+| `spec12-ticket01-test05` | Documented commands start the stack and persistent database and document volumes survive recreation |
