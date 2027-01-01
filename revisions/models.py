@@ -52,7 +52,7 @@ class Revision(models.Model):
             ),
             models.UniqueConstraint(
                 fields=["order"],
-                condition=models.Q(eligibility="free"),
+                condition=models.Q(eligibility="free") | models.Q(fee=0),
                 name="one_free_revision_per_order",
             ),
             models.UniqueConstraint(
