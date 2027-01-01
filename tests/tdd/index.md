@@ -356,3 +356,4 @@
 | `spec10-ticket02-test01` | Late and timely additional Revision requests require the offering fee through checkout with zero applied credit |
 | `spec10-ticket02-test02` | Revision checkout refuses free settled foreign and tampered requests while resuming or sharing the active attempt guard |
 | `spec10-ticket02-test03` | Revision fee stays due through pre-checkout approval and settles after membership lapses without starting a deadline |
+| `spec10-ticket02-test04` | Revision fee replay records one receipt and settlement while a conflicting charge enters reconciliation without other effects |
