@@ -7,7 +7,7 @@ from django.views.decorators.http import require_safe
 from unfold.widgets import UnfoldAdminTextInputWidget
 
 from orders.services import TEHRAN_TZ, parse_tehran_datetime
-from payments.reports import external_stars, settled_value
+from payments.reports import external_stars, settled_value, wallet_credit
 
 
 class TehranDateField(forms.CharField):
@@ -83,4 +83,27 @@ def settled_value_report(request):
     request.current_app = admin.site.name
     return TemplateResponse(
         request, "admin/payments/settled_value.html", context, status=status
+    )
+
+
+@require_safe
+def wallet_credit_report(request):
+    form = TehranDateRangeForm(request.GET or None)
+    context = {
+        **admin.site.each_context(request),
+        "title": "Outstanding Wallet credit",
+        "form": form,
+    }
+    status = 200
+    if form.is_valid():
+        context.update(
+            wallet_credit(
+                form.cleaned_data["start"], form.cleaned_data["stop"]
+            )
+        )
+    elif form.is_bound:
+        status = 400
+    request.current_app = admin.site.name
+    return TemplateResponse(
+        request, "admin/payments/wallet_credit.html", context, status=status
     )

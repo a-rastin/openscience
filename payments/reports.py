@@ -141,6 +141,18 @@ def settled_value(start, stop):
     return {"purposes": purposes, "net_settled": net_settled}
 
 
+def wallet_credit(start, stop):
+    outstanding_credit = (
+        sum(
+            WalletLedgerEntry.objects.filter(
+                created_at__lt=stop
+            ).values_list("amount", flat=True)
+        )
+        or 0
+    )
+    return {"outstanding_credit": outstanding_credit}
+
+
 def external_stars(start, stop):
     receipts = PaymentReceipt.objects.filter(
         currency="XTR", created_at__gte=start, created_at__lt=stop

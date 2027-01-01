@@ -3,7 +3,11 @@ from django.urls import path
 
 from access.dashboard import manager_login_view, manager_mfa_view
 from access.views import UpdateView
-from payments.report_views import external_stars_report, settled_value_report
+from payments.report_views import (
+    external_stars_report,
+    settled_value_report,
+    wallet_credit_report,
+)
 
 urlpatterns = [
     path("admin/mfa/", manager_mfa_view, name="manager_mfa"),
@@ -17,6 +21,11 @@ urlpatterns = [
         "admin/reports/settled-value/",
         admin.site.admin_view(settled_value_report),
         name="settled_value_report",
+    ),
+    path(
+        "admin/reports/wallet-credit/",
+        admin.site.admin_view(wallet_credit_report),
+        name="wallet_credit_report",
     ),
     path("admin/", admin.site.urls),
     path("private/v1/updates/", UpdateView.as_view()),

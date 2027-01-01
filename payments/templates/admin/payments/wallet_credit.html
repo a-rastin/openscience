@@ -1,0 +1,21 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+
+{% block content %}
+<div class="space-y-6">
+  <form method="get" class="space-y-3">
+    <p>Enter Tehran dates in YYYY/MM/DD format.</p>
+    {{ form.as_p }}
+    <button type="submit" class="cursor-pointer rounded-default bg-primary-600 px-4 py-2 font-medium text-white">
+      Show Wallet credit
+    </button>
+  </form>
+
+  {% if outstanding_credit is not None %}
+  <dl class="space-y-1">
+    <dt>Outstanding Wallet credit at period end (Stars)</dt>
+    <dd id="outstanding-credit">{{ outstanding_credit|unlocalize }}</dd>
+  </dl>
+  {% endif %}
+</div>
+{% endblock %}
