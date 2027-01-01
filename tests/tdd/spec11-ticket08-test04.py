@@ -12,6 +12,7 @@ django.setup()
 from django.contrib.auth import get_user_model  # noqa: E402
 from django.test import Client  # noqa: E402
 from django.urls import reverse  # noqa: E402
+from django.utils import timezone  # noqa: E402
 
 from access.models import Customer  # noqa: E402
 from audit.models import ManagerAction  # noqa: E402
@@ -77,7 +78,9 @@ def test_concurrent_retry_requests_and_worker_restart_cause_one_successful_send(
     assert failed.attempt_count == 1
     assert failed.failure_reason == "telegram_server_error"
     assert failed.next_retry_at == NEXT
-    claim_token, claimed = claim_work(work.pk, now=NEXT, lease_seconds=60)
+    claim_token, claimed = claim_work(
+        work.pk, now=max(timezone.now(), NEXT), lease_seconds=60
+    )
     assert claim_token is not None
     assert claimed.lease_expires_at is not None
 
