@@ -358,3 +358,4 @@
 | `spec10-ticket02-test03` | Revision fee stays due through pre-checkout approval and settles after membership lapses without starting a deadline |
 | `spec10-ticket02-test04` | Revision fee replay records one receipt and settlement while a conflicting charge enters reconciliation without other effects |
 | `spec10-ticket02-test05` | Bot renders Revision fee checkout invoice and history confirmation views |
+| `spec10-ticket03-test01` | A Customer replaces Revision text with a Word document then text while retaining every version |
