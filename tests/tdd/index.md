@@ -457,3 +457,4 @@
 | `spec12-ticket03-test04` | Launch workflows stop when production resources are selected and write redacted failure evidence |
 | `spec12-ticket03-test05` | Launch checklist and deployment guide document isolated workflows, evidence redaction, failures and reruns |
 | `spec12-ticket04-test01` | Stalled poller is distinguished from successful empty polls and health recovers in both directions |
+| `spec12-ticket04-test02` | PostgreSQL, dispatch and worker interruptions are detected independently and recover with a completed job |
