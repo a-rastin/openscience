@@ -1,7 +1,9 @@
+import logging
 from datetime import datetime as datetime_type
 
 from django import forms
 from django.contrib import admin, messages
+from django.db import DatabaseError
 from unfold.admin import ModelAdmin
 
 from catalog.models import Offering
@@ -18,6 +20,8 @@ from wallet.promotions import (
     issue_discount_code,
     update_discount_code,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class TehranSolarHijriDateTimeField(forms.CharField):
@@ -184,12 +188,23 @@ class DiscountCodeAdmin(ModelAdmin):
                 return super().changeform_view(
                     request, object_id, form_url, extra_context
                 )
-            except (DiscountCodeConflict, DiscountCodeStale) as exc:
-                message = (
-                    self._stale_message(exc.latest)
-                    if isinstance(exc, DiscountCodeStale)
-                    else str(exc)
-                )
+            except (DiscountCodeConflict, DiscountCodeStale, DatabaseError) as exc:
+                if isinstance(exc, DatabaseError):
+                    logger.error(
+                        "manager_action_failed operation=discount_code reason=database_error"
+                    )
+                    message = (
+                        "The Discount Code could not be saved with its audit entry. "
+                        "Retry the same change."
+                    )
+                    status = 503
+                else:
+                    message = (
+                        self._stale_message(exc.latest)
+                        if isinstance(exc, DiscountCodeStale)
+                        else str(exc)
+                    )
+                    status = 409
                 messages.error(request, message)
                 method = request.method
                 request.method = "GET"
@@ -199,7 +214,7 @@ class DiscountCodeAdmin(ModelAdmin):
                     )
                 finally:
                     request.method = method
-                response.status_code = 409
+                response.status_code = status
                 return response
         return super().changeform_view(
             request, object_id, form_url, extra_context

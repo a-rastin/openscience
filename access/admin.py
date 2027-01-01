@@ -1,9 +1,11 @@
+import logging
 import uuid
 
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth import get_permission_codename
 from django.core.exceptions import PermissionDenied
+from django.db import DatabaseError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from unfold.admin import ModelAdmin
@@ -17,6 +19,8 @@ from wallet.services import (
     adjust_wallet,
     wallet_balance,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class ConfigurationAdminForm(forms.ModelForm):
@@ -170,6 +174,15 @@ class CustomerAdmin(ModelAdmin):
             except InsufficientCredit as exc:
                 context["error"] = str(exc)
                 return render(request, template, context, status=409)
+            except DatabaseError:
+                logger.error(
+                    "manager_action_failed operation=adjust_wallet reason=database_error"
+                )
+                context["error"] = (
+                    "The adjustment could not be saved with its audit entry. "
+                    "Retry the same adjustment."
+                )
+                return render(request, template, context, status=503)
             messages.success(request, "Wallet adjustment committed.")
             return redirect(
                 reverse("admin:access_customer_change", args=[object_id])

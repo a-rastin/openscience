@@ -1,10 +1,11 @@
+import logging
 import uuid
 
 from django.conf import settings
 from django.contrib import admin
 from django.contrib.auth import get_user_model, login
 from django.contrib.admin.forms import AdminAuthenticationForm
-from django.db import transaction
+from django.db import DatabaseError, transaction
 from django.shortcuts import redirect, render
 from django.template.response import TemplateResponse
 from django.urls import reverse
@@ -28,6 +29,8 @@ PENDING_KEYS = (
     "manager_mfa_next",
     "manager_mfa_started_at",
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _clear_pending(request):
@@ -142,19 +145,30 @@ def manager_mfa_view(request):
                     request, reverse("admin:index", current_app=admin.site.name)
                 )
                 correlation_key = uuid.uuid4().hex
-                with transaction.atomic():
-                    ManagerAction.objects.create(
-                        manager=user,
-                        target_type="manager",
-                        target_id=str(user.pk),
-                        operation="manager_sign_in",
-                        correlation_key=correlation_key,
-                        before={},
-                        after={"username": user.username},
+                try:
+                    with transaction.atomic():
+                        ManagerAction.objects.create(
+                            manager=user,
+                            target_type="manager",
+                            target_id=str(user.pk),
+                            operation="manager_sign_in",
+                            correlation_key=correlation_key,
+                            before={},
+                            after={"username": user.username},
+                        )
+                except DatabaseError:
+                    logger.error(
+                        "manager_action_failed operation=manager_sign_in reason=database_error"
                     )
-                login(request, user, backend=backend)
-                _clear_pending(request)
-                return redirect(next_url)
+                    error = (
+                        "Sign-in could not be recorded in audit history. "
+                        "Try again."
+                    )
+                    status = 503
+                else:
+                    login(request, user, backend=backend)
+                    _clear_pending(request)
+                    return redirect(next_url)
     context = {
         **admin.site.each_context(request),
         "title": "Second factor",

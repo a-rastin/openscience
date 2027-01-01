@@ -5,6 +5,7 @@ from django.db.models import Sum
 
 from access.models import Customer
 from audit.models import ManagerAction
+from audit.redaction import redact_reason
 from catalog.models import Offering
 from wallet.models import (
     WalletAllocation,
@@ -134,6 +135,7 @@ def adjust_wallet(
     expected_version,
 ):
     reason = _validate_reason(reason)
+    reason = redact_reason(reason)
     if (
         isinstance(amount, bool)
         or not isinstance(amount, int)

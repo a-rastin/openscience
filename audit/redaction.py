@@ -137,6 +137,21 @@ def redact_audit_details(before, after):
     return redact_value(before or {}), redact_value(after or {})
 
 
+_SAFE_PURPOSES = {
+    "proposal",
+    "findings_file",
+    "data_file",
+    "thesis",
+    "source",
+    "comments",
+    "archive",
+    "delivery",
+    "delivery_archive",
+}
+
+
 def format_channel_caption(version, purpose=""):
-    safe_purpose = redact_text(purpose) if purpose else "file"
+    safe_purpose = str(purpose or "")
+    if safe_purpose not in _SAFE_PURPOSES:
+        safe_purpose = "file"
     return f"Document v{version} · {safe_purpose}"

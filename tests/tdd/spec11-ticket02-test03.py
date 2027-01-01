@@ -243,6 +243,8 @@ def test_audit_logs_and_channel_captions_redact_sensitive_input_and_preserve_saf
     assert len(telegram.uploads) == 1
     caption = telegram.uploads[0][3]
     assert "v1" in caption
+    assert "file" in caption
+    assert "Secret purpose" not in caption
     for value in forbidden:
         assert value not in caption
     assert order.reference not in caption

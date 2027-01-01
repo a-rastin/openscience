@@ -1,3 +1,4 @@
+import logging
 from contextlib import ExitStack
 from pathlib import Path
 from uuid import uuid4
@@ -6,6 +7,7 @@ from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth import get_permission_codename
 from django.core.exceptions import PermissionDenied
+from django.db import DatabaseError
 from django.http import FileResponse, Http404
 from django.shortcuts import redirect, render
 from django.urls import path, reverse
@@ -19,6 +21,8 @@ from orders.models import DeliverySend, DocumentDeletion, FileReference
 from orders.services import format_tehran_datetime
 from revisions import services as revisions_services
 from revisions.models import Revision, RevisionVersion
+
+logger = logging.getLogger(__name__)
 
 
 @admin.register(Revision)
@@ -304,6 +308,18 @@ class RevisionAdmin(ModelAdmin):
                 error="Retry key belongs to a different readiness action.",
                 key=key,
             )
+        except DatabaseError:
+            logger.error(
+                "manager_action_failed operation=mark_revision_ready reason=database_error"
+            )
+            return render_page(
+                status=503,
+                error=(
+                    "Revised files could not be saved with their audit entry. "
+                    "Retry the same action."
+                ),
+                key=key,
+            )
         messages.success(request, "Revised files marked ready.")
         return redirect(
             reverse("admin:revisions_revision_change", args=[ready.pk])
@@ -442,6 +458,19 @@ class RevisionAdmin(ModelAdmin):
             return render_page(
                 status=409,
                 error="Retry key belongs to a different confirmation.",
+                version=revision.version,
+                key=key,
+            )
+        except DatabaseError:
+            logger.error(
+                "manager_action_failed operation=confirm_revision reason=database_error"
+            )
+            return render_page(
+                status=503,
+                error=(
+                    "Revision could not be saved with its audit entry. "
+                    "Retry the same action."
+                ),
                 version=revision.version,
                 key=key,
             )
