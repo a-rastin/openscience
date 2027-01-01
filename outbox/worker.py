@@ -1,5 +1,4 @@
 import hashlib
-import inspect
 import secrets
 from datetime import timedelta
 from pathlib import Path
@@ -29,7 +28,7 @@ from outbox.refunds import (
     mark_refunded_obligation,
     record_refund_evidence,
 )
-from outbox.telegram import TelegramAdapter, TelegramError
+from outbox.telegram import TelegramAdapter, TelegramError, fetch_star_transactions
 from orders.transfers import TransferRejected, default_transfer_gate
 
 RELEASE_ELIGIBLE_STATES = {"paid_awaiting_delivery", "delivered"}
@@ -1089,42 +1088,6 @@ def _finish_reconciliation(work_id, *, token, now):
         return work
 
 
-def _star_transaction_getter_is_paginated(getter):
-    try:
-        parameters = inspect.signature(getter).parameters.values()
-    except (TypeError, ValueError):
-        return False
-    return any(
-        parameter.kind == parameter.VAR_KEYWORD
-        or parameter.name in {"offset", "limit"}
-        for parameter in parameters
-    )
-
-
-def _fetch_star_transactions(getter):
-    limit = 100
-    if not _star_transaction_getter_is_paginated(getter):
-        transactions = getter()
-        if not isinstance(transactions, list):
-            return None, False
-        return transactions, len(transactions) < limit
-    transactions = []
-    previous = None
-    offset = 0
-    for _ in range(1000):
-        page = getter(offset=offset, limit=limit)
-        if not isinstance(page, list):
-            return None, False
-        if previous is not None and page and page == previous:
-            return transactions, False
-        previous = page
-        transactions.extend(page)
-        if len(page) < limit:
-            return transactions, True
-        offset += len(page)
-    return transactions, False
-
-
 def _reconcile_uncertain_refund(work_id, *, token, telegram, now):
     work = OutboxWork.objects.get(pk=work_id)
     if work.status != "uncertain" or work.completed_at is not None:
@@ -1138,7 +1101,7 @@ def _reconcile_uncertain_refund(work_id, *, token, telegram, now):
     if not targets or not callable(getter):
         return _finish_reconciliation(work_id, token=token, now=now)
     try:
-        transactions, history_complete = _fetch_star_transactions(getter)
+        transactions, history_complete = fetch_star_transactions(getter)
     except Exception:
         return _finish_reconciliation(work_id, token=token, now=now)
     if not isinstance(transactions, list):

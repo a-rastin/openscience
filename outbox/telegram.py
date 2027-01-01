@@ -1,3 +1,4 @@
+import inspect
 import http.client
 import json
 import os
@@ -10,6 +11,42 @@ from django.conf import settings
 
 
 TELEGRAM_MESSAGE_LIMIT = 4096
+
+
+def _star_transaction_getter_is_paginated(getter):
+    try:
+        parameters = inspect.signature(getter).parameters.values()
+    except (TypeError, ValueError):
+        return False
+    return any(
+        parameter.kind == parameter.VAR_KEYWORD
+        or parameter.name in {"offset", "limit"}
+        for parameter in parameters
+    )
+
+
+def fetch_star_transactions(getter):
+    limit = 100
+    if not _star_transaction_getter_is_paginated(getter):
+        transactions = getter()
+        if not isinstance(transactions, list):
+            return None, False
+        return transactions, len(transactions) < limit
+    transactions = []
+    previous = None
+    offset = 0
+    for _ in range(1000):
+        page = getter(offset=offset, limit=limit)
+        if not isinstance(page, list):
+            return None, False
+        if previous is not None and page and page == previous:
+            return transactions, False
+        previous = page
+        transactions.extend(page)
+        if len(page) < limit:
+            return transactions, True
+        offset += len(page)
+    return transactions, False
 
 
 def _telegram_error_from_response(status, raw):

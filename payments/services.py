@@ -5,6 +5,7 @@ from datetime import timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import Q
+from rest_framework.exceptions import APIException
 
 from access.conversation import clear_conversation_prompts
 from access.models import Customer
@@ -43,6 +44,28 @@ _ASCII_DIGITS = str.maketrans(
     "۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789"
 )
 MAX_TOP_UP_STARS = 10_000
+
+
+class PaymentRecoveryPending(APIException):
+    status_code = 409
+
+    def __init__(self):
+        super().__init__({
+            "reason": "payment_recovery_pending",
+            "action": "paysupport",
+            "message": "پرداخت شما در حال بررسی است. برای پیگیری از /paysupport استفاده کنید.",
+        })
+
+
+def recovery_payment_blocked(customer):
+    return customer.payment_reconciliation_cases.filter(
+        status="pending", reason__startswith="recovery_"
+    ).exists()
+
+
+def _require_reconciled_payment(customer):
+    if recovery_payment_blocked(customer):
+        raise PaymentRecoveryPending()
 
 
 class InvalidTopUpAmount(ValueError):
@@ -463,6 +486,7 @@ def expire_due_attempts(customer, *, at=None):
 def _start_installment(customer, order_reference, *, purpose):
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        _require_reconciled_payment(locked)
         order = (
             Order.objects.select_for_update()
             .filter(customer=locked, reference=order_reference)
@@ -622,6 +646,7 @@ def start_top_up(customer, amount):
     amount = parse_top_up_amount(amount)
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        _require_reconciled_payment(locked)
         expire_due_attempts(locked)
         existing = (
             PaymentAttempt.objects.select_for_update()
@@ -680,6 +705,7 @@ def _revision_fee_view(revision):
 def start_revision_fee(customer, revision_reference, *, amount=None):
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        _require_reconciled_payment(locked)
         revision = (
             Revision.objects.select_for_update()
             .select_related("order")
@@ -782,6 +808,8 @@ def expire_attempt(customer, attempt_reference):
 def handle_precheckout(customer, data):
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)
+        if recovery_payment_blocked(locked):
+            return _precheckout_reject("payment_recovery_pending")
         payload = data.get("invoice_payload")
         currency = data.get("currency")
         amount = data.get("total_amount")
