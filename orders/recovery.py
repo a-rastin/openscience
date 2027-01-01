@@ -1,5 +1,8 @@
 from datetime import datetime, timezone as datetime_timezone
 from pathlib import Path
+import hashlib
+import shutil
+from tempfile import TemporaryDirectory
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
@@ -398,3 +401,66 @@ def deletion_recovery_issues(records=None):
         ).first()
         inspect(document, deletion, record)
     return issues
+
+def _matches_document(path, document):
+    with path.open("rb") as stream:
+        if document.size is not None and path.stat().st_size != document.size:
+            return False
+        return hashlib.file_digest(stream, "sha256").hexdigest() == document.checksum
+
+
+def _recover_copy(source, target, document):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".recover-", dir=target.parent) as temporary:
+        path = Path(temporary) / "document"
+        with source.open("rb") as stream, path.open("xb") as staged:
+            # A known size bounds staging even if the candidate changes during a copy.
+            if document.size is None:
+                shutil.copyfileobj(stream, staged)
+            else:
+                remaining = document.size + 1
+                while remaining and (chunk := stream.read(min(remaining, 1024 * 1024))):
+                    staged.write(chunk)
+                    remaining -= len(chunk)
+        if not _matches_document(path, document):
+            return False
+        path.replace(target)
+        return True
+
+
+def recover_documents(*, copies=None):
+    root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
+    copies = copies.resolve(strict=True) if copies is not None else None
+    deleted_paths = set(
+        DocumentDeletion.objects.exclude(file_reference__storage_path="")
+        .values_list("file_reference__storage_path", flat=True)
+    )
+    documents = FileReference.objects.filter(available=True, deletion__isnull=True).order_by("id")
+    result = {"checked": 0, "verified": 0, "repairs": [], "exceptions": []}
+    for document in documents.iterator():
+        result["checked"] += 1
+        identity = {"file_reference_id": document.pk}
+        path = Path(document.storage_path)
+        issue = "invalid_storage_path"
+        try:
+            if path.is_relative_to(root) and path != root and ".." not in path.parts and path.resolve().is_relative_to(root):
+                if str(path) in deleted_paths:
+                    issue = "deleted_storage_path"
+                elif path.is_file() and _matches_document(path, document):
+                    result["verified"] += 1
+                    continue
+                else:
+                    issue = "document_checksum_mismatch" if path.is_file() else "document_missing"
+                    candidate = copies / path.relative_to(root) if copies is not None else None
+                    if candidate is not None and candidate.resolve().is_relative_to(copies) and candidate.is_file():
+                        if _recover_copy(candidate, path, document):
+                            result["repairs"].append({**identity, "action": "recovered_from_verified_copy"})
+                            result["verified"] += 1
+                            continue
+                        issue = "recovery_copy_mismatch"
+        except (OSError, RuntimeError):
+            issue = "document_recovery_io_error"
+        document.available = False
+        document.save(update_fields=["available"])
+        result["exceptions"].append({**identity, "issue": issue})
+    return result

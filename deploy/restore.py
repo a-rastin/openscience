@@ -67,6 +67,13 @@ def restore(args):
         source_root = extract(archive, workspace)
     (workspace / "documents").mkdir(exist_ok=True)
     records = deletion_records(args.store, args.keyring)
+    copy_mount, copy_argument = [], []
+    if args.copies is not None:
+        copies = args.copies.resolve(strict=True)
+        if not copies.is_dir():
+            raise BackupError("a private copy directory is required")
+        copy_mount = ["--mount", f"type=bind,source={copies},target=/recovery-copies,readonly"]
+        copy_argument = ["--copies", "/recovery-copies"]
 
     image, = json.loads(kiri("image", "inspect", args.image))
     if (image["Config"].get("Labels") or {}).get("openscience.release") != point["release"]:
@@ -91,14 +98,14 @@ def restore(args):
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--mount", f"type=volume,source={socket},target={SOCKET}",
             "--mount", f"type=bind,source={workspace / 'documents'},target={DOCUMENT_ROOT}",
-            "--entrypoint", "/usr/bin/env", image["Id"], "-i",
+            *copy_mount, "--entrypoint", "/usr/bin/env", image["Id"], "-i",
             "HOME=/tmp", "PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin", "OPENSCIENCE_ENV=restore",
             "SECRET_KEY=isolated-recovery", "TELEGRAM_BOT_USERNAME=isolated_restore_bot",
             "TELEGRAM_API_BASE_URL=http://127.0.0.1:1", "CELERY_BROKER_URL=memory://",
             "DB_NAME=restore", "DB_USER=restore", "DB_PASSWORD=", f"DB_HOST={SOCKET}", "DB_PORT=5432",
             f"PRIVATE_DOCUMENT_ROOT={DOCUMENT_ROOT}",
             "python", "/app/manage.py", "restore_records", "--actor", args.actor, "--source-root", str(source_root),
-            input=json.dumps(records).encode(),
+            *copy_argument, input=json.dumps(records).encode(),
         )
     finally:
         try:
@@ -115,6 +122,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for argument in ("archive", "store", "keyring", "workspace"):
         parser.add_argument(f"--{argument}", required=True, type=Path)
+    parser.add_argument("--copies", type=Path)
     parser.add_argument("--image", required=True)
     parser.add_argument("--actor", required=True)
     os.umask(0o077)
