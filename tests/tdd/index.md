@@ -447,3 +447,4 @@
 | `spec12-ticket02-test02` | Preflight rejects missing or identical credentials and channel IDs while keeping secrets out of output |
 | `spec12-ticket02-test03` | Preflight rejects an inaccessible channel and records a required private access review |
 | `spec12-ticket02-test04` | Preflight verifies bot terms, support contacts and payment help |
+| `spec12-ticket02-test05` | Preflight requires a named Manager who can sign in with MFA |
