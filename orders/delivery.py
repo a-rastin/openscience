@@ -218,6 +218,17 @@ def _validate_release_locked(
         raise DeliveryDeferred("release_archive_unavailable")
     if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
         raise DeliveryRejected("release_ineligible")
+    if document.revision_id is not None:
+        from revisions.models import Revision
+
+        revision = Revision.objects.filter(
+            pk=document.revision_id, order=order
+        ).first()
+        allowed_statuses = (
+            {"confirmed", "delivered"} if historical else {"confirmed"}
+        )
+        if revision is None or revision.status not in allowed_statuses:
+            raise DeliveryRejected("release_ineligible")
     if historical:
         if document.version > order.version or target_version not in {
             document.version,
