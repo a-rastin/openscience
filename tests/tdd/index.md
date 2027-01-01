@@ -492,3 +492,4 @@
 | `spec12-ticket08-test09` | A different Telegram bot cannot provide evidence to reconcile or reopen the restored deployment |
 | `spec12-ticket08-test10` | A refund queued after recovery cannot send against a quarantined charge |
 | `spec12-ticket09-test01` | A recovery drill fails if an unresolved refund is replayed |
+| `spec12-ticket09-test02` | Recovery evidence measures both targets and counts actual loss separately |
