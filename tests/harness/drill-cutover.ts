@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -16,6 +16,15 @@ const heldCharge = "drill-uncertain";
 const completedCharge = "drill-completed";
 const newCharge = "drill-post-backup";
 const notice = "Synthetic recovery retry";
+const inventory = `
+from django.apps import apps
+records = [f"{label}:{pk}" for label in (
+    "access.Customer", "orders.Order", "orders.FileReference", "orders.DocumentDeletion",
+    "orders.DeliverySend", "quotes.Quote", "payments.PaymentObligation",
+    "payments.PaymentAttempt", "payments.PaymentReceipt", "outbox.RefundPortion",
+    "wallet.WalletGrant", "wallet.WalletLedgerEntry",
+) for pk in apps.get_model(label).objects.values_list("pk", flat=True)]
+`;
 
 async function freePort() {
   const listener = createServer();
@@ -126,10 +135,16 @@ payload = PaymentAttempt.objects.get(customer=owner, purpose="top_up").invoice_p
 assert handle_successful_payment(owner, {"currency": "XTR", "total_amount": 75, "invoice_payload": payload,
     "telegram_payment_charge_id": "${newCharge}"}) is not None
 assert PaymentReceipt.objects.filter(telegram_payment_charge_id="${newCharge}").count() == 1
-print(json.dumps({"id": "${newCharge}", "amount": 75, "date": int(timezone.now().timestamp()),
-    "source": {"type": "user", "transaction_type": "invoice_payment", "user": {"id": ${owner}}, "invoice_payload": payload}}))
+${inventory}
+print(json.dumps({"records": records, "charge": {
+    "id": "${newCharge}", "amount": 75, "date": int(timezone.now().timestamp()),
+    "source": {"type": "user", "transaction_type": "invoice_payment", "user": {"id": ${owner}}, "invoice_payload": payload},
+}}))
 `, telegram);
-    await telegramControl({ starTransactions: [JSON.parse(String(result).trim().split("\n").at(-1)!)] });
+    const { records, charge } = JSON.parse(String(result).trim().split("\n").at(-1)!);
+    const expected = JSON.parse(readFileSync(baseline, "utf8"));
+    writeFileSync(baseline, JSON.stringify({ ...expected, records }));
+    await telegramControl({ starTransactions: [charge] });
   }
 
   async function resume(cutoff: string) {
@@ -244,10 +259,17 @@ asyncio.run(run())
       const receipts = Number(fixture.query(`SELECT count(*) FROM payments_paymentreceipt
         WHERE telegram_payment_charge_id IN ('${completedCharge}', '${heldCharge}', '${newCharge}')`));
       const expected = JSON.parse(readFileSync(baseline, "utf8"));
+      const restoredRecords = String(succeeded(app(["shell", "-c", `
+import json
+${inventory}
+print(json.dumps(records))
+`]))).trim().split("\n").at(-1)!;
+      const recovered = new Set<string>(JSON.parse(restoredRecords));
       const uploads = after.documentUploads.slice(observedBefore.documentUploads.length);
       const result = {
         refund: { before: refundSends(observedBefore, heldCharge), after: refundSends(after, heldCharge), held },
-        lostRecords: Math.max(0, 3 - receipts),
+        lostRecords: expected.records.filter((record: string) => !recovered.has(record)).length,
+        recordsCompared: expected.records.length as number,
         checks: {
           premature_replay_blocked: initialSize === "0" && early.status === 1 &&
             String(early.stderr).includes("Complete Stars reconciliation required") && stillReadOnly &&

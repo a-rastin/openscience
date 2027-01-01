@@ -103,6 +103,32 @@ delete_retained_document(FileReference.objects.get(reference="deleted").pk,
       expect(existsSync(join(root, "deleted.zip"))).toBe(false);
     }
 
+    function exerciseFreshness(originalCutoff: string) {
+      const probe = (hours: number) => {
+        // Keep the probe beyond the boundary when JavaScript truncates cutoff microseconds.
+        const now = new Date(Date.parse(originalCutoff) + hours * 3_600_000 + 1).toISOString();
+        const result = recovery.receiver(["status", "--now", now]);
+        return { exit: result.status, ...JSON.parse(String(result.stdout)) };
+      };
+      const warning = probe(20);
+      const stale = probe(24);
+      expect(warning.state).toBe("warning");
+      expect(stale.state).toBe("stale");
+      const cutoff = capture();
+      const rerun = recovery.receiver(["status"]);
+      const latest = JSON.parse(String(rerun.stdout));
+      const freshnessUnit = readFileSync("deploy/systemd/openscience-backup-freshness.service", "utf8");
+      const alertUnit = readFileSync("deploy/systemd/openscience-backup-alert@.service", "utf8");
+      return { cutoff, freshness: {
+        warning_exit: warning.exit, warning_age_seconds: warning.age_seconds,
+        stale_exit: stale.exit, stale_age_seconds: stale.age_seconds, rerun_exit: rerun.status,
+        alert_route_verified: freshnessUnit.includes("OnFailure=openscience-backup-alert@%p.service")
+          && alertUnit.includes("logger -p daemon.alert"),
+        new_cutoff_verified: latest.state === "healthy" && latest.cutoff === cutoff
+          && Date.parse(cutoff) > Date.parse(originalCutoff),
+      } };
+    }
+
     function loseSourceAndRestore() {
       const incident = new Date().toISOString();
       succeeded(fixture.dropSource());
@@ -147,7 +173,7 @@ WHERE f.reference='deleted' AND NOT f.available`) === "1" && !existsSync(join(wo
       };
     }
 
-    return { ...fixture, capture, deleteDocument, loseSourceAndRestore, ...drillCutover(fixture, baseline) };
+    return { ...fixture, capture, deleteDocument, exerciseFreshness, loseSourceAndRestore, ...drillCutover(fixture, baseline) };
   } catch (error) {
     fixture.cleanup();
     throw error;
