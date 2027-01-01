@@ -76,6 +76,19 @@ Use separate secrets and resources for test and production:
 3. Redeploy with `docker compose --env-file deploy/test.env up -d --build` (or `--force-recreate`) without deleting volumes. Keep exactly one poller and replace it without overlap so there is one active receiver. Do not configure a Telegram webhook.
 4. Run `manage.py preflight` again. Verify 710 Stars in the dashboard and in a fresh Price Offer, no duplicate catalog rows (all six offerings and the agreed rates remain single rows), and one active receiver.
 
+## Upgrade and rollback
+
+Rehearse upgrades and both rollback paths on the isolated test stack before
+production traffic. `deploy/release.py` verifies a restorable recovery point,
+refuses non-test projects and unknown compatibility, rolls a compatible release
+with one receiver handover, and supports compatible image rollback. An
+incompatible rollback pauses polling, outbound work and writes instead of
+starting the old image against the migrated schema; restore and reconcile the
+verified recovery point before resuming one receiver. Record the release
+decision with `deploy/release_decision.py` from launch, load, recovery and
+upgrade evidence; it withholds production traffic on any failed check. See the
+[upgrade and rollback runbook](OPERATIONS.md#rehearse-upgrades-and-rollback).
+
 ## Start the stack
 
 From a clean checkout, after creating the environment file:

@@ -57,6 +57,27 @@ isolated test deployment and retain redacted evidence:
       and `failed_sends`; add workers under backlog and demonstrate queue
       drainage with checkout still responsive and exactly one poller.
 
+## Upgrade and rollback
+
+- [ ] Rehearse an isolated upgrade with a verified recovery point and retained
+      previous image. Confirm the report records both images, schema
+      compatibility and the recovery point, and that unknown compatibility or a
+      missing backup blocks before migration.
+- [ ] Observe the poller handover with no overlap, one handled update and one
+      financial effect, then verify health, polling progress, worker
+      completion, storage and preserved Manager pricing.
+- [ ] Inject a failed release with a compatible schema and roll back to the
+      previous image. Repeat health, Order, pricing and one-refund checks.
+- [ ] Exercise an incompatible rollback on disposable data. Confirm polling,
+      outbound work and writes pause, restore and reconcile the verified
+      recovery point, and start the old image only after the incompatible
+      schema is gone.
+- [ ] Run `python deploy/release_decision.py` with launch, load, recovery and
+      upgrade evidence. Production traffic stays withheld while any required
+      check appears in `failed_checks`.
+
+[Upgrade and rollback runbook](OPERATIONS.md#rehearse-upgrades-and-rollback)
+
 ## Disaster recovery
 
 - [ ] Run the timed disaster recovery drill with disposable resources and

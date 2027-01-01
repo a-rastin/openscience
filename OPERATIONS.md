@@ -443,3 +443,90 @@ OPENSCIENCE_TEST_OCI=kiri RESTORE_FIXTURE_IMAGE=openscience-recovery-drill:local
 Retain the redacted JSON evidence and launch decision. Keep raw restore,
 database and Telegram evidence in restricted storage. The repository records
 the measured fixture run separately. [Recovery drill evidence](dev/recovery-drill-evidence.md)
+
+### Rehearse upgrades and rollback
+
+Rehearse releases only on an isolated `openscience-test` deployment with
+`OPENSCIENCE_ENV=test`, disposable volumes and separate test credentials.
+`deploy/release.py` refuses any other Compose project or container environment
+before migration, rollout or pausing services. Label the previous and candidate
+images with distinct `openscience.release` labels, keep the previous image
+available, and verify a recovery point captured from the running release.
+
+Upgrade with a verified recovery point and compatible schema:
+
+```sh
+python deploy/release.py upgrade \
+  --env-file deploy/test.env \
+  --current "$CURRENT_IMAGE" --candidate "$CANDIDATE_IMAGE" \
+  --archive "$RECOVERY_POINT" --keyring "$RECOVERY_KEYRING" \
+  --migration-compatibility compatible
+```
+
+The JSON report records `current`, `candidate`, `recovery_point`,
+`migration_compatibility`, `environment` and the outcome. A missing, corrupt or
+stale recovery point or unknown compatibility blocks before migration with
+`outcome: blocked` and `failed_checks`. A compatible upgrade applies
+migrations, rolls workers, Django and the dispatcher, stops the old poller and
+waits until no old poller runs before starting one replacement. Observe the
+receiver activity and verify an update spanning the handover is handled once,
+database reachability, polling progress, worker completion, storage capacity
+and preserved Manager pricing, and that queued financial work completes once.
+
+Rollback to the previous image only with a compatible schema:
+
+```sh
+python deploy/release.py rollback \
+  --env-file deploy/test.env \
+  --current "$CURRENT_IMAGE" --candidate "$CANDIDATE_IMAGE" \
+  --archive "$RECOVERY_POINT" --keyring "$RECOVERY_KEYRING" \
+  --rollback-compatibility compatible
+```
+
+A compatible rollback keeps the migrated schema, replaces the application
+images and poller without overlap, and reports `outcome: rolled_back` and
+`rollback_compatibility: compatible`. Repeat the health, Order, pricing and
+queued-work checks and confirm no financial effect was repeated.
+
+An incompatible rollback must never start the old image against the migrated
+schema:
+
+```sh
+python deploy/release.py rollback \
+  --env-file deploy/test.env \
+  --current "$CURRENT_IMAGE" --candidate "$CANDIDATE_IMAGE" \
+  --archive "$RECOVERY_POINT" --keyring "$RECOVERY_KEYRING" \
+  --rollback-compatibility incompatible
+```
+
+The command verifies isolation, stops the poller, dispatcher, workers and
+Django to pause polling, outbound work and writes, and reports
+`outcome: blocked`, `failed_checks: ["rollback_compatibility"]` and
+`paused: true`. Keep the application paused, restore the verified recovery
+point in isolation using the procedure above, run `reconcile_recovery` and
+`replay_recovery` for that cutoff, and then start one receiver on the previous
+image against the restored schema. Verify health and Order checks before
+reopening traffic; the incompatible schema must be gone before the old image
+runs.
+
+Record the release decision from the captured launch, load, recovery and
+upgrade evidence before enabling production traffic:
+
+```sh
+python deploy/release_decision.py \
+  --launch launch-evidence.txt --load load-evidence.txt \
+  --recovery recovery-evidence.json \
+  --upgrade upgrade.json --upgrade compatible-rollback.json \
+  --upgrade incompatible-rollback.json
+```
+
+Evidence files may be repeated to merge selective reruns. The command requires
+all three launch workflows, all five load scenarios, a passed recovery drill,
+an isolated compatible upgrade with a verified recovery point, a compatible
+rollback, and an incompatible rollback blocked with its services paused. It
+redacts output and reports `decision: ready` and `production_traffic: true` only
+when every check passes; otherwise it exits 1 with `production_traffic: false`
+and lists every missing or failed check in `failed_checks`. Do not enable
+production traffic while any check remains in `failed_checks`. See the
+[release rehearsal evidence](dev/release-rehearsal-evidence.md) for the recorded
+fixture results and open launch checks.
