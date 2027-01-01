@@ -4,6 +4,7 @@ import type { HarnessState } from "./state";
 
 export const externalStarsPath = "/admin/reports/external-stars/";
 export const settledValuePath = "/admin/reports/settled-value/";
+export const walletCreditPath = "/admin/reports/wallet-credit/";
 
 export function externalStarsRange(start: string, end = start): string {
   return `${externalStarsPath}?${new URLSearchParams({ start, end })}`;
@@ -11,6 +12,10 @@ export function externalStarsRange(start: string, end = start): string {
 
 export function settledValueRange(start: string, end = start): string {
   return `${settledValuePath}?${new URLSearchParams({ start, end })}`;
+}
+
+export function walletCreditRange(start: string, end = start): string {
+  return `${walletCreditPath}?${new URLSearchParams({ start, end })}`;
 }
 
 export async function reportCustomer(client: pg.Client, telegramId: number) {
@@ -71,6 +76,33 @@ export async function reportDepositOrder(client: pg.Client, customer: string, re
   return rows[0].id;
 }
 
+async function reportUpdate(
+  state: HarnessState,
+  sender: number,
+  body: Record<string, unknown>,
+) {
+  const response = await fetch(`${state.baseUrl}/private/v1/updates/`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${state.botApiToken}`,
+      "Content-Type": "application/json",
+      "X-Telegram-Sender-Id": String(sender),
+    },
+    body: JSON.stringify({ chat_type: "private", ...body }),
+  });
+  const result = await response.json();
+  expect(response.status, JSON.stringify(result)).toBe(200);
+  return result;
+}
+
+export async function startReportCheckout(
+  state: HarnessState,
+  sender: number,
+  callback: string,
+) {
+  return reportUpdate(state, sender, { kind: "callback", text: callback });
+}
+
 export async function approveReportCheckout(
   state: HarnessState,
   sender: number,
@@ -79,18 +111,7 @@ export async function approveReportCheckout(
   amount: number,
 ) {
   async function update(body: Record<string, unknown>) {
-    const response = await fetch(`${state.baseUrl}/private/v1/updates/`, {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${state.botApiToken}`,
-        "Content-Type": "application/json",
-        "X-Telegram-Sender-Id": String(sender),
-      },
-      body: JSON.stringify({ chat_type: "private", ...body }),
-    });
-    const result = await response.json();
-    expect(response.status, JSON.stringify(result)).toBe(200);
-    return result;
+    return reportUpdate(state, sender, body);
   }
 
   const checkout = await update({ kind: "callback", text: callback });

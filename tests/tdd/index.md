@@ -430,3 +430,4 @@
 | `spec11-ticket11-test03` | Completed Wallet and external reversals reduce their original Deposit purpose and source in occurrence periods |
 | `spec11-ticket11-test04` | Settled value subtotals link to signed settlements and reversals that reconcile |
 | `spec11-ticket11-test05` | Repeated refund confirmation keeps settled totals once and the report stays read-only |
+| `spec11-ticket12-test01` | Reserved top-up shows 100 outstanding credit with 100 net receipts and zero settled value |
