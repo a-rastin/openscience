@@ -1,0 +1,49 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+
+{% block content %}
+<div class="space-y-6">
+  <form method="get" class="space-y-3">
+    <p>Enter Tehran dates in YYYY/MM/DD format.</p>
+    {{ form.as_p }}
+    <button type="submit" class="cursor-pointer rounded-default bg-primary-600 px-4 py-2 font-medium text-white">
+      Show Wallet credit
+    </button>
+  </form>
+
+  {% if outstanding_credit is not None %}
+  <dl class="space-y-1">
+    <dt><a href="#wallet-credit-detail" class="underline">Outstanding Wallet credit at period end (Stars)</a></dt>
+    <dd id="outstanding-credit">{{ outstanding_credit|unlocalize }}</dd>
+    <dt>Opening credit before range (Stars)</dt>
+    <dd id="opening-credit">{{ opening_credit|unlocalize }}</dd>
+    <dt>Net credit change in range (Stars)</dt>
+    <dd id="period-credit">{{ period_credit|unlocalize }}</dd>
+  </dl>
+
+  <div id="wallet-credit-detail" class="space-y-6">
+    {% for grant in grants %}
+    <section id="grant-{{ grant.id }}" data-grant="{{ grant.id }}" data-source="{{ grant.source_type }}" data-offering-scope="{{ grant.scope_key }}" data-outstanding="{{ grant.outstanding|unlocalize }}">
+      <h2 class="font-semibold">Wallet grant #{{ grant.id|unlocalize }} — {{ grant.source_label }}</h2>
+      <p>
+        <a href="{% url 'admin:wallet_walletgrant_change' grant.id %}" class="underline">Wallet grant #{{ grant.id|unlocalize }}</a>
+        <span dir="ltr">{{ grant.source_reference }}</span>
+      </p>
+      <p>Grant amount: <span dir="ltr">{{ grant.amount|unlocalize }} Stars</span>; outstanding at period end: <span id="grant-{{ grant.id }}-outstanding">{{ grant.outstanding|unlocalize }}</span></p>
+      <p>Restrictions: <span id="grant-{{ grant.id }}-scope">{{ grant.scope_display }}</span></p>
+      <ul>
+        {% for entry in grant.entries %}
+        <li data-entry="{{ entry.id }}" data-grant="{{ grant.id }}" data-kind="{{ entry.kind }}" data-period="{{ entry.period }}" data-amount="{{ entry.amount|unlocalize }}">
+          <a href="{% url 'admin:wallet_walletledgerentry_change' entry.id %}" class="underline">Wallet ledger entry #{{ entry.id|unlocalize }}</a>
+          <span dir="ltr">{{ entry.amount|unlocalize }} Stars</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% empty %}
+    <p>No Wallet credit entries through this cutoff.</p>
+    {% endfor %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

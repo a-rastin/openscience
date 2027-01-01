@@ -1,0 +1,27 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Edit Customer display name</h1>
+<p>Customer: {{ customer.telegram_id }} - {{ customer.display_name }} (version {{ customer.version }})</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post">
+  {% csrf_token %}
+  <p>
+    <label for="id_display_name">Display name</label>
+    <input id="id_display_name" name="display_name" value="{{ values.display_name|default:'' }}">
+  </p>
+  <p>
+    <label for="id_expected_version">Last seen version</label>
+    <input id="id_expected_version" name="expected_version" value="{{ values.expected_version|default:customer.version }}">
+  </p>
+  <p>
+    <label for="id_reason">Reason</label>
+    <textarea id="id_reason" name="reason">{{ values.reason|default:'' }}</textarea>
+  </p>
+  <p>
+    <label for="id_correlation_key">Correlation key</label>
+    <input id="id_correlation_key" name="correlation_key" value="{{ values.correlation_key|default:'' }}">
+  </p>
+  <button type="submit">Save display name</button>
+</form>
+{% endblock %}

@@ -1,7 +1,10 @@
+import logging
+import uuid
 from datetime import datetime as datetime_type
 
 from django import forms
 from django.contrib import admin, messages
+from django.db import DatabaseError
 from unfold.admin import ModelAdmin
 
 from catalog.models import Offering
@@ -18,6 +21,8 @@ from wallet.promotions import (
     issue_discount_code,
     update_discount_code,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class TehranSolarHijriDateTimeField(forms.CharField):
@@ -63,6 +68,10 @@ class DiscountCodeAdminForm(forms.ModelForm):
         required=False, label="Redemption deadline (Tehran Solar Hijri)"
     )
     version = forms.IntegerField(min_value=1, initial=1, label="Last seen version")
+    correlation_key = forms.CharField(
+        required=False, max_length=64, label="Correlation key"
+    )
+    reason = forms.CharField(required=False, label="Reason")
 
     class Meta:
         model = DiscountCode
@@ -73,6 +82,8 @@ class DiscountCodeAdminForm(forms.ModelForm):
             "offering_scope",
             "deadline",
             "version",
+            "correlation_key",
+            "reason",
         ]
 
     def __init__(self, *args, **kwargs):
@@ -88,6 +99,8 @@ class DiscountCodeAdminForm(forms.ModelForm):
             self.fields["version"].initial = 1
             self.initial.setdefault("version", 1)
             self.initial.setdefault("scope", "shop")
+        if not self.is_bound:
+            self.initial.setdefault("correlation_key", uuid.uuid4().hex)
 
     def clean_code(self):
         code = self.cleaned_data["code"].strip()
@@ -133,6 +146,7 @@ class DiscountCodeAdminForm(forms.ModelForm):
 @admin.register(DiscountCode)
 class DiscountCodeAdmin(ModelAdmin):
     form = DiscountCodeAdminForm
+    actions = None
     list_display = (
         "code",
         "amount",
@@ -147,6 +161,8 @@ class DiscountCodeAdmin(ModelAdmin):
         "offering_scope",
         "deadline",
         "version",
+        "correlation_key",
+        "reason",
     )
     search_fields = ("code",)
 
@@ -184,12 +200,23 @@ class DiscountCodeAdmin(ModelAdmin):
                 return super().changeform_view(
                     request, object_id, form_url, extra_context
                 )
-            except (DiscountCodeConflict, DiscountCodeStale) as exc:
-                message = (
-                    self._stale_message(exc.latest)
-                    if isinstance(exc, DiscountCodeStale)
-                    else str(exc)
-                )
+            except (DiscountCodeConflict, DiscountCodeStale, DatabaseError) as exc:
+                if isinstance(exc, DatabaseError):
+                    logger.error(
+                        "manager_action_failed operation=discount_code reason=database_error"
+                    )
+                    message = (
+                        "The Discount Code could not be saved with its audit entry. "
+                        "Retry the same change."
+                    )
+                    status = 503
+                else:
+                    message = (
+                        self._stale_message(exc.latest)
+                        if isinstance(exc, DiscountCodeStale)
+                        else str(exc)
+                    )
+                    status = 409
                 messages.error(request, message)
                 method = request.method
                 request.method = "GET"
@@ -199,7 +226,7 @@ class DiscountCodeAdmin(ModelAdmin):
                     )
                 finally:
                     request.method = method
-                response.status_code = 409
+                response.status_code = status
                 return response
         return super().changeform_view(
             request, object_id, form_url, extra_context
@@ -216,6 +243,10 @@ class DiscountCodeAdmin(ModelAdmin):
             ),
             "deadline": form.cleaned_data["deadline"],
             "actor": request.user,
+            "correlation_key": (
+                form.cleaned_data.get("correlation_key") or None
+            ),
+            "reason": form.cleaned_data.get("reason", ""),
         }
         if change:
             return update_discount_code(
@@ -231,8 +262,13 @@ class DiscountCodeAdmin(ModelAdmin):
     def save_related(self, request, form, formsets, change):
         pass
 
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 
 class ReadOnlyWalletAdmin(ModelAdmin):
+    actions = None
+
     def get_readonly_fields(self, request, obj=None):
         return tuple(field.name for field in self.model._meta.fields)
 

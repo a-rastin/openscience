@@ -10,6 +10,7 @@ from django.db.models import Q
 from access.conversation import clear_conversation_prompts
 from access.models import MutationRetry
 from audit.models import ManagerAction
+from audit.redaction import normalize_reason
 from orders.delivery import first_confirmed_original_delivery
 from orders.documents import (
     DocumentError,
@@ -754,7 +755,9 @@ def _confirmation_authorized(actor):
     )
 
 
-def _confirmation_matches(existing, revision, order, actor, reviewed_version):
+def _confirmation_matches(
+    existing, revision, order, actor, reviewed_version, reason
+):
     return (
         existing.manager_id == actor.pk
         and existing.target_type == "revision"
@@ -762,12 +765,14 @@ def _confirmation_matches(existing, revision, order, actor, reviewed_version):
         and existing.operation == "confirm_revision"
         and existing.before.get("version") == reviewed_version
         and existing.before.get("order_reference") == order.reference
+        and existing.reason == reason
     )
 
 
 def confirm_revision(
-    revision_id, *, reviewed_version, actor, correlation_key
+    revision_id, *, reviewed_version, actor, correlation_key, reason=""
 ):
+    reason = normalize_reason(reason)
     if not _confirmation_authorized(actor):
         raise RevisionConfirmUnauthorized()
     if (
@@ -809,7 +814,7 @@ def confirm_revision(
             ).first()
             if existing is not None:
                 if not _confirmation_matches(
-                    existing, revision, order, actor, reviewed_version
+                    existing, revision, order, actor, reviewed_version, reason
                 ):
                     raise RevisionConfirmRetryConflict()
                 return revision
@@ -854,6 +859,7 @@ def confirm_revision(
                 target_id=str(revision.pk),
                 operation="confirm_revision",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={
                     "status": previous_status,
                     "version": previous_version,
@@ -884,14 +890,14 @@ def confirm_revision(
             revision is None
             or order is None
             or not _confirmation_matches(
-                existing, revision, order, actor, reviewed_version
+                existing, revision, order, actor, reviewed_version, reason
             )
         ):
             raise RevisionConfirmRetryConflict()
         return revision
 
 
-def _ready_matches(existing, revision, order, actor, reviewed_version):
+def _ready_matches(existing, revision, order, actor, reviewed_version, reason):
     return (
         existing.manager_id == actor.pk
         and existing.target_type == "revision"
@@ -899,12 +905,14 @@ def _ready_matches(existing, revision, order, actor, reviewed_version):
         and existing.operation == "mark_revision_ready"
         and existing.before.get("version") == reviewed_version
         and existing.before.get("order_reference") == order.reference
+        and existing.reason == reason
     )
 
 
 def mark_revision_ready(
-    revision_id, *, reviewed_version, actor, correlation_key
+    revision_id, *, reviewed_version, actor, correlation_key, reason=""
 ):
+    reason = normalize_reason(reason)
     if not _confirmation_authorized(actor):
         raise RevisionReadyUnauthorized()
     if (
@@ -946,7 +954,7 @@ def mark_revision_ready(
             ).first()
             if existing is not None:
                 if not _ready_matches(
-                    existing, revision, order, actor, reviewed_version
+                    existing, revision, order, actor, reviewed_version, reason
                 ):
                     raise RevisionReadyRetryConflict()
                 return revision
@@ -999,6 +1007,7 @@ def mark_revision_ready(
                 target_id=str(revision.pk),
                 operation="mark_revision_ready",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={
                     "status": revision.status,
                     "order_reference": order.reference,
@@ -1028,7 +1037,7 @@ def mark_revision_ready(
             revision is None
             or order is None
             or not _ready_matches(
-                existing, revision, order, actor, reviewed_version
+                existing, revision, order, actor, reviewed_version, reason
             )
         ):
             raise RevisionReadyRetryConflict() from None

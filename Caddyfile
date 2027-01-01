@@ -1,0 +1,17 @@
+{$DASHBOARD_HOST:localhost} {
+    handle /admin {
+        reverse_proxy {$DJANGO_UPSTREAM:127.0.0.1:8000}
+    }
+
+    handle /admin/* {
+        reverse_proxy {$DJANGO_UPSTREAM:127.0.0.1:8000}
+    }
+
+    handle /static/* {
+        reverse_proxy {$DJANGO_UPSTREAM:127.0.0.1:8000}
+    }
+
+    handle {
+        respond 404
+    }
+}

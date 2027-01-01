@@ -36,6 +36,11 @@ class Revision(models.Model):
     created_at = models.DateTimeField(default=timezone.now, db_default=Now())
 
     class Meta:
+        indexes = [
+            models.Index(
+                fields=["status", "due_at"], name="revisions_status_due_idx"
+            ),
+        ]
         constraints = [
             models.CheckConstraint(
                 condition=models.Q(

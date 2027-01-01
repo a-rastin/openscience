@@ -11,6 +11,7 @@ from payments.models import (
 
 @admin.register(PaymentObligation)
 class PaymentObligationAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "id",
         "order_reference",
@@ -41,6 +42,7 @@ class PaymentObligationAdmin(ModelAdmin):
 
 @admin.register(PaymentReceipt)
 class PaymentReceiptAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "id",
         "customer_identity",
@@ -87,6 +89,7 @@ class PaymentReceiptAdmin(ModelAdmin):
 
 @admin.register(PaymentAttempt)
 class PaymentAttemptAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "reference",
         "status",
@@ -157,6 +160,7 @@ class PaymentAttemptAdmin(ModelAdmin):
 
 @admin.register(PaymentReconciliationCase)
 class PaymentReconciliationCaseAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "id",
         "status",

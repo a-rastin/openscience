@@ -21,7 +21,7 @@ from orders.delivery import (
 )
 from orders.models import DELIVERY_ARCHIVE_PURPOSES, FileReference, Order
 from outbox import clock
-from outbox.models import OutboxWork, RefundPortion
+from outbox.models import NotificationAttempt, OutboxWork, RefundPortion
 from outbox.refunds import (
     classify_refund_transactions,
     declared_refund_total,
@@ -81,6 +81,46 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
         return token, work
 
 
+def _record_notification_attempt(
+    work,
+    *,
+    outcome,
+    attempted_at,
+    failure_reason="",
+    next_retry_at=None,
+):
+    if work.work_type != "notification":
+        return
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    customer = None
+    customer_id = payload.get("customer_id")
+    if isinstance(customer_id, int) and not isinstance(customer_id, bool):
+        from access.models import Customer
+
+        customer = Customer.objects.filter(pk=customer_id).first()
+    telegram_id = payload.get("telegram_id") or payload.get("user_id")
+    if (
+        (not isinstance(telegram_id, int) or isinstance(telegram_id, bool))
+        and customer is not None
+    ):
+        telegram_id = customer.telegram_id
+    if not isinstance(telegram_id, int) or isinstance(telegram_id, bool):
+        return
+    if customer is None:
+        from access.models import Customer
+
+        customer = Customer.objects.filter(telegram_id=telegram_id).first()
+    NotificationAttempt.objects.create(
+        work=work,
+        customer=customer,
+        recipient_telegram_id=telegram_id,
+        attempted_at=attempted_at,
+        outcome=outcome,
+        failure_reason=failure_reason or "",
+        next_retry_at=next_retry_at,
+    )
+
+
 def _record_mirror_evidence(work, outcome):
     if work.work_type != "document_mirror" or not isinstance(outcome, dict):
         return
@@ -107,7 +147,7 @@ def _record_mirror_evidence(work, outcome):
         mirror.save(update_fields=["channel_id", "message_id", "sent_at"])
 
 
-def record_work_outcome(work_id, *, token, outcome):
+def record_work_outcome(work_id, *, token, outcome, now=None):
     with transaction.atomic():
         work = OutboxWork.objects.select_for_update().get(pk=work_id)
         _record_mirror_evidence(work, outcome)
@@ -119,6 +159,16 @@ def record_work_outcome(work_id, *, token, outcome):
             return None
         work.outcome = outcome
         work.save(update_fields=["outcome"])
+        if (
+            work.work_type == "notification"
+            and isinstance(outcome, dict)
+            and outcome.get("state") == "succeeded"
+        ):
+            _record_notification_attempt(
+                work,
+                outcome="succeeded",
+                attempted_at=now or clock.now(),
+            )
         return work
 
 
@@ -160,6 +210,30 @@ def _mark_refunded_obligation(work):
 
 def _check_eligibility(work):
     payload = work.payload if isinstance(work.payload, dict) else {}
+    if work.work_type == "notification" and payload.get("optional") is True:
+        from outbox.notifications import optional_notifications_enabled
+
+        if not optional_notifications_enabled():
+            raise WorkSkipped("optional_notifications_disabled")
+        policy_version = payload.get("policy_version")
+        if policy_version is None and work.effect_key.startswith(
+            "notification:policy:"
+        ):
+            policy_version = work.target_version
+        if policy_version is not None:
+            from outbox.models import NotificationPolicy
+
+            current_version = (
+                NotificationPolicy.objects.filter(pk=1)
+                .values_list("version", flat=True)
+                .first()
+            )
+            if (
+                isinstance(policy_version, bool)
+                or not isinstance(policy_version, int)
+                or current_version != policy_version
+            ):
+                raise WorkSkipped("notification_policy_superseded")
     reference = payload.get("order_reference") or payload.get("reference")
     if work.work_type == "document_mirror":
         if not isinstance(reference, str) or not reference:
@@ -290,6 +364,13 @@ def _record_skipped(work_id, *, token, reason, now):
                 "claim_token",
             ]
         )
+        if work.work_type == "notification":
+            _record_notification_attempt(
+                work,
+                outcome="skipped",
+                attempted_at=now,
+                failure_reason=reason,
+            )
         return work
 
 
@@ -365,6 +446,13 @@ def _record_uncertain(
                 "claim_token",
             ]
         )
+        if work.work_type == "notification":
+            _record_notification_attempt(
+                work,
+                outcome="uncertain",
+                attempted_at=now,
+                failure_reason=reason,
+            )
         return work
 
 
@@ -417,6 +505,18 @@ def _record_retry(
                 "claim_token",
             ]
         )
+        if work.work_type == "notification":
+            _record_notification_attempt(
+                work,
+                outcome="failed",
+                attempted_at=now,
+                failure_reason=reason,
+                next_retry_at=(
+                    None
+                    if work.status == "exhausted"
+                    else work.next_retry_at
+                ),
+            )
         return work
 
 
@@ -491,7 +591,9 @@ def _process_document_mirror(work, *, token, telegram, now, order):
             now=now,
             reason="staff_channel_not_configured",
         )
-    caption = f"Document v{document.version} · {document.purpose or 'file'}"
+    from audit.redaction import format_channel_caption
+
+    caption = format_channel_caption(document.version, document.purpose)
     filename = f"document-v{document.version}"
     try:
         response = telegram.send_document_bytes(
@@ -1158,6 +1260,9 @@ def process_outbox_work(work_id, *, telegram=None, now=None):
         "action": action,
         "response": response,
     }
-    if record_work_outcome(work_id, token=token, outcome=outcome) is None:
+    if (
+        record_work_outcome(work_id, token=token, outcome=outcome, now=now)
+        is None
+    ):
         return OutboxWork.objects.get(pk=work_id)
     return complete_work(work_id, token=token, now=now)

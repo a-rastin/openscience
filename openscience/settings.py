@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
+from django.urls import reverse_lazy
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -84,10 +85,12 @@ INSTALLED_APPS = [
     "referrals",
     "wallet",
     "outbox",
+    "reports",
 ]
 
 MIDDLEWARE = [
     "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
     "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
 ]
@@ -127,8 +130,54 @@ TIME_ZONE = "UTC"
 USE_I18N = True
 USE_TZ = True
 
+MANAGER_MFA_MAX_FAILURES = int(
+    os.environ.get("MANAGER_MFA_MAX_FAILURES", "5")
+)
+MANAGER_MFA_LOCKOUT_SECONDS = int(
+    os.environ.get("MANAGER_MFA_LOCKOUT_SECONDS", "300")
+)
+MANAGER_MFA_PENDING_SECONDS = int(
+    os.environ.get("MANAGER_MFA_PENDING_SECONDS", "300")
+)
+SESSION_COOKIE_AGE = int(os.environ.get("SESSION_COOKIE_AGE", "28800"))
+SESSION_COOKIE_SECURE = True
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = "Lax"
+CSRF_COOKIE_SECURE = True
+CSRF_COOKIE_HTTPONLY = False
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "openscience.exceptions.private_exception_handler",
+}
+
+
+UNFOLD = {
+    "SIDEBAR": {
+        "show_all_applications": True,
+        "navigation": [
+            {
+                "title": "Reports",
+                "items": [
+                    {
+                        "title": "External Stars receipts",
+                        "icon": "receipt_long",
+                        "link": reverse_lazy("external_stars_report"),
+                    },
+                    {
+                        "title": "Settled installments and Revision fees",
+                        "icon": "summarize",
+                        "link": reverse_lazy("settled_value_report"),
+                    },
+                    {
+                        "title": "Outstanding Wallet credit",
+                        "icon": "account_balance_wallet",
+                        "link": reverse_lazy("wallet_credit_report"),
+                    },
+                ],
+            },
+        ],
+    },
 }

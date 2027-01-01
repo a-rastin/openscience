@@ -377,3 +377,64 @@
 | `spec10-bug02-test01` | Returning from a Revision prompt routes the next answer exclusively to a newly started intake |
 | `spec10-bug03-test01` | A settled paid Revision amendment hides the payment button while an unpaid Revision keeps it |
 | `spec10-bug04-test01` | Long Revision text shows a bounded preview in Order history and detail, opens separately, and sends valid split Telegram messages |
+| `spec11-ticket01-test01` | Password-only sign-in cannot open a protected dashboard page before MFA |
+| `spec11-ticket04-test01` | Document downloads authorize session, target and document version and audit exact unchanged bytes |
+| `spec11-ticket04-test02` | Order detail shows selected Quote, Deposit and Final Payment separately with funding, instructions, documents and consent |
+| `spec11-ticket04-test03` | Order decisions accept with deadline, reject stale review with latest version and show source-matched refund progress |
+| `spec11-ticket04-test04` | Delivery upload shows missing formats, readiness preserves Final Payment gate and failed delivery recovers from Order detail |
+| `spec11-ticket04-test05` | Latest Revision confirmation, 96-hour deadline, revised upload and Audit are connected from Order detail |
+| `spec11-ticket01-test02` | MFA throttling locks at the limit, recovers after the delay, and expired sessions are rejected |
+| `spec11-ticket01-test03` | Two named Managers sign in with MFA, get secure HttpOnly cookies, full access, and logout invalidates sessions |
+| `spec11-ticket01-test04` | Forged writes without valid CSRF fail and valid submissions derive the actor from the session |
+| `spec11-ticket01-test05` | Successful sign-in is audited to the Manager with time, target, operation and correlation key without secrets or tokens |
+| `spec11-ticket01-test06` | Caddy exposes only the dashboard over public HTTPS and blocks the private bot interface and files |
+| `spec11-ticket01-test07` | Manager MFA provisioning configures a named Manager while an unconfigured Manager cannot sign in |
+| `spec11-ticket02-test01` | A failed audit write rolls back a dashboard rate change and retrying the same change commits both |
+| `spec11-ticket02-test02` | Price edits, Order decisions and recovery actions are traced by correlation key and identical retries commit once |
+| `spec11-ticket02-test03` | Audit details, error logs and private channel captions redact sensitive input while preserving safe identifiers |
+| `spec11-ticket02-test04` | Direct, bulk and forged edits to audit and financial history or lifecycle flags are blocked while authorized actions still work |
+| `spec11-ticket03-test01` | Two Managers editing the same Customer version preserve the winning edit, show the latest version and allow reviewed resubmission |
+| `spec11-ticket03-test02` | Saving a valid display name reloads the record with redacted audit while overlong input makes no change |
+| `spec11-ticket03-test03` | Profile edits reject forged identity, Deposit, Wallet and invitation attribution changes while keeping links intact |
+| `spec11-ticket03-test04` | Customer records follow each owned Order and distinguish inviter, invited Customers, Referral Rewards and empty history |
+| `spec11-ticket05-test01` | A Manager reprices one Degree from the dashboard while a selected Quote stays fixed and a stale Price Offer requires reselection |
+| `spec11-ticket05-test02` | A Manager issues and edits a restricted Discount Code from the dashboard while Wallet redemption rules and existing grant scope stay intact |
+| `spec11-ticket05-test03` | A Manager updates terms and support contacts shown by the Persian bot and changes Synthetic Data terms without rewriting prior consent |
+| `spec11-ticket05-test04` | Invalid and stale configuration edits are rejected while failed audit writes roll back settings and identical retries commit once |
+| `spec11-ticket06-test01` | Manager debit against reserved credit is rejected while a partial debit and compensating credit keep the original grant |
+| `spec11-ticket06-test02` | Adjustment validation rejects blank reasons and non-whole amounts while a compensating credit keeps the original ledger entry and grant |
+| `spec11-ticket06-test03` | Adjustment audit traces a redacted change and a failed audit write rolls back credits and debits |
+| `spec11-ticket06-test04` | Adjustment retries commit once, changed input conflicts, stale edits show latest balance and racing debits never overspend |
+| `spec11-ticket07-test01` | Forged attempts to disable readiness or remove its required Customer recipient are rejected |
+| `spec11-ticket07-test02` | Saving a Persian notification policy displays RTL text and Tehran schedule and schedules only intended recipients |
+| `spec11-ticket07-test03` | Disabling optional notifications suppresses optional sends while an Order readiness notice remains queued for its owner |
+| `spec11-ticket07-test04` | Notification policy rejects invalid schedules and empty messages and stale edits while accepted changes commit redacted audit with idempotent retries |
+| `spec11-ticket07-test05` | Editing notification policy preserves prior send outcomes and rolled-back readiness replays without duplicate work |
+| `spec11-ticket08-test01` | A retry request for an already completed notice is rejected without changing the notice or recording recovery |
+| `spec11-ticket08-test02` | Notification attempt history shows the intended recipient, attempt times, outcomes and safe failure details without exposing message contents or tokens |
+| `spec11-ticket08-test03` | Notification failure respects retry delay, exhaustion is visible and manual retry retains failure and success outcomes without changing policy |
+| `spec11-ticket08-test04` | Concurrent retry requests and worker restart produce a single successful send and no send after recorded completion |
+| `spec11-ticket08-test05` | Manual readiness retry records the initiating Manager and correlation key without changing installments, policy or delivery evidence |
+| `spec11-ticket09-test01` | Overdue Revision links to its exact Revision version with a Tehran Solar Hijri deadline |
+| `spec11-ticket09-test02` | Outstanding amounts separate purposes, show applied credit and remaining Stars, and omit settled amounts |
+| `spec11-ticket09-test03` | Pending refunds show only unresolved portions and link the original Deposit until complete |
+| `spec11-ticket09-test04` | Unfulfilled Orders, overdue Orders and overdue Revisions follow deadlines around the controlled clock |
+| `spec11-ticket09-test05` | Work lists filter mixed records by state and deadline and are backed by indexes |
+| `spec11-ticket10-test01` | Adjacent Tehran dates count each external Stars receipt once across midnight |
+| `spec11-ticket10-test02` | External Stars receipts reject reversed and invalid Solar Hijri ranges |
+| `spec11-ticket10-test03` | Gross external Stars come from verified receipts across all payment purposes |
+| `spec11-ticket10-test04` | External refunds reduce net Stars once in the Tehran range where they complete |
+| `spec11-ticket10-test05` | Dashboard Stars totals reconcile to linked read-only receipts and refund portions |
+| `spec11-ticket11-test01` | Mixed Wallet and external Deposit settles once while top-ups add no settled value |
+| `spec11-ticket11-test02` | Wallet-funded Final Payment and paid Revision fee appear under their own purposes and sources |
+| `spec11-ticket11-test03` | Completed Wallet and external reversals reduce their original Deposit purpose and source in occurrence periods |
+| `spec11-ticket11-test04` | Settled value subtotals link to signed settlements and reversals that reconcile |
+| `spec11-ticket11-test05` | Repeated refund confirmation keeps settled totals once and the report stays read-only |
+| `spec11-ticket12-test01` | Reserved top-up shows 100 outstanding credit with 100 net receipts and zero settled value |
+| `spec11-ticket12-test02` | Settled mixed Deposit shows 425 receipts and settled value with zero outstanding credit |
+| `spec11-ticket12-test03` | Refunded Deposit restores 100 credit while keeping its original grant restrictions visible |
+| `spec11-ticket12-test04` | Reopened earlier cutoffs keep original totals after refund and later spending while the credit report stays read-only |
+| `spec11-ticket12-test05` | Outstanding credit includes opening balance and linked Discount Code, Referral Reward and Manager adjustment grants |
+| `spec11-bug01-test01` | Manual retry after a recorded successful outcome is rejected while normal completion recovers without another send |
+| `spec11-bug02-test01` | Editing a pending notification policy supersedes old scheduled work and delivers only to the current recipient |
+| `spec11-bug02-test02` | Worker skips stale policy-version work before sending while current policy work delivers |
