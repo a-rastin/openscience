@@ -540,11 +540,293 @@ def _scenario_transfer_capacity(ctx):
         }
 
 
+def _scenario_transfer_limits(ctx):
+    import io
+    import zipfile
+    from pathlib import Path
+
+    from django.contrib.auth import get_user_model
+
+    from orders.documents import (
+        MAX_ARCHIVE_SIZE,
+        MAX_UPLOAD_SIZE,
+        DeliveryArchiveError,
+        DocumentError,
+        register_delivery_archive,
+        register_telegram_document,
+    )
+    from orders.models import DocumentMirror, FileReference, Order
+    from orders.services import (  # noqa: F401
+        OrderReadinessUnavailable,
+        mark_order_ready,
+    )
+    from outbox.models import OutboxWork
+    from outbox.telegram import TelegramAdapter
+
+    suffix = ctx["suffix"]
+
+    def pdf_of_size(size):
+        header = b"%PDF-1.4\n"
+        footer = b"\n%%EOF\n"
+        return header + (b"\n" * (size - len(header) - len(footer))) + footer
+
+    def docx_bytes():
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+            archive.writestr("[Content_Types].xml", b"<Types/>")
+            archive.writestr("word/document.xml", b"<w:document/>")
+        return buffer.getvalue()
+
+    def archive_of_size(size):
+        docx = docx_bytes()
+
+        def build(pdf_size):
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(
+                buffer, "w", zipfile.ZIP_STORED
+            ) as archive:
+                for name, content in (
+                    ("main.pdf", pdf_of_size(pdf_size)),
+                    ("main.docx", docx),
+                ):
+                    info = zipfile.ZipInfo(name)
+                    info.external_attr = 0o100644 << 16
+                    info.compress_type = zipfile.ZIP_STORED
+                    archive.writestr(info, content)
+            return buffer.getvalue()
+
+        base = len(build(1000))
+        target = 1000 + (size - base)
+        archive = build(target)
+        if len(archive) != size:
+            archive = build(target + (size - len(archive)))
+        return archive
+
+    class LimitTelegram(TelegramAdapter):
+        def __init__(self, content):
+            self.content = content
+            self.calls = []
+
+        def download_file_to(self, file_id, destination, limit):
+            self.calls.append((file_id, limit))
+            with destination.open("wb") as handle:
+                for offset in range(0, len(self.content), 1024 * 1024):
+                    handle.write(self.content[offset : offset + 1024 * 1024])
+            return len(self.content), len(self.content)
+
+    class NeverDownloadTelegram(TelegramAdapter):
+        def __init__(self):
+            self.called = False
+
+        def download_file_to(self, file_id, destination, limit):
+            self.called = True
+            raise AssertionError("oversized document must be rejected before download")
+
+    def cleanup_document(document, work=None):
+        if document is None:
+            return
+        storage = Path(document.storage_path) if document.storage_path else None
+        DocumentMirror.objects.filter(file_reference=document).delete()
+        if work is not None:
+            work.delete()
+        document.delete()
+        if storage is not None:
+            try:
+                storage.unlink()
+            except OSError:
+                pass
+
+    customer = Customer.objects.create(
+        telegram_id=_next_telegram_id(),
+        display_name=f"Load Limits Customer {suffix}",
+    )
+    order = Order.objects.create(
+        customer=customer,
+        reference=f"load-limits-order-{suffix}",
+        title=f"Load limits order {suffix}",
+        offering="paper",
+        state="accepted",
+        intake_completed=True,
+        version=1,
+    )
+    ctx["sensitive"].update(
+        {
+            customer.display_name,
+            str(customer.telegram_id),
+            order.reference,
+        }
+    )
+    exact_content = pdf_of_size(MAX_UPLOAD_SIZE)
+    exact_key = f"load-limit-upload-{suffix}"
+    reference = register_telegram_document(
+        order,
+        "source",
+        {
+            "file_id": "limit-max",
+            "file_size": MAX_UPLOAD_SIZE,
+            "file_name": "max.pdf",
+        },
+        retry_key=exact_key,
+        telegram=LimitTelegram(exact_content),
+    )
+    exact_document = FileReference.objects.get(reference=reference)
+    exact_work = OutboxWork.objects.filter(
+        payload__document_reference=reference
+    ).first()
+    customer_limit_exact_accepted = (
+        exact_document.available is True
+        and exact_document.size == MAX_UPLOAD_SIZE
+    )
+    cleanup_document(exact_document, exact_work)
+    del exact_content
+
+    before_count = FileReference.objects.filter(order=order).count()
+    before_version = order.version
+    before_state = order.state
+    oversized_adapter = NeverDownloadTelegram()
+    over_rejected = False
+    try:
+        register_telegram_document(
+            order,
+            "source",
+            {
+                "file_id": "limit-over",
+                "file_size": MAX_UPLOAD_SIZE + 1,
+                "file_name": "over.pdf",
+            },
+            retry_key=f"load-limit-over-upload-{suffix}",
+            telegram=oversized_adapter,
+        )
+    except DocumentError as error:
+        over_rejected = str(error) == "document_too_large"
+    order.refresh_from_db()
+    customer_limit_over_rejected = over_rejected
+    intake_not_advanced = (
+        order.version == before_version
+        and order.state == before_state
+        and FileReference.objects.filter(order=order).count() == before_count
+        and oversized_adapter.called is False
+    )
+
+    archive_order = Order.objects.create(
+        customer=customer,
+        reference=f"load-archive-order-{suffix}",
+        title=f"Load archive order {suffix}",
+        offering="paper",
+        state="accepted",
+        intake_completed=True,
+        version=1,
+    )
+    rejected_order = Order.objects.create(
+        customer=customer,
+        reference=f"load-archive-over-{suffix}",
+        title=f"Load oversized archive order {suffix}",
+        offering="paper",
+        state="accepted",
+        intake_completed=True,
+        version=1,
+    )
+    manager = get_user_model().objects.create_user(
+        username=f"load-limit-manager-{suffix}",
+        password="unused",
+        is_staff=True,
+        is_superuser=True,
+    )
+    ctx["sensitive"].update({manager.username})
+    archive = archive_of_size(MAX_ARCHIVE_SIZE)
+    exact_archive_key = f"load-archive-exact-{suffix}"
+    archive_file = register_delivery_archive(
+        archive_order.pk,
+        content=archive,
+        filename="delivery.zip",
+        expected_version=1,
+        actor=manager,
+        correlation_key=exact_archive_key,
+    )
+    outgoing_limit_exact_accepted = (
+        archive_file.available is True
+        and archive_file.size == MAX_ARCHIVE_SIZE
+    )
+
+    rejected_before = (
+        rejected_order.state,
+        rejected_order.version,
+        FileReference.objects.filter(order=rejected_order).count(),
+    )
+    over_archive_rejected = False
+    oversized_archive = archive + b"0"
+    assert len(oversized_archive) == MAX_ARCHIVE_SIZE + 1
+    try:
+        register_delivery_archive(
+            rejected_order.pk,
+            content=oversized_archive,
+            filename="delivery.zip",
+            expected_version=1,
+            actor=manager,
+            correlation_key=f"load-archive-over-key-{suffix}",
+        )
+    except DeliveryArchiveError as error:
+        over_archive_rejected = error.reason == "archive_too_large"
+    del archive
+    del oversized_archive
+    rejected_after = (
+        rejected_order.state,
+        rejected_order.version,
+        FileReference.objects.filter(order=rejected_order).count(),
+    )
+    outgoing_limit_over_rejected = (
+        over_archive_rejected and rejected_after == rejected_before
+    )
+    not_ready = False
+    try:
+        mark_order_ready(
+            rejected_order.pk,
+            reviewed_version=1,
+            actor=manager,
+            correlation_key=f"load-ready-rejected-{suffix}",
+        )
+    except OrderReadinessUnavailable as error:
+        not_ready = (
+            error.reason == "archive_unavailable"
+            and rejected_order.state == "accepted"
+        )
+    rejected_order.refresh_from_db()
+    order_not_marked_ready = (
+        not_ready
+        and rejected_order.state == "accepted"
+        and rejected_order.version == 1
+    )
+
+    archive_work = OutboxWork.objects.filter(
+        payload__document_reference=archive_file.reference
+    ).first()
+    cleanup_document(archive_file, archive_work)
+    archive_order.refresh_from_db()
+    rejected_order.delete()
+    archive_order.delete()
+    order.delete()
+    customer.delete()
+
+    return {
+        "customer_limit_exact_accepted": customer_limit_exact_accepted,
+        "customer_limit_over_rejected": customer_limit_over_rejected,
+        "intake_not_advanced": intake_not_advanced,
+        "outgoing_limit_exact_accepted": outgoing_limit_exact_accepted,
+        "outgoing_limit_over_rejected": outgoing_limit_over_rejected,
+        "order_not_marked_ready": order_not_marked_ready,
+    }
+
+
 SCENARIOS = {
     "slow_upload_checkout": _scenario_slow_upload_checkout,
     "transfer_capacity": _scenario_transfer_capacity,
+    "transfer_limits": _scenario_transfer_limits,
 }
-SCENARIO_ORDER = ("slow_upload_checkout", "transfer_capacity")
+SCENARIO_ORDER = (
+    "slow_upload_checkout",
+    "transfer_capacity",
+    "transfer_limits",
+)
 ACTIONS = {
     "slow_upload_checkout": (
         "Check poller pre-checkout handling and validation timeout, then rerun "
@@ -553,6 +835,10 @@ ACTIONS = {
     "transfer_capacity": (
         "Check transfer admission, disk and memory limits, temp cleanup and "
         "streaming download, then rerun --scenario transfer_capacity."
+    ),
+    "transfer_limits": (
+        "Check 20 MB upload and 50 MB archive limits and side effects, then "
+        "rerun --scenario transfer_limits."
     ),
 }
 
