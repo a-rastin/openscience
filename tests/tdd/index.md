@@ -386,3 +386,4 @@
 | `spec11-ticket01-test07` | Manager MFA provisioning configures a named Manager while an unconfigured Manager cannot sign in |
 | `spec11-ticket02-test01` | A failed audit write rolls back a dashboard rate change and retrying the same change commits both |
 | `spec11-ticket02-test02` | Price edits, Order decisions and recovery actions are traced by correlation key and identical retries commit once |
+| `spec11-ticket02-test03` | Audit details, error logs and private channel captions redact sensitive input while preserving safe identifiers |
