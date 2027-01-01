@@ -7,13 +7,20 @@ import fcntl
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import tempfile
 import zipfile
+
+
+REQUIRED_MEMBERS = {
+    "database.dump", "config/deployment.env", "config/compose.yaml",
+    "config/compose.resolved.json", "config/Caddyfile", "config/Dockerfile",
+}
 
 
 class BackupError(Exception):
@@ -135,10 +142,20 @@ def verify(ciphertext, keyring):
                 raise BackupError("missing compatible release")
             members = archive.namelist()
             if (
-                not {"database.dump", "config/deployment.env"} <= files.keys()
+                not REQUIRED_MEMBERS <= files.keys()
                 or sorted(members) != sorted(["manifest.json", *files])
             ):
                 raise BackupError("incomplete recovery point")
+            for info in archive.infolist():
+                path = PurePosixPath(info.filename)
+                if (
+                    info.orig_filename != info.filename
+                    or path.as_posix() != info.filename
+                    or path.is_absolute() or ".." in path.parts or "\\" in info.filename
+                    or info.is_dir() or stat.S_ISLNK(info.external_attr >> 16)
+                    or info.compress_type != zipfile.ZIP_STORED
+                ):
+                    raise BackupError("invalid archive member")
             for name, digest in files.items():
                 with archive.open(name) as stream:
                     if file_digest(stream) != digest:
@@ -152,11 +169,11 @@ def verify(ciphertext, keyring):
                     stderr=subprocess.DEVNULL,
                     check=True,
                 )
-    return cutoff
+    return {"state": "verified", "cutoff": cutoff.isoformat(), "release": release}
 
 
 INVALID_SET = (BackupError, OSError, subprocess.SubprocessError, zipfile.BadZipFile,
-               ValueError, KeyError, TypeError, AttributeError, RuntimeError)
+               ValueError, KeyError, TypeError, AttributeError, RuntimeError, EOFError)
 
 
 def sync_directory(path):
@@ -181,12 +198,13 @@ def staged_upload(store, source):
 
 def receive(store, keyring, source):
     with staged_upload(store, source) as pending:
-        cutoff = verify(pending, keyring)
+        evidence = verify(pending, keyring)
+        cutoff = parse_time(evidence["cutoff"])
         upload_id = pending.parent.name.removeprefix(".incoming-")
         name = f"{cutoff:%Y%m%dT%H%M%S%fZ}-{upload_id}.zip.gpg"
         os.rename(pending, store / name)
         sync_directory(store)
-    print(json.dumps({"cutoff": cutoff.isoformat(), "state": "verified"}))
+    print(json.dumps(evidence))
 
 
 def read_deletion(path, keyring):
@@ -230,7 +248,7 @@ def retrieve_deletions(store, keyring):
 def status(store, keyring, now):
     for path in sorted(store.glob("*.zip.gpg"), reverse=True):
         try:
-            cutoff = verify(path, keyring)
+            cutoff = parse_time(verify(path, keyring)["cutoff"])
         except INVALID_SET:
             continue
         if cutoff <= now:
@@ -256,6 +274,7 @@ def main():
     commands.add_parser("receive-deletion")
     commands.add_parser("deletions")
     commands.add_parser("ssh-receive")
+    commands.add_parser("verify").add_argument("archive", type=Path)
     commands.add_parser("status").add_argument("--now", type=parse_time)
     capture_command = commands.add_parser("capture")
     capture_command.add_argument("--env-file", type=Path, required=True)
@@ -269,8 +288,8 @@ def main():
             print("Backup capture failed", file=sys.stderr)
             return 1
         return 0
-    if args.store is None or args.keyring is None:
-        parser.error("--store and --keyring are required on the recovery host")
+    if args.keyring is None or (args.command != "verify" and args.store is None):
+        parser.error("the recovery host requires --keyring and a --store for store operations")
     command = args.command
     if command == "ssh-receive":
         command = os.environ.get("SSH_ORIGINAL_COMMAND")
@@ -279,7 +298,9 @@ def main():
     try:
         if command == "status":
             return status(args.store, args.keyring, args.now or datetime.now(timezone.utc))
-        if command == "receive":
+        if command == "verify":
+            print(json.dumps(verify(args.archive, args.keyring)))
+        elif command == "receive":
             receive(args.store, args.keyring, sys.stdin.buffer)
         elif command == "receive-deletion":
             receive_deletion(args.store, args.keyring, sys.stdin.buffer)
