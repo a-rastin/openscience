@@ -306,10 +306,22 @@ test("Latest Revision confirmation, 96-hour deadline, revised upload and Audit a
     for (const id of [orderId, unpaidOrderId]) {
       if (id === undefined) continue;
       const reference = (
-        await client.query("SELECT reference FROM orders_order WHERE id = $1", [
-          id,
-        ])
+        await client
+          .query("SELECT reference FROM orders_order WHERE id = $1", [id])
+          .catch(() => ({ rows: [] as Array<{ reference: string }> }))
       ).rows[0]?.reference as string | undefined;
+      await client
+        .query(
+          `DELETE FROM payments_paymentobligation
+           WHERE quote_id IN (
+             SELECT id FROM quotes_quote WHERE order_id = $1
+           )`,
+          [id],
+        )
+        .catch(() => {});
+      await client
+        .query("DELETE FROM quotes_quote WHERE order_id = $1", [id])
+        .catch(() => {});
       await cleanupOrder(client, id, reference ?? "").catch(() => {});
     }
     if (customerId !== undefined) {

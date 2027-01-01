@@ -237,29 +237,91 @@ test("Order decisions accept with deadline, reject stale review with latest vers
          )`,
       )
       .catch(() => {});
-    for (const orderId of orderIds) {
+    if (orderIds.length > 0) {
+      const references = (
+        await client
+          .query(
+            "SELECT reference FROM orders_order WHERE id = ANY($1)",
+            [orderIds],
+          )
+          .catch(() => ({ rows: [] as Array<{ reference: string }> }))
+      ).rows.map((row) => row.reference);
+      if (references.length > 0) {
+        await client
+          .query(
+            `DELETE FROM outbox_refundportion
+             WHERE work_id IN (
+               SELECT id FROM outbox_outboxwork
+               WHERE payload->>'order_reference' = ANY($1)
+             )`,
+            [references],
+          )
+          .catch(() => {});
+        await client
+          .query(
+            `DELETE FROM outbox_outboxwork
+             WHERE payload->>'order_reference' = ANY($1)`,
+            [references],
+          )
+          .catch(() => {});
+      }
       await client
         .query(
-          `DELETE FROM outbox_outboxwork
-           WHERE payload->>'order_reference' = (
-             SELECT reference FROM orders_order WHERE id = $1
-           )`,
-          [orderId],
-        )
-        .catch(() => {});
-      await client
-        .query(
-          `DELETE FROM refund_portion WHERE work_id IN (
-             SELECT id FROM outbox_outboxwork
-             WHERE payload->>'order_reference' = (
-               SELECT reference FROM orders_order WHERE id = $1
+          `DELETE FROM payments_paymentreceipt
+           WHERE obligation_id IN (
+             SELECT id FROM payments_paymentobligation
+             WHERE quote_id IN (
+               SELECT id FROM quotes_quote WHERE order_id = ANY($1)
              )
            )`,
-          [orderId],
+          [orderIds],
         )
         .catch(() => {});
-    }
-    if (orderIds.length > 0) {
+      await client
+        .query(
+          `DELETE FROM payments_paymentattempt
+           WHERE obligation_id IN (
+             SELECT id FROM payments_paymentobligation
+             WHERE quote_id IN (
+               SELECT id FROM quotes_quote WHERE order_id = ANY($1)
+             )
+           )`,
+          [orderIds],
+        )
+        .catch(() => {});
+      if (customerId !== undefined) {
+        await client
+          .query("DELETE FROM wallet_walletledgerentry WHERE customer_id = $1", [
+            customerId,
+          ])
+          .catch(() => {});
+        await client
+          .query(
+            `DELETE FROM wallet_walletallocation
+             WHERE grant_id IN (
+               SELECT id FROM wallet_walletgrant WHERE customer_id = $1
+             )`,
+            [customerId],
+          )
+          .catch(() => {});
+        await client
+          .query("DELETE FROM wallet_walletgrant WHERE customer_id = $1", [
+            customerId,
+          ])
+          .catch(() => {});
+      }
+      await client
+        .query(
+          `DELETE FROM payments_paymentobligation
+           WHERE quote_id IN (
+             SELECT id FROM quotes_quote WHERE order_id = ANY($1)
+           )`,
+          [orderIds],
+        )
+        .catch(() => {});
+      await client
+        .query("DELETE FROM quotes_quote WHERE order_id = ANY($1)", [orderIds])
+        .catch(() => {});
       await client
         .query("DELETE FROM orders_order WHERE id = ANY($1)", [orderIds])
         .catch(() => {});

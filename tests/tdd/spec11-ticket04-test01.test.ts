@@ -227,13 +227,37 @@ test("Document downloads authorize session, target and document version and audi
       .catch(() => {});
     if (orderIds.length > 0) {
       await client
-        .query("DELETE FROM revisions_revision WHERE order_id = ANY($1)", [orderIds])
+        .query(
+          `DELETE FROM orders_documentdeletion
+           WHERE file_reference_id IN (
+             SELECT id FROM orders_filereference WHERE order_id = ANY($1)
+           )`,
+          [orderIds],
+        )
         .catch(() => {});
       await client
         .query(
-          "DELETE FROM orders_documentdeletion WHERE file_reference_id IN (SELECT id FROM orders_filereference WHERE order_id = ANY($1))",
+          `DELETE FROM orders_intakeanswer
+           WHERE draft_id IN (
+             SELECT id FROM orders_intakedraft WHERE order_id = ANY($1)
+           )`,
           [orderIds],
         )
+        .catch(() => {});
+      await client
+        .query("DELETE FROM orders_intakedraft WHERE order_id = ANY($1)", [
+          orderIds,
+        ])
+        .catch(() => {});
+      await client
+        .query("DELETE FROM orders_filereference WHERE order_id = ANY($1)", [
+          orderIds,
+        ])
+        .catch(() => {});
+      await client
+        .query("DELETE FROM revisions_revision WHERE order_id = ANY($1)", [
+          orderIds,
+        ])
         .catch(() => {});
       await client
         .query("DELETE FROM orders_order WHERE id = ANY($1)", [orderIds])

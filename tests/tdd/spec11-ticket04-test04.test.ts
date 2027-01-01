@@ -239,6 +239,18 @@ test("Delivery upload shows missing formats, readiness preserves Final Payment g
       await client
         .query("DELETE FROM orders_deliverysend WHERE order_id = $1", [orderId])
         .catch(() => {});
+      await client
+        .query(
+          `DELETE FROM payments_paymentobligation
+           WHERE quote_id IN (
+             SELECT id FROM quotes_quote WHERE order_id = $1
+           )`,
+          [orderId],
+        )
+        .catch(() => {});
+      await client
+        .query("DELETE FROM quotes_quote WHERE order_id = $1", [orderId])
+        .catch(() => {});
       await cleanupOrder(client, orderId, reference ?? "").catch(() => {});
     }
     if (customerId !== undefined) {

@@ -147,9 +147,45 @@ test("Order detail shows selected Quote, Deposit and Final Payment separately wi
       .catch(() => {});
     if (orderId !== undefined) {
       await client
+        .query(
+          `DELETE FROM orders_intakeanswer
+           WHERE draft_id IN (
+             SELECT id FROM orders_intakedraft WHERE order_id = $1
+           )`,
+          [orderId],
+        )
+        .catch(() => {});
+      await client
+        .query("DELETE FROM orders_intakedraft WHERE order_id = $1", [orderId])
+        .catch(() => {});
+      await client
         .query("DELETE FROM orders_syntheticdataconsent WHERE order_id = $1", [
           orderId,
         ])
+        .catch(() => {});
+      await client
+        .query(
+          `DELETE FROM payments_paymentattempt
+           WHERE obligation_id IN (
+             SELECT id FROM payments_paymentobligation
+             WHERE quote_id IN (
+               SELECT id FROM quotes_quote WHERE order_id = $1
+             )
+           )`,
+          [orderId],
+        )
+        .catch(() => {});
+      await client
+        .query(
+          `DELETE FROM payments_paymentobligation
+           WHERE quote_id IN (
+             SELECT id FROM quotes_quote WHERE order_id = $1
+           )`,
+          [orderId],
+        )
+        .catch(() => {});
+      await client
+        .query("DELETE FROM quotes_quote WHERE order_id = $1", [orderId])
         .catch(() => {});
       await client
         .query("DELETE FROM orders_order WHERE id = $1", [orderId])
