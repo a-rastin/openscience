@@ -476,3 +476,4 @@
 | `spec12-ticket06-test05` | Isolated verification rejects missing, corrupted and undecryptable recovery sets and falls back to the previous point |
 | `spec12-ticket06-test06` | Twice-daily capture and independent half-hourly off-host freshness checks are scheduled with failure alerts |
 | `spec12-ticket06-test07` | Private bytes are archived at the path retained in the File Reference |
+| `spec12-ticket07-test01` | A File Reference deleted after the recovery point stays inaccessible after restore |
