@@ -20,7 +20,7 @@ def validated_recovery(actor, cutoff):
     if not _manager_can_manage(manager):
         raise CommandError("Authorized Manager required")
     validation = ManagerAction.objects.filter(
-        target_type="recovery_point", target_id=point.isoformat(), operation="validate_recovery"
+        target_type="recovery_point", target_id__in=[cutoff, point.isoformat()], operation="validate_recovery"
     ).first()
     if validation is None:
         raise CommandError("Validated recovery point required")

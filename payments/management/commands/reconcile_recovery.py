@@ -21,7 +21,7 @@ class Command(BaseCommand):
     def handle(self, *args, actor, cutoff, **options):
         if settings.OPENSCIENCE_ENV != "restore":
             raise CommandError("Isolated restore environment required")
-        manager, point, _validation = validated_recovery(actor, cutoff)
+        manager, point, validation = validated_recovery(actor, cutoff)
 
         with transaction.atomic():
             with connection.cursor() as cursor:
@@ -31,7 +31,7 @@ class Command(BaseCommand):
                 with transaction.atomic():
                     transactions = recovery_history(TelegramAdapter())
                     decisions = reconcile_charges(transactions, point)
-                    decisions.extend(reconcile_refunds(transactions))
+                    decisions.extend(reconcile_refunds(transactions, point))
             except (IncompleteStarHistory, TelegramError):
                 result = {"history_complete": False, "decisions": []}
             else:
@@ -39,7 +39,7 @@ class Command(BaseCommand):
             action = ManagerAction.objects.create(
                 manager=manager,
                 target_type="recovery_point",
-                target_id=point.isoformat(),
+                target_id=validation.target_id,
                 operation="reconcile_recovery",
                 correlation_key=uuid4().hex,
                 reason="Isolated Telegram Stars reconciliation",

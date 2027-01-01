@@ -1,9 +1,11 @@
 from collections import Counter, defaultdict
 from uuid import uuid4
 
+from django.db.models import Q
+
 from access.models import Customer
 from outbox import clock
-from outbox.models import RECOVERY_REFUND_HOLD, OutboxWork
+from outbox.models import RECOVERY_REFUND_HOLD, OutboxWork, RefundPortion
 from outbox.refunds import ensure_refund_portions, record_refund_evidence, telegram_refund_target
 from outbox.telegram import fetch_star_transactions
 from payments.models import PaymentAttempt, PaymentReceipt, PaymentReconciliationCase
@@ -170,7 +172,7 @@ def _verify_refund(rows, *, payer, amount, invoice):
     return "refund_unresolved", None
 
 
-def reconcile_refunds(transactions):
+def reconcile_refunds(transactions, cutoff):
     by_charge = defaultdict(list)
     for row in transactions:
         by_charge[row["id"]].append(row)
@@ -213,6 +215,77 @@ def reconcile_refunds(transactions):
         work.claim_token = None
         work.lease_expires_at = None
         work.save(update_fields=["status", "failure_reason", "outcome", "claim_token", "lease_expires_at"])
+    for charge, rows in by_charge.items():
+        for row in rows:
+            if row["amount"] < 0 and row["date"] >= int(cutoff.timestamp()):
+                decisions.extend(_check_recorded_refund(charge, row, rows))
+    return decisions
+
+
+def _check_recorded_refund(charge, row, rows):
+    receipt = PaymentReceipt.objects.filter(telegram_payment_charge_id=charge).first()
+    receiver = row.get("receiver")
+    receiver = receiver if isinstance(receiver, dict) else {}
+    if receipt is None and receiver.get("transaction_type") != "invoice_payment":
+        return []
+    source = Q(telegram_payment_charge_id=charge, payment_receipt__isnull=True)
+    if receipt is not None:
+        source |= Q(payment_receipt=receipt)
+    portions = list(RefundPortion.objects.filter(
+        source, wallet_allocation__isnull=True, work__work_type="refund",
+    )[:2])
+    if len(portions) == 1:
+        portion = portions[0]
+        if portion.status != "completed":
+            # The durable refund check already considered this portion.
+            return []
+        try:
+            payer, _, amount = telegram_refund_target(portion.work, portion)
+        except ValueError:
+            pass
+        else:
+            decision, _match = _verify_refund(
+                rows, payer=payer, amount=amount, invoice=receipt.invoice_payload if receipt else ""
+            )
+            if decision == "refund_confirmed":
+                return [{
+                    "decision": "refund_verified", "work_id": portion.work_id,
+                    "portion_id": portion.pk, "transaction_date": row["date"],
+                }]
+
+    user = receiver.get("user")
+    payer_id = user.get("id") if isinstance(user, dict) else None
+    invoice = receiver.get("invoice_payload", "")
+    if not isinstance(invoice, str) or len(invoice) > 255:
+        invoice = ""
+    amount = -row["amount"]
+    if not charge.strip() or len(charge) > 255 or not 0 < amount < 2**63:
+        raise IncompleteStarHistory
+    customers = {}
+    if receipt is not None:
+        customers[receipt.customer_id] = receipt.customer
+    if type(payer_id) is int and 0 < payer_id < 2**63:
+        reported, _ = Customer.objects.get_or_create(telegram_id=payer_id)
+        customers[reported.pk] = reported
+    if not customers:
+        raise IncompleteStarHistory
+
+    decisions = []
+    for customer in customers.values():
+        case = quarantine(
+            customer,
+            {
+                "telegram_payment_charge_id": charge,
+                "invoice_payload": invoice,
+                "total_amount": amount,
+                "transaction_date": row["date"],
+                "direction": "refund",
+            },
+            reason="recovery_refund_conflict" if portions else "recovery_unmatched_refund",
+            attempt=receipt.attempt if receipt else None,
+            receipt=receipt,
+        )
+        decisions.append({"decision": "refund_quarantined", "case_id": case.pk})
     return decisions
 
 
@@ -234,12 +307,13 @@ def _reconcile_refund_portion(work, portion, by_charge, *, token, now):
     else:
         decision, match = _verify_refund(rows, payer=payer, amount=amount, invoice=invoice)
 
-    evidence = {
-        "method": "get_star_transactions",
-        "observations": [
-            {"amount": row["amount"], "date": row["date"]} for row in rows
-        ],
-    }
+    observations = [{"amount": row["amount"], "date": row["date"]} for row in rows]
+    if work.failure_reason == RECOVERY_REFUND_HOLD and isinstance(portion.evidence, dict):
+        previous = portion.evidence.get("verification", {}).get("observations", [])
+        observations.extend(item for item in previous if item not in observations)
+        if decision == "refund_not_applied" and any(item["amount"] < 0 for item in previous):
+            decision = "refund_unresolved"
+    evidence = {"method": "get_star_transactions", "observations": observations}
     if decision == "refund_unresolved":
         portion.status = "uncertain"
         portion.evidence = {"state": "uncertain", "verification": evidence}
