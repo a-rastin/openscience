@@ -7,6 +7,7 @@ from django.contrib.auth import get_user_model
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 
+from openscience.recovery_checks import check_quotes, check_wallet
 from orders.models import FileReference
 from orders.recovery import export_deletion_records, reapply_deletion_records, recover_documents
 from orders.retention import _manager_can_manage
@@ -38,4 +39,9 @@ class Command(BaseCommand):
                     document.save(update_fields=["storage_path"])
         reapplied = reapply_deletion_records([*export_deletion_records(), *records])
         documents = recover_documents(copies=copies)
-        return json.dumps({"deletions_reapplied": len(reapplied), "documents": documents})
+        return json.dumps({
+            "deletions_reapplied": len(reapplied),
+            "documents": documents,
+            "quotes": check_quotes(),
+            "wallet": check_wallet(),
+        })
