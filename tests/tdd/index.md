@@ -428,3 +428,4 @@
 | `spec11-ticket11-test01` | Mixed Wallet and external Deposit settles once while top-ups add no settled value |
 | `spec11-ticket11-test02` | Wallet-funded Final Payment and paid Revision fee appear under their own purposes and sources |
 | `spec11-ticket11-test03` | Completed Wallet and external reversals reduce their original Deposit purpose and source in occurrence periods |
+| `spec11-ticket11-test04` | Settled value subtotals link to signed settlements and reversals that reconcile |
