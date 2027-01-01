@@ -448,3 +448,6 @@
 | `spec12-ticket02-test03` | Preflight rejects an inaccessible channel and records a required private access review |
 | `spec12-ticket02-test04` | Preflight verifies bot terms, support contacts and payment help |
 | `spec12-ticket02-test05` | Preflight requires a named Manager who can sign in with MFA |
+| `spec12-ticket02-test06` | Preflight verifies six offerings and the initial master's thesis proposal Base Price of 700 Stars |
+| `spec12-ticket02-test07` | Redeploy after a dashboard rate edit preserves 710 Stars, fresh Price Offer, catalog rows and one receiver |
+| `spec12-ticket02-test08` | Deployment guide covers preflight, Manager setup, catalog initialization and redeployment procedure |
