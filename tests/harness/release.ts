@@ -1,8 +1,9 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import { copyFileSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import { expect } from "vitest";
 import { command, offHostClient, recoveryFixture, succeeded } from "./backup";
 import { readHarnessState } from "./state";
@@ -13,7 +14,7 @@ const candidateRelease = "test-candidate";
 const updateId = 92121001;
 const owner = 92121002;
 
-export async function releaseFixture() {
+export async function releaseFixture({ breakOrderLookup = false } = {}) {
   const recovery = recoveryFixture();
   const { directory, home, store } = recovery;
   const project = `openscience-test-release-${randomBytes(5).toString("hex")}`;
@@ -32,6 +33,7 @@ export async function releaseFixture() {
   let deliveryCount = 0;
   let acknowledged = false;
   let polls = 0;
+  let refunds = 0;
   const activity: string[] = [];
   let update: object | undefined;
 
@@ -62,6 +64,7 @@ export async function releaseFixture() {
         response.end(JSON.stringify({ ok: true, result }));
         return;
       }
+      if (request.url?.endsWith("/refundStarPayment")) refunds++;
       const upstream = await fetch(new URL(request.url!, telegramApiBaseUrl), {
         method: request.method, headers: { "Content-Type": request.headers["content-type"] ?? "", Connection: "close" },
         body: request.method === "POST" ? body : undefined,
@@ -134,7 +137,13 @@ class Migration(migrations.Migration):
     operations = [migrations.RunSQL("CREATE TABLE release_rehearsal (id integer PRIMARY KEY)",
                                      "DROP TABLE release_rehearsal")]
 `);
-    build(candidate, candidateRelease, `FROM ${prior}\nCOPY ${migration}.py /app/catalog/migrations/\n`);
+    const candidateFiles = [`COPY ${migration}.py /app/catalog/migrations/`];
+    if (breakOrderLookup) {
+      writeFileSync(join(directory, "broken_views.py"),
+        readFileSync("access/views.py", "utf8") + "\norder_detail = lambda *_args: None\n");
+      candidateFiles.push("COPY broken_views.py /app/access/views.py");
+    }
+    build(candidate, candidateRelease, `FROM ${prior}\n${candidateFiles.join("\n")}\n`);
     writeFileSync(bootstrap, `services:\n${services.map((name) => `  ${name}:\n    image: ${prior}\n    init: true\n`).join("")}`);
     const example = readFileSync("deploy/test.env.example", "utf8");
     const configure = (endpoint: string) => {
@@ -255,16 +264,73 @@ exec "$RELEASE_KIRI" "${'${args[@]}'}"
     async function release(action = "upgrade", compatibility = "compatible") {
       const child = spawn(".venv/bin/python", ["deploy/release.py", action, "--env-file", envFile,
         "--current", prior, "--candidate", candidate, "--archive", archive,
-        "--keyring", home, "--migration-compatibility", compatibility], { env: processEnv });
+        "--keyring", home, action === "rollback" ? "--rollback-compatibility" : "--migration-compatibility",
+        compatibility], { env: processEnv });
       let stdout = "", stderr = "";
       child.stdout.on("data", (chunk) => { stdout += chunk; });
       child.stderr.on("data", (chunk) => { stderr += chunk; });
       const status = await new Promise((resolve, reject) => child.once("error", reject).once("close", resolve));
-      return { status, report: JSON.parse(stdout), stderr };
+      return { status, report: stdout ? JSON.parse(stdout) : undefined, stderr };
+    }
+
+    async function orderDetail() {
+      const { stdout } = await promisify(execFile)("kiri", [...args, "exec", "-T", "django", "python", "-c", `
+import json
+import os
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+request = Request("http://localhost:8000/private/v1/updates/", data=json.dumps({
+    "kind": "callback", "text": "order:release-order", "chat_type": "private",
+}).encode(), headers={
+    "Authorization": "Bearer " + os.environ["BOT_API_TOKEN"],
+    "X-Telegram-Sender-Id": "${owner}",
+    "Content-Type": "application/json",
+})
+try:
+    with urlopen(request, timeout=10) as response:
+        print(json.dumps({"status": response.status, "body": json.load(response)}))
+except HTTPError as response:
+    print(json.dumps({"status": response.code, "body": json.load(response)}))
+`], { env: processEnv, timeout: 15_000 });
+      return JSON.parse(stdout);
+    }
+
+    function queueRefund() {
+      manage("shell", "-c", `
+from datetime import timedelta
+from django.contrib.auth import get_user_model
+from django.db import transaction
+from django.utils import timezone
+from access.models import Customer
+from orders.models import Order
+from orders.services import decline_order
+from outbox.models import OutboxWork
+from payments.models import PaymentObligation
+from payments.services import handle_precheckout, handle_successful_payment, start_deposit
+from quotes.models import Quote
+
+with transaction.atomic():
+    customer = Customer.objects.create(telegram_id=92121003)
+    order = Order.objects.create(customer=customer, reference="release-refund", state="awaiting_deposit",
+                                 intake_completed=True)
+    quote = Quote.objects.create(order=order, option="rush", total=200, duration=3)
+    PaymentObligation.objects.create(quote=quote, kind="deposit", amount=100)
+    PaymentObligation.objects.create(quote=quote, kind="final_payment", amount=100)
+    invoice = start_deposit(customer, order.reference)["invoice"]
+    evidence = {"currency": "XTR", "total_amount": 100, "invoice_payload": invoice["payload"]}
+    assert handle_precheckout(customer, {**evidence, "id": "release-refund-checkout"})["ok"]
+    assert handle_successful_payment(customer, {**evidence, "telegram_payment_charge_id": "release-refund-charge"})
+    order.refresh_from_db()
+    decline_order(order.pk, actor=get_user_model().objects.get(username="release-manager"),
+                  reviewed_version=order.version, correlation_key="release-refund-decline")
+    OutboxWork.objects.filter(work_type="refund").update(next_retry_at=timezone.now() + timedelta(hours=1))
+`);
     }
 
     return { archive, prior, candidate, migration, project, capture, stageHandover, release, cleanup, compose,
-      manage, sql, running, updateId, observe: () => ({ activity, maxActive, deliveryCount, acknowledged, polls }) };
+      manage, sql, running, orderDetail, queueRefund, updateId,
+      observe: () => ({ activity, maxActive, deliveryCount, acknowledged, polls, refunds }) };
   } catch (error) {
     await cleanup();
     throw error;

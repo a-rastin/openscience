@@ -499,3 +499,4 @@
 | `spec12-ticket10-test01` | An upgrade cannot migrate without a verified restorable recovery point |
 | `spec12-ticket10-test02` | Unknown compatibility with running processes blocks migration even with a verified recovery point |
 | `spec12-ticket10-test03` | A compatible migration rolls app images and hands a pending Telegram update to one receiver |
+| `spec12-ticket10-test04` | A failed Order check rolls back the image while retaining schema, Manager pricing and one refund |
