@@ -31,3 +31,19 @@
 **Reason:** eligibility is a per-Order entitlement that races can reach through concurrent submissions and retries, so the database must enforce the invariant even if two requests pass service-level checks. Including `awaiting_fee` in the open statuses prevents a Customer from opening additional requests while a paid request awaits payment, and allowing a paid Revision after a free one keeps the original free claim spent without permitting another free month.
 
 **Rejected alternative:** rely only on the Order lock or application queries to reject duplicate open or free Revisions, exclude `awaiting_fee` from the open statuses, or store the free claim outside `Revision`. Service-only checks can drift under future call paths and races, allowing a paid request while an unpaid one is open would bypass the single-open-request rule, and a separate claim table would duplicate the eligibility state already stored on the first Revision.
+
+## Revision amendments append versions under the same Revision until confirmation
+
+**Id:** 5e04177e-bfac-4972-b1dd-b7502ca43f33
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-10 implementation decisions; ticket-03 acceptance criteria; commits a750b21, f60c751, 25583c6
+**Revisit when:** Manager confirmation delivery or the one-open-Revision rule changes, or prior versions no longer need review
+
+`amend_revision` locks the Order and its open Revision, requires the caller's expected version to match the current version, and rejects confirmed or delivered Revisions with `revision_locked`. Each accepted amendment increments `Revision.version`, stores a `RevisionVersion` snapshot with its own submission time, and replaces the Revision's current text or document reference while leaving the original `submitted_at`, eligibility, free claim, fee, status and payment settlement untouched. Prompt replies bind the Revision and version so a stale prompt cannot amend newer content, and competing amendments return `revision_version_conflict` with the latest Revision.
+
+**Reason:** the Manager must confirm the latest version, and every accepted version must remain reviewable under the same Revision, while entitlement and payment belong to the original submission and must not be duplicated by editing content. Requiring the expected version and row locks keeps a losing writer from overwriting content the Manager has never seen.
+
+**Rejected alternative:** overwrite the current request in place, create a replacement Revision per amendment, or accept the latest write without a version check. Overwriting loses the version history the Manager needs for review; a replacement Revision would collide with the single open Revision constraint and create a second entitlement or fee; last-write-wins races can lock content the Manager never reviewed.

@@ -65,7 +65,7 @@ One line per topic file; load only the topics needed.
 
 ## R
 - [retries.md](retries.md): mutation retry record binding and replay, access rechecks on stored results, and stable bot retry keys.
-- [revisions.md](revisions.md): Revision eligibility measured as one Solar Hijri month at Tehran wall time from the first confirmed original delivery, with database-enforced one open Revision and one free claim per Order.
+- [revisions.md](revisions.md): Revision eligibility measured as one Solar Hijri month at Tehran wall time from the first confirmed original delivery, with database-enforced one open Revision and one free claim per Order, plus versioned amendments that retain prior content, preserve entitlement and payment state, and reject stale or locked changes.
 
 ## S
 
