@@ -103,6 +103,16 @@ def _validate_reason(reason):
         raise InvalidDiscountCode(str(exc)) from exc
 
 
+def _deadline_value(deadline):
+    if deadline is None:
+        return None
+    return (
+        deadline.astimezone(datetime_timezone.utc)
+        .isoformat()
+        .replace("+00:00", "Z")
+    )
+
+
 def _terms(discount):
     return {
         "code": discount.code,
@@ -110,15 +120,45 @@ def _terms(discount):
         "offering_scope": sorted(
             discount.offering_scope.values_list("key", flat=True)
         ),
-        "deadline": (
-            discount.deadline.astimezone(datetime_timezone.utc)
-            .isoformat()
-            .replace("+00:00", "Z")
-            if discount.deadline is not None
-            else None
-        ),
+        "deadline": _deadline_value(discount.deadline),
         "version": discount.version,
     }
+
+
+def _terms_values(code, amount, offerings, deadline, version):
+    return {
+        "code": code,
+        "amount": amount,
+        "offering_scope": sorted(offering.key for offering in offerings),
+        "deadline": _deadline_value(deadline),
+        "version": version,
+    }
+
+
+def _issue_retry_matches(existing, discount, actor, terms, reason):
+    return (
+        existing.manager_id == getattr(actor, "pk", None)
+        and existing.target_type == "discount_code"
+        and existing.target_id == str(discount.pk)
+        and existing.operation == "issue_discount_code"
+        and existing.reason == reason
+        and existing.before == {}
+        and existing.after == terms
+    )
+
+
+def _update_retry_matches(
+    existing, discount, actor, expected_version, terms, reason
+):
+    return (
+        existing.manager_id == getattr(actor, "pk", None)
+        and existing.target_type == "discount_code"
+        and existing.target_id == str(discount.pk)
+        and existing.operation == "update_discount_code"
+        and existing.reason == reason
+        and existing.after == terms
+        and discount.version == expected_version + 1
+    )
 
 
 def issue_discount_code(
@@ -140,6 +180,26 @@ def issue_discount_code(
     reason = _validate_reason(reason)
     try:
         with transaction.atomic():
+            existing = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            expected_terms = _terms_values(
+                code, amount, offerings, deadline, 1
+            )
+            if existing is not None:
+                discount = DiscountCode.objects.filter(
+                    pk=existing.target_id
+                ).first()
+                if (
+                    discount is not None
+                    and _issue_retry_matches(
+                        existing, discount, actor, expected_terms, reason
+                    )
+                ):
+                    return discount
+                raise DiscountCodeConflict(
+                    "correlation key belongs to a different change"
+                )
             if DiscountCode.objects.filter(code__iexact=code).exists():
                 raise DiscountCodeConflict("a Discount Code with this code already exists")
             discount = DiscountCode.objects.create(
@@ -186,6 +246,29 @@ def update_discount_code(
         raise InvalidDiscountCode("expected_version must be a positive whole number")
     with transaction.atomic():
         discount = DiscountCode.objects.select_for_update().get(pk=discount_code_id)
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        expected_terms = _terms_values(
+            code,
+            amount,
+            offerings,
+            deadline,
+            expected_version + 1,
+        )
+        if existing is not None:
+            if _update_retry_matches(
+                existing,
+                discount,
+                actor,
+                expected_version,
+                expected_terms,
+                reason,
+            ):
+                return discount
+            raise DiscountCodeConflict(
+                "correlation key belongs to a different change"
+            )
         if discount.version != expected_version:
             raise DiscountCodeStale(discount)
         duplicate = DiscountCode.objects.filter(code__iexact=code).exclude(
@@ -205,6 +288,18 @@ def update_discount_code(
             )
         except IntegrityError as exc:
             if not _is_duplicate_code(exc):
+                existing_retry = ManagerAction.objects.filter(
+                    correlation_key=correlation_key
+                ).first()
+                if existing_retry is not None and _update_retry_matches(
+                    existing_retry,
+                    discount,
+                    actor,
+                    expected_version,
+                    expected_terms,
+                    reason,
+                ):
+                    return discount
                 raise
             raise DiscountCodeConflict(
                 "a Discount Code with this code already exists"

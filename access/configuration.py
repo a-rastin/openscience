@@ -124,13 +124,16 @@ def _state(configuration):
     }
 
 
-def _retry_matches(existing, configuration, actor, expected_version):
+def _retry_matches(
+    existing, configuration, actor, expected_version, reason
+):
     _, redacted_state = redact_audit_details({}, _state(configuration))
     return (
         existing.manager_id == getattr(actor, "pk", None)
         and existing.target_type == "configuration"
         and existing.target_id == str(configuration.pk)
         and existing.operation == "update_configuration"
+        and existing.reason == reason
         and configuration.version == expected_version + 1
         and existing.after == redacted_state
     )
@@ -165,7 +168,7 @@ def update_configuration(
         ).first()
         if existing is not None:
             if _retry_matches(
-                existing, configuration, actor, expected_version
+                existing, configuration, actor, expected_version, reason
             ):
                 return configuration
             raise ConfigurationConflict(configuration)
