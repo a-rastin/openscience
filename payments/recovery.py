@@ -23,7 +23,16 @@ class IncompleteStarHistory(Exception):
     pass
 
 
-def recovery_history(telegram):
+def recovery_history(telegram, *, expected_username):
+    identity = telegram.get_me()
+    if (
+        not isinstance(identity, dict)
+        or identity.get("is_bot") is not True
+        or not isinstance(identity.get("username"), str)
+        or identity["username"].casefold() != expected_username.casefold()
+    ):
+        raise IncompleteStarHistory
+
     transactions, complete = fetch_star_transactions(
         telegram.get_star_transactions, require_stable_pages=True
     )

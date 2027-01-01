@@ -36,7 +36,9 @@ class Command(BaseCommand):
                 cursor.execute("SELECT pg_advisory_xact_lock(%s, %s)", [812, 8])
             try:
                 with transaction.atomic():
-                    transactions = recovery_history(TelegramAdapter())
+                    transactions = recovery_history(
+                        TelegramAdapter(), expected_username=settings.TELEGRAM_BOT_USERNAME
+                    )
                     updates = restored_payment_updates()
                     pending_charges = {
                         charge for row in updates
@@ -48,7 +50,11 @@ class Command(BaseCommand):
             except (IncompleteStarHistory, TelegramError):
                 result = {"history_complete": False, "decisions": []}
             else:
-                result = {"history_complete": True, "decisions": decisions}
+                result = {
+                    "history_complete": True,
+                    "transactions_examined": len(transactions),
+                    "decisions": decisions,
+                }
             action = ManagerAction.objects.create(
                 manager=manager,
                 target_type="recovery_point",

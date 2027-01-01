@@ -208,6 +208,15 @@ class TelegramAdapter:
             },
         )
 
+    def get_me(self):
+        try:
+            response = self._post("getMe", {})
+        except ValueError as exc:
+            raise TelegramError("invalid bot identity", reason="telegram_rejected") from exc
+        if not isinstance(response, dict) or response.get("ok") is not True:
+            raise TelegramError("invalid bot identity", reason="telegram_rejected")
+        return response.get("result")
+
     def get_star_transactions(self, offset=0, limit=100):
         response = self._post(
             "getStarTransactions", {"offset": offset, "limit": limit}
