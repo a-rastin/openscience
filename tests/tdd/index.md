@@ -378,3 +378,4 @@
 | `spec10-bug03-test01` | A settled paid Revision amendment hides the payment button while an unpaid Revision keeps it |
 | `spec10-bug04-test01` | Long Revision text shows a bounded preview in Order history and detail, opens separately, and sends valid split Telegram messages |
 | `spec11-ticket01-test01` | Password-only sign-in cannot open a protected dashboard page before MFA |
+| `spec11-ticket01-test02` | MFA throttling locks at the limit, recovers after the delay, and expired sessions are rejected |
