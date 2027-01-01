@@ -171,6 +171,11 @@ UNFOLD = {
                         "icon": "summarize",
                         "link": reverse_lazy("settled_value_report"),
                     },
+                    {
+                        "title": "Outstanding Wallet credit",
+                        "icon": "account_balance_wallet",
+                        "link": reverse_lazy("wallet_credit_report"),
+                    },
                 ],
             },
         ],
