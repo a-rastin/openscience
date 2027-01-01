@@ -147,23 +147,44 @@ def _ledger_kind(entry):
     return "spend" if entry.amount < 0 else "reversal"
 
 
+def _grant_source(source_reference):
+    sources = (
+        ("top-up-receipt:", "top_up", "Top-up"),
+        ("discount:", "discount_code", "Discount Code"),
+        ("referral-reward:", "referral_reward", "Referral Reward"),
+        ("manager-adjustment:", "manager_adjustment", "Manager adjustment"),
+    )
+    for prefix, source_type, label in sources:
+        if source_reference.startswith(prefix):
+            return source_type, label
+    return "other", "Other"
+
+
 def wallet_credit(start, stop):
     entries = (
         WalletLedgerEntry.objects.filter(created_at__lt=stop)
         .select_related("grant")
         .order_by("created_at", "id")
     )
-    outstanding_credit = 0
+    opening_credit = 0
+    period_credit = 0
     grants_by_id = {}
     for entry in entries:
-        outstanding_credit += entry.amount
+        opening = entry.created_at < start
+        if opening:
+            opening_credit += entry.amount
+        else:
+            period_credit += entry.amount
         grant = entry.grant
         data = grants_by_id.get(grant.pk)
         if data is None:
             offering_scope = list(grant.offering_scope or [])
+            source_type, source_label = _grant_source(grant.source_reference)
             data = {
                 "id": grant.pk,
                 "source_reference": grant.source_reference,
+                "source_type": source_type,
+                "source_label": source_label,
                 "amount": grant.amount,
                 "offering_scope": offering_scope,
                 "scope_key": (
@@ -181,13 +202,15 @@ def wallet_credit(start, stop):
                 "id": entry.pk,
                 "amount": entry.amount,
                 "kind": _ledger_kind(entry),
-                "period": "opening" if entry.created_at < start else "range",
+                "period": "opening" if opening else "range",
             }
         )
         data["outstanding"] += entry.amount
     grants = sorted(grants_by_id.values(), key=lambda grant: grant["id"])
     return {
-        "outstanding_credit": outstanding_credit,
+        "opening_credit": opening_credit,
+        "period_credit": period_credit,
+        "outstanding_credit": opening_credit + period_credit,
         "grants": grants,
     }
 

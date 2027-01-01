@@ -15,12 +15,16 @@
   <dl class="space-y-1">
     <dt><a href="#wallet-credit-detail" class="underline">Outstanding Wallet credit at period end (Stars)</a></dt>
     <dd id="outstanding-credit">{{ outstanding_credit|unlocalize }}</dd>
+    <dt>Opening credit before range (Stars)</dt>
+    <dd id="opening-credit">{{ opening_credit|unlocalize }}</dd>
+    <dt>Net credit change in range (Stars)</dt>
+    <dd id="period-credit">{{ period_credit|unlocalize }}</dd>
   </dl>
 
   <div id="wallet-credit-detail" class="space-y-6">
     {% for grant in grants %}
-    <section id="grant-{{ grant.id }}" data-grant="{{ grant.id }}" data-offering-scope="{{ grant.scope_key }}" data-outstanding="{{ grant.outstanding|unlocalize }}">
-      <h2 class="font-semibold">Wallet grant #{{ grant.id|unlocalize }}</h2>
+    <section id="grant-{{ grant.id }}" data-grant="{{ grant.id }}" data-source="{{ grant.source_type }}" data-offering-scope="{{ grant.scope_key }}" data-outstanding="{{ grant.outstanding|unlocalize }}">
+      <h2 class="font-semibold">Wallet grant #{{ grant.id|unlocalize }} — {{ grant.source_label }}</h2>
       <p>
         <a href="{% url 'admin:wallet_walletgrant_change' grant.id %}" class="underline">Wallet grant #{{ grant.id|unlocalize }}</a>
         <span dir="ltr">{{ grant.source_reference }}</span>
