@@ -16,11 +16,10 @@ class IncompleteStarHistory(Exception):
 
 
 def recovery_history(telegram):
-    transactions, complete = fetch_star_transactions(telegram.get_star_transactions)
-    if not complete or any(
-        not isinstance(row, dict) or type(row.get("date")) is not int
-        for row in transactions
-    ):
+    transactions, complete = fetch_star_transactions(
+        telegram.get_star_transactions, require_stable_pages=True
+    )
+    if not complete:
         raise IncompleteStarHistory
     return transactions
 

@@ -25,7 +25,7 @@ def _star_transaction_getter_is_paginated(getter):
     )
 
 
-def fetch_star_transactions(getter):
+def fetch_star_transactions(getter, *, require_stable_pages=False):
     limit = 100
     if not _star_transaction_getter_is_paginated(getter):
         transactions = getter()
@@ -34,13 +34,30 @@ def fetch_star_transactions(getter):
         return transactions, len(transactions) < limit
     transactions = []
     previous = None
+    seen = set()
     offset = 0
     for _ in range(1000):
         page = getter(offset=offset, limit=limit)
-        if not isinstance(page, list):
+        if not isinstance(page, list) or len(page) > limit:
             return None, False
         if previous is not None and page and page == previous:
             return transactions, False
+        if require_stable_pages:
+            # Telegram reuses a charge ID for its refund in the opposite direction.
+            keys = set()
+            for row in page:
+                if (
+                    not isinstance(row, dict)
+                    or not isinstance(row.get("id"), str)
+                    or not row["id"]
+                    or type(row.get("amount")) is not int
+                    or type(row.get("date")) is not int
+                ):
+                    return transactions, False
+                keys.add((row["id"], row["amount"] < 0))
+            if keys & seen:
+                return transactions, False
+            seen.update(keys)
         previous = page
         transactions.extend(page)
         if len(page) < limit:
