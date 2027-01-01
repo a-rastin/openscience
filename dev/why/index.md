@@ -66,6 +66,7 @@ One line per topic file; load only the topics needed.
 - [quotes.md](quotes.md): locked selection fixing one immutable Quote with separate Deposit and Final Payment obligations across repricing, restart and Wallet changes.
 
 ## R
+- [recovery.md](recovery.md): verification before publishing a usable cutoff and off-host deletion intent before the local database commit.
 - [retries.md](retries.md): mutation retry record binding and replay, access rechecks on stored results, and stable bot retry keys.
 - [revisions.md](revisions.md): Revision eligibility measured as one Solar Hijri month at Tehran wall time from the first confirmed original delivery, with database-enforced one open Revision and one free claim per Order, versioned amendments that retain prior content, preserve entitlement and payment state, and reject stale or locked changes, and revised readiness and confirmed delivery that close only the matching Revision with delivery evidence without another Final Payment.
 
