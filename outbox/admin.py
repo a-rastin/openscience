@@ -25,6 +25,7 @@ from outbox.notifications import (
     NotificationPolicyConflict,
     NotificationRetryConflict,
     NotificationRetryNotFound,
+    notification_retry_conflict_reason,
     retry_notification,
     update_notification_policy,
 )
@@ -418,15 +419,7 @@ class OutboxWorkAdmin(ModelAdmin):
     def retry_link(self, obj):
         if obj.work_type != "notification":
             return "-"
-        if obj.completed_at is not None or obj.status in {
-            "completed",
-            "skipped",
-        }:
-            return "-"
-        if not (
-            obj.status == "exhausted"
-            or (obj.status == "pending" and obj.failure_reason)
-        ):
+        if notification_retry_conflict_reason(obj) is not None:
             return "-"
         url = reverse(
             "admin:outbox_outboxwork_retry_notification",
@@ -461,6 +454,8 @@ class OutboxWorkAdmin(ModelAdmin):
             except NotificationRetryConflict as exc:
                 if exc.reason == "notification_completed":
                     error = "This notice is already completed and cannot be retried."
+                elif exc.reason == "notification_in_progress":
+                    error = "This notice is currently being attempted."
                 elif exc.reason == "notification_not_failed":
                     error = "Only a failed notification can be retried."
                 elif exc.reason == "retry_key_conflict":

@@ -32,6 +32,29 @@ class NotificationRetryConflict(Exception):
         super().__init__(f"notification retry conflict: {reason}")
 
 
+def notification_retry_conflict_reason(work, *, now=None):
+    from outbox import clock
+
+    now = now or clock.now()
+    if work.lease_expires_at is not None and work.lease_expires_at > now:
+        return "notification_in_progress"
+    if work.completed_at is not None or work.status in {
+        "completed",
+        "skipped",
+    }:
+        return "notification_completed"
+    if not (
+        work.status == "exhausted"
+        or (
+            work.status == "pending"
+            and work.attempt_count > 0
+            and work.failure_reason
+        )
+    ):
+        return "notification_not_failed"
+    return None
+
+
 def _retry_state(work):
     return {
         "status": work.status,
@@ -77,16 +100,9 @@ def retry_notification(work_id, *, actor, correlation_key, reason=""):
             ):
                 return work
             raise NotificationRetryConflict("retry_key_conflict")
-        if work.completed_at is not None or work.status in {
-            "completed",
-            "skipped",
-        }:
-            raise NotificationRetryConflict("notification_completed")
-        if not (
-            work.status == "exhausted"
-            or (work.status == "pending" and work.failure_reason)
-        ):
-            raise NotificationRetryConflict("notification_not_failed")
+        conflict = notification_retry_conflict_reason(work)
+        if conflict is not None:
+            raise NotificationRetryConflict(conflict)
         before = _retry_state(work)
         work.status = "pending"
         work.failure_reason = ""
