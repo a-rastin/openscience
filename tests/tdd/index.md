@@ -380,6 +380,7 @@
 | `spec11-ticket01-test01` | Password-only sign-in cannot open a protected dashboard page before MFA |
 | `spec11-ticket04-test01` | Document downloads authorize session, target and document version and audit exact unchanged bytes |
 | `spec11-ticket04-test02` | Order detail shows selected Quote, Deposit and Final Payment separately with funding, instructions, documents and consent |
+| `spec11-ticket04-test03` | Order decisions accept with deadline, reject stale review with latest version and show source-matched refund progress |
 | `spec11-ticket01-test02` | MFA throttling locks at the limit, recovers after the delay, and expired sessions are rejected |
 | `spec11-ticket01-test03` | Two named Managers sign in with MFA, get secure HttpOnly cookies, full access, and logout invalidates sessions |
 | `spec11-ticket01-test04` | Forged writes without valid CSRF fail and valid submissions derive the actor from the session |
