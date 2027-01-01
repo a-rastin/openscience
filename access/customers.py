@@ -56,6 +56,10 @@ def update_customer_profile(
     if not isinstance(display_name, str) or not display_name.strip():
         raise InvalidCustomerProfile("display_name must be non-empty text")
     display_name = display_name.strip()
+    if len(display_name) > 255:
+        raise InvalidCustomerProfile(
+            "display_name must be at most 255 characters"
+        )
     if (
         isinstance(expected_version, bool)
         or not isinstance(expected_version, int)
