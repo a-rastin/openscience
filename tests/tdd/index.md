@@ -455,3 +455,4 @@
 | `spec12-ticket03-test02` | Declining a mixed 425-Star Deposit restores 100 restricted Wallet credits and completes one 325-Star refund in launch evidence |
 | `spec12-ticket03-test03` | A timely free Revision is confirmed with a 96-hour deadline and revised files deliver under the same Order without another Final Payment |
 | `spec12-ticket03-test04` | Launch workflows stop when production resources are selected and write redacted failure evidence |
+| `spec12-ticket03-test05` | Launch checklist and deployment guide document isolated workflows, evidence redaction, failures and reruns |
