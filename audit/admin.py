@@ -4,10 +4,12 @@ from django.contrib import admin
 from unfold.admin import ModelAdmin
 
 from audit.models import ManagerAction
+from audit.redaction import redact_value
 
 
 @admin.register(ManagerAction)
 class ManagerActionAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "manager",
         "target_type",
@@ -24,11 +26,15 @@ class ManagerActionAdmin(ModelAdmin):
 
     @admin.display(description="Before")
     def before_values(self, obj):
-        return json.dumps(obj.before, ensure_ascii=False, sort_keys=True)
+        return json.dumps(
+            redact_value(obj.before), ensure_ascii=False, sort_keys=True
+        )
 
     @admin.display(description="After")
     def after_values(self, obj):
-        return json.dumps(obj.after, ensure_ascii=False, sort_keys=True)
+        return json.dumps(
+            redact_value(obj.after), ensure_ascii=False, sort_keys=True
+        )
 
     def has_add_permission(self, request):
         return False

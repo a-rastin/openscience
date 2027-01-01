@@ -491,7 +491,9 @@ def _process_document_mirror(work, *, token, telegram, now, order):
             now=now,
             reason="staff_channel_not_configured",
         )
-    caption = f"Document v{document.version} · {document.purpose or 'file'}"
+    from audit.redaction import format_channel_caption
+
+    caption = format_channel_caption(document.version, document.purpose)
     filename = f"document-v{document.version}"
     try:
         response = telegram.send_document_bytes(

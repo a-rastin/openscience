@@ -144,6 +144,7 @@ def test_dashboard_mutations_are_traced_by_correlation_key_and_identical_retries
         purpose="source",
         available=True,
         version=1,
+        storage_path="/private/secret-trace-document-110202",
     )
     work = OutboxWork.objects.create(
         work_type="document_mirror",

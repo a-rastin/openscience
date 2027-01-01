@@ -210,6 +210,11 @@ class RevisionAdmin(ModelAdmin):
                         else revision.order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -258,12 +263,14 @@ class RevisionAdmin(ModelAdmin):
                 status=400,
                 error="Retry key must be at most 64 characters.",
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             ready = revisions_services.mark_revision_ready(
                 revision.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except revisions_services.RevisionReadyUnauthorized:
             raise PermissionDenied
@@ -332,6 +339,11 @@ class RevisionAdmin(ModelAdmin):
                         version if version is not None else revision.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -382,12 +394,14 @@ class RevisionAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=revision.version,
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             confirmed = revisions_services.confirm_revision(
                 revision.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except revisions_services.RevisionConfirmUnauthorized:
             raise PermissionDenied

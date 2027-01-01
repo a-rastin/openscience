@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.utils.crypto import salted_hmac
 
 from audit.models import ManagerAction
+from audit.redaction import normalize_reason
 from orders.models import (
     DELIVERY_ARCHIVE_PURPOSES,
     DocumentMirror,
@@ -217,7 +218,8 @@ def mirror_retry_conflict_reason(work, *, now=None):
     return "mirror_not_retryable"
 
 
-def retry_document_mirror(mirror_id, *, actor, correlation_key):
+def retry_document_mirror(mirror_id, *, actor, correlation_key, reason=""):
+    reason = normalize_reason(reason)
     if (
         not isinstance(correlation_key, str)
         or not correlation_key
@@ -247,8 +249,10 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
         ).first()
         if existing is not None:
             if (
-                existing.operation != "retry_document_mirror"
+                existing.manager_id != getattr(actor, "pk", None)
+                or existing.operation != "retry_document_mirror"
                 or existing.target_id != str(mirror.pk)
+                or existing.reason != reason
             ):
                 raise MirrorRetryConflict("retry_key_conflict")
             return mirror
@@ -286,6 +290,7 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
             target_id=str(mirror.pk),
             operation="retry_document_mirror",
             correlation_key=correlation_key,
+            reason=reason,
             before=before,
             after={"status": "pending", "attempt_count": 0},
         )
@@ -549,7 +554,9 @@ def register_delivery_archive(
     actor,
     correlation_key,
     revision=None,
+    reason="",
 ):
+    reason = normalize_reason(reason)
     if (
         not getattr(actor, "is_authenticated", False)
         or not getattr(actor, "is_active", False)
@@ -604,6 +611,7 @@ def register_delivery_archive(
                     and existing_action.before.get("revision_id") == revision_id
                     and existing_action.after.get("checksum") == checksum
                     and existing_action.after.get("size") == len(raw_content)
+                    and existing_action.reason == reason
                 )
                 if not matches:
                     raise DeliveryArchiveError("archive_retry_conflict", order=order)
@@ -689,13 +697,16 @@ def register_delivery_archive(
                 target_id=str(order.pk),
                 operation="register_delivery_archive",
                 correlation_key=correlation_key,
+                reason=reason,
                 before={
                     "state": order.state,
                     "version": expected_version,
+                    "order_reference": order.reference,
                     "revision_id": revision_id,
                 },
                 after={
                     "version": new_version,
+                    "order_reference": order.reference,
                     "revision_id": revision_id,
                     "checksum": checksum,
                     "size": len(raw_content),

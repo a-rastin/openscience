@@ -287,6 +287,11 @@ class OrderReviewAdmin(ModelAdmin):
                         version if version is not None else order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -333,6 +338,7 @@ class OrderReviewAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=order.version,
             )
+        reason = request.POST.get("reason", "").strip()
         revision_id_raw = next(
             (
                 value
@@ -373,6 +379,7 @@ class OrderReviewAdmin(ModelAdmin):
                 actor=request.user,
                 correlation_key=key,
                 revision=revision,
+                reason=reason,
             )
         except DeliveryArchiveError as exc:
             if exc.reason == "unauthorized":
@@ -447,6 +454,16 @@ class OrderReviewAdmin(ModelAdmin):
                 version=order.version,
                 key=key,
             )
+        except DatabaseError:
+            return render_page(
+                status=503,
+                error=(
+                    "The archive could not be saved with its audit entry. "
+                    "Retry the same upload."
+                ),
+                version=order.version,
+                key=key,
+            )
         messages.success(request, "Delivery archive registered.")
         return redirect(
             reverse("admin:orders_order_change", args=[order.pk])
@@ -473,6 +490,11 @@ class OrderReviewAdmin(ModelAdmin):
                         version if version is not None else order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -523,12 +545,14 @@ class OrderReviewAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=order.version,
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             ready = mark_order_ready(
                 order.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except OrderReadinessUnauthorized:
             raise PermissionDenied
@@ -602,6 +626,11 @@ class OrderReviewAdmin(ModelAdmin):
                         version if version is not None else order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "deadline": (
                         format_tehran_datetime(order.due_at)
                         if order.due_at is not None
@@ -653,12 +682,14 @@ class OrderReviewAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=order.version,
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             accepted = accept_order(
                 order.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except OrderAcceptanceNotFound:
             raise Http404
@@ -693,6 +724,16 @@ class OrderReviewAdmin(ModelAdmin):
                 version=order.version,
                 key=key,
             )
+        except DatabaseError:
+            return render_page(
+                status=503,
+                error=(
+                    "Order decision could not be saved with its audit entry. "
+                    "Retry the same decision."
+                ),
+                version=order.version,
+                key=key,
+            )
         messages.success(request, "Order accepted.")
         return redirect(
             reverse("admin:orders_order_change", args=[accepted.pk])
@@ -719,6 +760,11 @@ class OrderReviewAdmin(ModelAdmin):
                         version if version is not None else order.version
                     ),
                     "correlation_key": key or uuid4().hex,
+                    "reason": (
+                        request.POST.get("reason", "")
+                        if request.method == "POST"
+                        else ""
+                    ),
                     "error": error,
                 },
                 status=status,
@@ -765,12 +811,14 @@ class OrderReviewAdmin(ModelAdmin):
                 error="Retry key must be at most 64 characters.",
                 version=order.version,
             )
+        reason = request.POST.get("reason", "").strip()
         try:
             declined = decline_order(
                 order.pk,
                 reviewed_version=int(version_raw),
                 actor=request.user,
                 correlation_key=key,
+                reason=reason,
             )
         except OrderDeclineNotFound:
             raise Http404
@@ -806,6 +854,16 @@ class OrderReviewAdmin(ModelAdmin):
             return render_page(
                 status=409,
                 error="Retry key belongs to a different decision.",
+                version=order.version,
+                key=key,
+            )
+        except DatabaseError:
+            return render_page(
+                status=503,
+                error=(
+                    "Order decision could not be saved with its audit entry. "
+                    "Retry the same decision."
+                ),
                 version=order.version,
                 key=key,
             )
@@ -1048,6 +1106,7 @@ class DeliveryAttemptAdmin(ModelAdmin):
         error = None
         status = 200
         correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
         if request.method == "POST":
             if not correlation_key or len(correlation_key) > 64:
                 error = "Retry key must be between 1 and 64 characters."
@@ -1058,6 +1117,7 @@ class DeliveryAttemptAdmin(ModelAdmin):
                         attempt.pk,
                         actor=request.user,
                         correlation_key=correlation_key,
+                        reason=reason,
                     )
                 except DeliveryResendUnauthorized:
                     raise PermissionDenied
@@ -1101,6 +1161,12 @@ class DeliveryAttemptAdmin(ModelAdmin):
                         f"{exc.reason}."
                     )
                     status = 409
+                except DatabaseError:
+                    error = (
+                        "The resend could not be saved with its audit entry. "
+                        "Retry the same resend."
+                    )
+                    status = 503
                 else:
                     messages.success(
                         request, "Controlled resend confirmed and audited."
@@ -1125,6 +1191,11 @@ class DeliveryAttemptAdmin(ModelAdmin):
                 "title": "Controlled resend",
                 "attempt": attempt,
                 "correlation_key": correlation_key or uuid4().hex,
+                "reason": (
+                    request.POST.get("reason", "")
+                    if request.method == "POST"
+                    else ""
+                ),
                 "error": error,
             },
             status=status,
@@ -1249,6 +1320,7 @@ class DocumentMirrorAdmin(ModelAdmin):
         error = None
         status = 200
         correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
         if request.method == "POST":
             if not correlation_key or len(correlation_key) > 64:
                 error = "Retry key must be between 1 and 64 characters."
@@ -1259,6 +1331,7 @@ class DocumentMirrorAdmin(ModelAdmin):
                         mirror.pk,
                         actor=request.user,
                         correlation_key=correlation_key,
+                        reason=reason,
                     )
                 except MirrorRetryNotFound:
                     raise Http404
@@ -1272,6 +1345,12 @@ class DocumentMirrorAdmin(ModelAdmin):
                     else:
                         error = "This mirror cannot be retried."
                     status = 409
+                except DatabaseError:
+                    error = (
+                        "The retry could not be saved with its audit entry. "
+                        "Retry the same action."
+                    )
+                    status = 503
                 else:
                     messages.success(request, "Document mirror queued for retry.")
                     return redirect(
@@ -1295,6 +1374,11 @@ class DocumentMirrorAdmin(ModelAdmin):
                 "mirror": mirror,
                 "work": mirror.work,
                 "correlation_key": correlation_key or uuid4().hex,
+                "reason": (
+                    request.POST.get("reason", "")
+                    if request.method == "POST"
+                    else ""
+                ),
                 "error": error,
             },
             status=status,
@@ -1439,6 +1523,15 @@ class RetentionReviewAdmin(ModelAdmin):
                 status=409,
                 error=f"Deletion was not recorded: {exc.reason}.",
             )
+        except DatabaseError:
+            return self._render_retention(
+                request,
+                status=503,
+                error=(
+                    "Deletion could not be saved with its audit entry. "
+                    "Retry the same action."
+                ),
+            )
         messages.success(request, "Retained document deleted.")
         return redirect(
             reverse(
@@ -1505,11 +1598,13 @@ class RetentionReviewAdmin(ModelAdmin):
         from outbox import clock
 
         correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
         try:
             retry_deletion_cleanup(
                 deletion_id,
                 actor=request.user,
                 correlation_key=correlation_key,
+                reason=reason,
                 now=clock.now(),
             )
         except RetentionNotFound:
@@ -1521,6 +1616,15 @@ class RetentionReviewAdmin(ModelAdmin):
                 request,
                 status=409,
                 error=f"Cleanup retry was rejected: {exc.reason}.",
+            )
+        except DatabaseError:
+            return self._render_retention(
+                request,
+                status=503,
+                error=(
+                    "Cleanup retry could not be saved with its audit entry. "
+                    "Retry the same action."
+                ),
             )
         messages.success(request, "Deletion cleanup retried.")
         return redirect(
@@ -1547,7 +1651,31 @@ class RetentionReviewAdmin(ModelAdmin):
             )
         from outbox import clock
 
-        review_retention(actor=request.user, now=clock.now(), force=True)
+        correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
+        try:
+            review_retention(
+                actor=request.user,
+                now=clock.now(),
+                force=True,
+                correlation_key=correlation_key or None,
+                reason=reason,
+            )
+        except RetentionConflict as exc:
+            return self._render_retention(
+                request,
+                status=409,
+                error=f"Retention review was rejected: {exc.reason}.",
+            )
+        except DatabaseError:
+            return self._render_retention(
+                request,
+                status=503,
+                error=(
+                    "Retention review could not be saved with its audit entry. "
+                    "Retry the same action."
+                ),
+            )
         messages.success(request, "Retention reviewed.")
         return redirect(
             reverse(
