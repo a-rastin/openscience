@@ -817,15 +817,262 @@ def _scenario_transfer_limits(ctx):
     }
 
 
+def _scenario_throttled_delivery(ctx):
+    import hashlib
+    from datetime import timedelta
+    from pathlib import Path
+    from unittest.mock import patch
+
+    from django.contrib.auth import get_user_model
+    from django.test import Client
+    from django.utils import timezone
+
+    from orders.models import DeliverySend, FileReference, Order
+    from outbox.models import OutboxWork
+    from outbox.telegram import TelegramError
+    from outbox.worker import process_outbox_work
+    from payments.models import PaymentObligation
+    from quotes.models import Quote
+
+    suffix = ctx["suffix"]
+    root = Path(settings.PRIVATE_DOCUMENT_ROOT)
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+
+    def seed(label):
+        customer = Customer.objects.create(
+            telegram_id=_next_telegram_id(),
+            display_name=f"Load Throttle Customer {label} {suffix}",
+        )
+        reference = f"load-release-order-{label}-{suffix}"
+        order = Order.objects.create(
+            customer=customer,
+            reference=reference,
+            title=f"Load release order {label} {suffix}",
+            researcher_name=f"Load researcher {suffix}",
+            offering="paper",
+            state="paid_awaiting_delivery",
+            intake_completed=True,
+            version=1,
+        )
+        quote = Quote.objects.create(
+            order=order, option="standard", total=400, duration=4
+        )
+        PaymentObligation.objects.create(
+            quote=quote, kind="deposit", amount=200, status="paid"
+        )
+        PaymentObligation.objects.create(
+            quote=quote, kind="final_payment", amount=200, status="paid"
+        )
+        content = f"PK\x03\x04load-archive-{label}-{suffix}".encode()
+        storage = root / f"load-delivery-{label}-{suffix}"
+        storage.write_bytes(content)
+        document = FileReference.objects.create(
+            order=order,
+            reference=f"load-delivery-doc-{label}-{suffix}",
+            purpose="archive",
+            available=True,
+            storage_path=str(storage),
+            checksum=hashlib.sha256(content).hexdigest(),
+            size=len(content),
+            version=1,
+        )
+        work = OutboxWork.objects.create(
+            work_type="file_release",
+            effect_key=f"release:{reference}:v1",
+            target_version=1,
+            payload={
+                "order_reference": reference,
+                "telegram_id": customer.telegram_id,
+                "document_reference": document.reference,
+            },
+            next_retry_at=now,
+        )
+        ctx["sensitive"].update(
+            {
+                customer.display_name,
+                str(customer.telegram_id),
+                reference,
+                document.reference,
+            }
+        )
+        return customer, order, document, work
+
+    class RateLimitedTelegram:
+        def __init__(self):
+            self.calls = []
+
+        def send_document_bytes(
+            self, chat_id, filename, content, *, caption=None
+        ):
+            self.calls.append((chat_id, filename))
+            raise TelegramError(
+                "telegram request failed",
+                status_code=429,
+                retry_after=30,
+                reason="telegram_retry_after",
+            )
+
+    class RecordingTelegram:
+        def __init__(self):
+            self.uploads = []
+
+        def send_document_bytes(
+            self, chat_id, filename, content, *, caption=None
+        ):
+            self.uploads.append((str(chat_id), filename, content))
+            return {
+                "ok": True,
+                "result": {
+                    "message_id": len(self.uploads),
+                    "date": int(timezone.now().timestamp()),
+                },
+            }
+
+    class ServerErrorTelegram:
+        def __init__(self):
+            self.calls = 0
+
+        def send_document_bytes(
+            self, chat_id, filename, content, *, caption=None
+        ):
+            self.calls += 1
+            raise TelegramError(
+                "telegram request failed",
+                status_code=500,
+                reason="telegram_server_error",
+            )
+
+    now = timezone.now()
+    with patch(
+        "outbox.worker.require_channel_membership", lambda _id: None
+    ):
+        _c1, order1, _d1, limited_work = seed("limited")
+        throttled = process_outbox_work(
+            limited_work.id, telegram=RateLimitedTelegram(), now=now
+        )
+        failed_release_kept_pending = (
+            throttled.status == "pending"
+            and throttled.completed_at is None
+            and throttled.attempt_count == 1
+            and throttled.failure_reason == "telegram_retry_after"
+            and not DeliverySend.objects.filter(order=order1).exists()
+        )
+        delay_honored = (
+            throttled.next_retry_at == now + timedelta(seconds=30)
+        )
+        early = RecordingTelegram()
+        too_early = process_outbox_work(
+            limited_work.id,
+            telegram=early,
+            now=now + timedelta(seconds=29),
+        )
+        delay_honored = (
+            delay_honored
+            and too_early.status == "pending"
+            and too_early.attempt_count == 1
+            and early.uploads == []
+        )
+        delivered = process_outbox_work(
+            limited_work.id,
+            telegram=RecordingTelegram(),
+            now=now + timedelta(seconds=30),
+        )
+        rate_limit_delay_honored = (
+            delay_honored
+            and delivered.status == "completed"
+            and len(early.uploads) == 0
+        )
+
+        backoff = settings.OUTBOX_RETRY_BACKOFF_SECONDS
+        _c2, _order2, _d2, transient_work = seed("transient")
+        transient = process_outbox_work(
+            transient_work.id, telegram=ServerErrorTelegram(), now=now
+        )
+        backoff_delay = (
+            transient.status == "pending"
+            and transient.attempt_count == 1
+            and transient.failure_reason == "telegram_server_error"
+            and transient.next_retry_at == now + timedelta(seconds=backoff)
+        )
+        early_transient = RecordingTelegram()
+        early_result = process_outbox_work(
+            transient_work.id,
+            telegram=early_transient,
+            now=now + timedelta(seconds=max(0, backoff - 1)),
+        )
+        recovered = process_outbox_work(
+            transient_work.id,
+            telegram=RecordingTelegram(),
+            now=now + timedelta(seconds=backoff),
+        )
+        transient_failure_backoff = (
+            backoff_delay
+            and early_result.attempt_count == 1
+            and early_transient.uploads == []
+            and recovered.status == "completed"
+        )
+
+        _c3, _order3, _d3, exhausted_work = seed("exhausted")
+        failed = exhausted_work
+        current = now
+        for _ in range(settings.OUTBOX_MAX_ATTEMPTS):
+            failed = process_outbox_work(
+                exhausted_work.id,
+                telegram=ServerErrorTelegram(),
+                now=current,
+            )
+            exhausted_work.refresh_from_db()
+            if exhausted_work.status != "exhausted":
+                current = exhausted_work.next_retry_at
+        exhausted = (
+            failed.status == "exhausted"
+            and failed.failure_reason == "telegram_server_error"
+            and failed.completed_at is None
+            and failed.outcome is None
+        )
+
+    manager = get_user_model().objects.create_user(
+        username=f"load-throttle-manager-{suffix}",
+        password="unused",
+        is_staff=True,
+        is_superuser=True,
+    )
+    ctx["sensitive"].update({manager.username})
+    client = Client()
+    client.force_login(manager)
+    page = client.get(
+        "/admin/outbox/outboxwork/",
+        {"q": exhausted_work.effect_key},
+        secure=True,
+    )
+    html = page.content.decode()
+    exhausted_surfaced_to_manager = (
+        exhausted
+        and page.status_code == 200
+        and "exhausted" in html.lower()
+        and "telegram_server_error" in html
+        and exhausted_work.effect_key in html
+    )
+
+    return {
+        "rate_limit_delay_honored": rate_limit_delay_honored,
+        "failed_release_kept_pending": failed_release_kept_pending,
+        "transient_failure_backoff": transient_failure_backoff,
+        "exhausted_surfaced_to_manager": exhausted_surfaced_to_manager,
+    }
+
+
 SCENARIOS = {
     "slow_upload_checkout": _scenario_slow_upload_checkout,
     "transfer_capacity": _scenario_transfer_capacity,
     "transfer_limits": _scenario_transfer_limits,
+    "throttled_delivery": _scenario_throttled_delivery,
 }
 SCENARIO_ORDER = (
     "slow_upload_checkout",
     "transfer_capacity",
     "transfer_limits",
+    "throttled_delivery",
 )
 ACTIONS = {
     "slow_upload_checkout": (
@@ -839,6 +1086,10 @@ ACTIONS = {
     "transfer_limits": (
         "Check 20 MB upload and 50 MB archive limits and side effects, then "
         "rerun --scenario transfer_limits."
+    ),
+    "throttled_delivery": (
+        "Check Telegram throttling retry delay, release backoff and exhausted "
+        "send visibility, then rerun --scenario throttled_delivery."
     ),
 }
 
