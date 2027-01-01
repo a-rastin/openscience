@@ -400,3 +400,4 @@
 | `spec11-ticket05-test01` | A Manager reprices one Degree from the dashboard while a selected Quote stays fixed and a stale Price Offer requires reselection |
 | `spec11-ticket05-test02` | A Manager issues and edits a restricted Discount Code from the dashboard while Wallet redemption rules and existing grant scope stay intact |
 | `spec11-ticket05-test03` | A Manager updates terms and support contacts shown by the Persian bot and changes Synthetic Data terms without rewriting prior consent |
+| `spec11-ticket05-test04` | Invalid and stale configuration edits are rejected while failed audit writes roll back settings and identical retries commit once |
