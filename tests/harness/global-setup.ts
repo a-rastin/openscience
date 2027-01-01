@@ -223,7 +223,9 @@ export default async function setup(): Promise<() => Promise<void>> {
   };
   const botApiToken = randomBytes(24).toString("hex");
   const telegramBotToken = randomBytes(24).toString("hex");
+  const telegramBotId = 9900001;
   const telegramBotUsername = "openscience_harness_bot";
+  let telegramWebhookUrl = "";
   const publicChannelId = "-1001234567890";
   const publicChannelJoinUrl = "https://t.me/openscience_test_channel";
   const staffChannelId = "-1009876543210";
@@ -373,6 +375,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             telegramMessageDate = Math.floor(Date.now() / 1000);
             telegramSequence = [];
             telegramInFlight = 0;
+            telegramWebhookUrl = "";
             try {
               unlinkSync(clockFile);
             } catch {}
@@ -429,6 +432,9 @@ export default async function setup(): Promise<() => Promise<void>> {
           if (typeof payload.mode === "string") {
             telegramResponseMode = payload.mode;
             if (payload.mode !== "sequence") telegramSequence = [];
+          }
+          if (typeof payload.webhookUrl === "string") {
+            telegramWebhookUrl = payload.webhookUrl;
           }
           if (typeof payload.retryAfter === "number") {
             telegramRetryAfter = payload.retryAfter;
@@ -777,6 +783,25 @@ export default async function setup(): Promise<() => Promise<void>> {
           send(200, { ok: true });
           return;
         }
+        if (url.pathname === `/bot${telegramBotToken}/getMe`) {
+          send(200, {
+            ok: true,
+            result: {
+              id: telegramBotId,
+              is_bot: true,
+              first_name: "Open Science",
+              username: telegramBotUsername,
+            },
+          });
+          return;
+        }
+        if (url.pathname.endsWith("/getWebhookInfo")) {
+          send(200, {
+            ok: true,
+            result: { url: telegramWebhookUrl, pending_update_count: 0 },
+          });
+          return;
+        }
         if (url.pathname.endsWith("/getChatMember")) {
           const body = request.method === "POST" ? await readRequestBody(request) : {};
           const userId = String(body.user_id ?? url.searchParams.get("user_id") ?? "");
@@ -896,6 +921,7 @@ export default async function setup(): Promise<() => Promise<void>> {
       dashboardUrl: dashboardBaseUrl,
       botApiToken,
       telegramBotToken,
+      telegramBotId,
       telegramBotUsername,
       telegramApiBaseUrl,
       secretKey,
