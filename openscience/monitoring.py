@@ -1,10 +1,16 @@
+from collections import Counter
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from django.conf import settings
 from django.db import connection
 
-from access.models import DeploymentHeartbeat
+from access.models import (
+    DeploymentHeartbeat,
+    OperationalSample,
+    UpdateInbox,
+)
 
 
 @dataclass(frozen=True)
@@ -14,6 +20,14 @@ class HealthCheck:
     status: str
     detail: str = ""
     action: str = ""
+
+
+@dataclass(frozen=True)
+class Metric:
+    name: str
+    value: object
+    unit: str
+    window: str
 
 
 @dataclass
@@ -45,7 +59,14 @@ class DeploymentHealthReport:
                 lines.append(f"  action: {check.action}")
         for alert in self.alerts:
             lines.append(f"ALERT {alert.name}: {alert.action}")
-        lines.append("Deployment health: " + ("healthy" if self.healthy else "unhealthy"))
+        for metric in self.metrics.values():
+            lines.append(
+                f"{metric.name}={metric.value} {metric.unit} "
+                f"({metric.window})"
+            )
+        lines.append(
+            "Deployment health: " + ("healthy" if self.healthy else "unhealthy")
+        )
         return lines
 
 
@@ -71,6 +92,15 @@ def record_heartbeat(component, *, at=None, detail=None):
         },
     )
     return heartbeat
+
+
+def record_checkout_latency(duration_ms, *, at=None):
+    instant = at or _clock_now()
+    return OperationalSample.objects.create(
+        kind="checkout_latency_ms",
+        value=float(duration_ms),
+        recorded_at=instant,
+    )
 
 
 def _default_database_check():
@@ -216,6 +246,159 @@ def _db_guarded(name, action, probe):
         )
 
 
+def collect_operational_metrics(
+    *,
+    now=None,
+    window_hours=None,
+    storage_days=None,
+    document_root=None,
+):
+    from orders.models import DeliveryAttempt, FileReference
+    from outbox.models import NotificationAttempt, OutboxWork
+
+    instant = now or _clock_now()
+    hours = (
+        int(window_hours)
+        if window_hours is not None
+        else int(getattr(settings, "DEPLOYMENT_METRICS_WINDOW_HOURS", 24))
+    )
+    days = (
+        int(storage_days)
+        if storage_days is not None
+        else int(getattr(settings, "DEPLOYMENT_STORAGE_GROWTH_DAYS", 7))
+    )
+    window_start = instant - timedelta(hours=hours)
+    window_label = f"last {hours} hours"
+
+    update_times = list(
+        UpdateInbox.objects.filter(
+            created_at__gte=window_start, created_at__lte=instant
+        ).values_list("created_at", flat=True)
+    )
+    buckets = Counter(int(value.timestamp() // 60) for value in update_times)
+    peak_updates = max(buckets.values()) if buckets else 0
+
+    latency_samples = list(
+        OperationalSample.objects.filter(
+            kind="checkout_latency_ms",
+            recorded_at__gte=window_start,
+            recorded_at__lte=instant,
+        ).values_list("value", flat=True)
+    )
+    checkout_latency = max(latency_samples) if latency_samples else 0.0
+
+    pending_statuses = ("pending", "waiting_for_membership", "uncertain")
+    oldest_created = (
+        OutboxWork.objects.filter(
+            completed_at__isnull=True,
+            status__in=pending_statuses,
+        )
+        .order_by("created_at")
+        .values_list("created_at", flat=True)
+        .first()
+    )
+    oldest_pending_age = (
+        max(0.0, (instant - oldest_created).total_seconds())
+        if oldest_created is not None
+        else 0.0
+    )
+
+    queued_references = set()
+    for work in OutboxWork.objects.filter(
+        completed_at__isnull=True,
+        status__in=pending_statuses,
+        work_type__in=("document_mirror", "file_release"),
+    ).only("payload"):
+        payload = work.payload if isinstance(work.payload, dict) else {}
+        reference = payload.get("document_reference") or payload.get("document")
+        if isinstance(reference, str) and reference:
+            queued_references.add(reference)
+    queued_file_bytes = 0
+    if queued_references:
+        queued_file_bytes = (
+            sum(
+                FileReference.objects.filter(
+                    reference__in=queued_references,
+                    size__isnull=False,
+                ).values_list("size", flat=True)
+            )
+            or 0
+        )
+
+    root = Path(
+        document_root
+        if document_root is not None
+        else settings.PRIVATE_DOCUMENT_ROOT
+    )
+    storage_start = instant - timedelta(days=days)
+    added_bytes = 0
+    if root.exists():
+        for path in root.rglob("*"):
+            try:
+                if not path.is_file():
+                    continue
+                stat = path.stat()
+            except OSError:
+                continue
+            modified = datetime.fromtimestamp(
+                stat.st_mtime, tz=timezone.utc
+            )
+            if storage_start <= modified <= instant:
+                added_bytes += stat.st_size
+    daily_storage_growth = added_bytes / days if days > 0 else 0.0
+
+    failed_notices = NotificationAttempt.objects.filter(
+        attempted_at__gte=window_start,
+        attempted_at__lte=instant,
+        outcome__in=("failed", "uncertain"),
+    ).count()
+    failed_deliveries = DeliveryAttempt.objects.filter(
+        created_at__gte=window_start,
+        created_at__lte=instant,
+        status__in=("failed", "uncertain"),
+    ).count()
+    failed_sends = failed_notices + failed_deliveries
+
+    return {
+        "peak_update_rate": Metric(
+            "peak_update_rate",
+            peak_updates,
+            "updates/min",
+            f"{window_label} (1-minute buckets)",
+        ),
+        "checkout_response_latency": Metric(
+            "checkout_response_latency",
+            float(checkout_latency),
+            "ms",
+            f"{window_label} (maximum)",
+        ),
+        "oldest_pending_job_age": Metric(
+            "oldest_pending_job_age",
+            float(oldest_pending_age),
+            "seconds",
+            "current instant (oldest uncompleted job)",
+        ),
+        "queued_file_bytes": Metric(
+            "queued_file_bytes",
+            int(queued_file_bytes),
+            "bytes",
+            "current instant (distinct queued documents)",
+        ),
+        "daily_storage_growth": Metric(
+            "daily_storage_growth",
+            float(daily_storage_growth),
+            "bytes/day",
+            f"last {days} days (average per UTC day)",
+        ),
+        "failed_sends": Metric(
+            "failed_sends",
+            failed_sends,
+            "sends",
+            f"{window_label} (failed or uncertain attempts)",
+        ),
+    }
+
+
 def run_deployment_checks(
     *,
     now=None,
@@ -223,6 +406,7 @@ def run_deployment_checks(
     database=None,
     capacity_probe=None,
     env=None,
+    document_root=None,
 ):
     instant = now or _clock_now()
     interval = _interval(interval_seconds)
@@ -244,7 +428,15 @@ def run_deployment_checks(
             lambda: _check_worker(instant, interval),
         ),
     ]
-    return DeploymentHealthReport(checked_at=instant, checks=checks)
+    try:
+        metrics = collect_operational_metrics(
+            now=instant, document_root=document_root
+        )
+    except Exception:
+        metrics = {}
+    return DeploymentHealthReport(
+        checked_at=instant, checks=checks, metrics=metrics
+    )
 
 
 @dataclass(frozen=True)
@@ -494,6 +686,190 @@ def _run_dependency_failures_drill(base):
         _restore_heartbeats(components, saved)
 
 
+def _run_operational_metrics_drill():
+    import os
+    import tempfile
+    import uuid
+
+    from access.models import Customer
+    from orders.models import DeliveryAttempt, FileReference, Order
+    from outbox.models import NotificationAttempt, OutboxWork
+
+    base = datetime(2030, 1, 5, 12, 0, tzinfo=timezone.utc)
+    tag = uuid.uuid4().hex
+    customer = None
+    order = None
+    work = None
+    samples = []
+    old_root = settings.PRIVATE_DOCUMENT_ROOT
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "private-documents"
+        root.mkdir()
+        settings.PRIVATE_DOCUMENT_ROOT = root
+        try:
+            record_heartbeat("poller", at=base, detail={"empty_poll": True})
+            record_heartbeat(
+                "dispatcher", at=base, detail={"dispatched": 0}
+            )
+            customer = Customer.objects.create(telegram_id=9990404001)
+            for index, created_at in enumerate(
+                (
+                    base - timedelta(minutes=10) + timedelta(seconds=10),
+                    base - timedelta(minutes=10) + timedelta(seconds=20),
+                    base - timedelta(minutes=10) + timedelta(seconds=30),
+                    base - timedelta(minutes=5),
+                    base - timedelta(hours=25),
+                )
+            ):
+                row = UpdateInbox.objects.create(
+                    update_id=999000000 + index,
+                    customer=customer,
+                    sender_id=customer.telegram_id,
+                    payload={"kind": "message"},
+                )
+                UpdateInbox.objects.filter(pk=row.pk).update(
+                    created_at=created_at
+                )
+            samples = [
+                record_checkout_latency(120.5, at=base - timedelta(hours=2)),
+                record_checkout_latency(480.0, at=base - timedelta(minutes=5)),
+                record_checkout_latency(999.0, at=base - timedelta(hours=25)),
+            ]
+            order = Order.objects.create(
+                customer=customer,
+                reference=f"drill-metrics-order-{tag}",
+                title="drill metrics",
+            )
+            first = FileReference.objects.create(
+                order=order,
+                reference=f"drill-metrics-doc-{tag}-1",
+                purpose="proposal",
+                size=1000,
+            )
+            second = FileReference.objects.create(
+                order=order,
+                reference=f"drill-metrics-doc-{tag}-2",
+                purpose="archive",
+                size=2500,
+            )
+            FileReference.objects.create(
+                order=order,
+                reference=f"drill-metrics-doc-{tag}-3",
+                purpose="archive",
+                size=9999,
+            )
+            work = OutboxWork.objects.create(
+                work_type="document_mirror",
+                status="pending",
+                effect_key=f"drill-metrics-work-{tag}-1",
+                target_version=1,
+                payload={"document_reference": first.reference},
+                next_retry_at=base,
+            )
+            OutboxWork.objects.filter(pk=work.pk).update(
+                created_at=base - timedelta(minutes=45)
+            )
+            release = OutboxWork.objects.create(
+                work_type="file_release",
+                status="pending",
+                effect_key=f"drill-metrics-work-{tag}-2",
+                target_version=1,
+                payload={"document_reference": second.reference},
+                next_retry_at=base,
+            )
+            OutboxWork.objects.filter(pk=release.pk).update(
+                created_at=base - timedelta(minutes=10)
+            )
+            completed = OutboxWork.objects.create(
+                work_type="file_release",
+                status="completed",
+                effect_key=f"drill-metrics-work-{tag}-3",
+                target_version=1,
+                payload={"document_reference": f"drill-metrics-doc-{tag}-3"},
+                completed_at=base - timedelta(minutes=1),
+                next_retry_at=base - timedelta(minutes=1),
+            )
+            OutboxWork.objects.filter(pk=completed.pk).update(
+                created_at=base - timedelta(minutes=20)
+            )
+            NotificationAttempt.objects.create(
+                work=work,
+                customer=customer,
+                recipient_telegram_id=customer.telegram_id,
+                attempted_at=base - timedelta(hours=1),
+                outcome="failed",
+                failure_reason="telegram_failure",
+            )
+            NotificationAttempt.objects.create(
+                work=work,
+                customer=customer,
+                recipient_telegram_id=customer.telegram_id,
+                attempted_at=base - timedelta(hours=2),
+                outcome="succeeded",
+            )
+            NotificationAttempt.objects.create(
+                work=work,
+                customer=customer,
+                recipient_telegram_id=customer.telegram_id,
+                attempted_at=base - timedelta(hours=25),
+                outcome="failed",
+            )
+            DeliveryAttempt.objects.create(
+                order=order,
+                file_reference=first,
+                work=work,
+                kind="initial",
+                version=1,
+                recipient_telegram_id=customer.telegram_id,
+                status="failed",
+                failure_reason="telegram_failure",
+            )
+            DeliveryAttempt.objects.filter(
+                order=order, file_reference=first
+            ).update(created_at=base - timedelta(hours=3))
+            for name, size, age_days in (
+                ("first.pdf", 300, 1),
+                ("second.docx", 400, 3),
+                ("outside-window.pdf", 500, 8),
+            ):
+                path = root / name
+                path.write_bytes(b"x" * size)
+                timestamp = (base - timedelta(days=age_days)).timestamp()
+                os.utime(path, (timestamp, timestamp))
+            metrics = collect_operational_metrics(now=base)
+            expected_values = {
+                "peak_update_rate": 3,
+                "checkout_response_latency": 480.0,
+                "oldest_pending_job_age": 2700.0,
+                "queued_file_bytes": 3500,
+                "daily_storage_growth": 100.0,
+                "failed_sends": 2,
+            }
+            evidence = {}
+            passed = True
+            for name, expected in expected_values.items():
+                metric = metrics[name]
+                passed = passed and metric.value == expected
+                evidence[name] = f"{metric.value} {metric.unit}"
+                evidence[f"{name}_window"] = metric.window
+            return DrillCheck("operational_metrics", passed, evidence)
+        finally:
+            settings.PRIVATE_DOCUMENT_ROOT = old_root
+            if customer is not None:
+                NotificationAttempt.objects.filter(customer=customer).delete()
+                UpdateInbox.objects.filter(customer=customer).delete()
+                OutboxWork.objects.filter(
+                    effect_key__startswith=f"drill-metrics-work-{tag}"
+                ).delete()
+                if order is not None:
+                    DeliveryAttempt.objects.filter(order=order).delete()
+                    FileReference.objects.filter(order=order).delete()
+                    order.delete()
+                customer.delete()
+            for sample in samples:
+                OperationalSample.objects.filter(pk=sample.pk).delete()
+
+
 def run_failure_drill(*, scenarios=None, now=None):
     base = now or _clock_now()
     selected = list(scenarios) if scenarios else ["poller_progress"]
@@ -503,6 +879,8 @@ def run_failure_drill(*, scenarios=None, now=None):
             report.checks.append(_run_poller_progress_drill(base))
         elif name == "dependency_failures":
             report.checks.append(_run_dependency_failures_drill(base))
+        elif name == "operational_metrics":
+            report.checks.append(_run_operational_metrics_drill())
         else:
             report.checks.append(
                 DrillCheck(
