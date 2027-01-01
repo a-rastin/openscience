@@ -471,3 +471,4 @@
 | \spec12-ticket05-test06\ | Load scenarios refuse production resources, write redacted evidence and deployment guides document limits, scenarios, worker scaling and one poller |
 | `spec12-ticket06-test01` | Interrupted upload preserves the cutoff and age of the last usable recovery point |
 | `spec12-ticket06-test02` | A missed run warns before 24 hours and only successful verification clears the warning |
+| `spec12-ticket06-test03` | Coordinated capture rejects a changed file and the verified encrypted set agrees with PostgreSQL |

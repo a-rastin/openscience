@@ -65,3 +65,43 @@ with zipfile.ZipFile(path, "w") as archive:
 `, path, dump, cutoff, String(options.invalidChecksum ?? false)]));
   return fixture.encrypt(path);
 }
+
+export function deploymentEnvironment(documentRoot: string) {
+  const state = readHarnessState();
+  return {
+    ...process.env,
+    DJANGO_SETTINGS_MODULE: "openscience.settings",
+    OPENSCIENCE_ENV: "test",
+    SECRET_KEY: state.secretKey,
+    BOT_API_TOKEN: state.botApiToken,
+    TELEGRAM_BOT_TOKEN: state.telegramBotToken,
+    TELEGRAM_BOT_USERNAME: state.telegramBotUsername,
+    PRIVATE_DOCUMENT_ROOT: documentRoot,
+    DB_NAME: state.database.name,
+    DB_USER: state.database.user,
+    DB_PASSWORD: state.database.password,
+    DB_HOST: state.database.host,
+    DB_PORT: String(state.database.port),
+    PGPASSWORD: state.database.password,
+  };
+}
+
+export function offHostClient(fixture: ReturnType<typeof recoveryFixture>) {
+  const bin = join(fixture.directory, "bin");
+  const client = join(fixture.directory, "client");
+  mkdirSync(bin, { mode: 0o700 });
+  mkdirSync(client, { mode: 0o700 });
+  succeeded(command("gpg", ["--homedir", fixture.home, "--batch", "--output", join(client, "recipient.gpg"),
+    "--export", "backup-test@example.invalid"]));
+  writeFileSync(join(client, "ssh_config"), "# Test SSH adapter\n");
+  writeFileSync(join(bin, "ssh"), `#!/bin/bash
+set -euo pipefail
+tee "$TEST_RECOVERY_WIRE" | .venv/bin/python deploy/backup.py --store "$TEST_RECOVERY_STORE" --keyring "$TEST_RECOVERY_KEYRING" "\${@: -1}"
+`, { mode: 0o700 });
+  return { bin, client, env: {
+    PATH: `${bin}:${process.env.PATH}`,
+    TEST_RECOVERY_STORE: fixture.store,
+    TEST_RECOVERY_KEYRING: fixture.home,
+    TEST_RECOVERY_WIRE: join(fixture.directory, "wire.gpg"),
+  } };
+}
