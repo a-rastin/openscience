@@ -292,3 +292,103 @@ kiri exec "$RECOVERY_DATABASE" psql -X -U restore -d restore \
 Keep the database, documents and recovery evidence isolated for the payment
 reconciliation procedure. Carry the selected cutoff forward and keep ordinary
 traffic and outbound work paused.
+
+### Reconcile Telegram Stars before reopening traffic
+
+Keep the old deployment stopped, including its poller, dispatcher, workers and
+dashboard. Keep the recovered PostgreSQL container on its private socket, with
+no published ports. Review the restore report before proceeding. Correct Quote
+or Wallet discrepancies and verify authorized deletions. Keep documents with
+unresolved gaps unavailable.
+
+Use the cutoff and socket volume from the recovery workspace. Use the trusted
+application image for the restored schema with the recovery commands installed.
+Export `TELEGRAM_BOT_TOKEN` privately and set `TELEGRAM_BOT_USERNAME` to the
+production bot recorded in the recovered configuration. Give network access
+only to the one-off application container. It queries the bot identity and
+Stars history without starting a poller or sending Telegram messages or
+refunds. PostgreSQL keeps its read-only default. The command grants write
+access to its own reconciliation transaction. [Telegram Stars transaction history](https://core.telegram.org/bots/api#getstartransactions)
+
+```sh
+umask 077
+kiri run --rm --pull=never --no-healthcheck \
+  --mount "type=volume,source=$RECOVERY_SOCKET_VOLUME,target=/var/run/postgresql" \
+  --env OPENSCIENCE_ENV=restore --env SECRET_KEY=isolated-recovery \
+  --env TELEGRAM_BOT_TOKEN --env TELEGRAM_BOT_USERNAME \
+  --env TELEGRAM_API_BASE_URL=https://api.telegram.org \
+  --env DB_NAME=restore --env DB_USER=restore --env DB_PASSWORD= \
+  --env DB_HOST=/var/run/postgresql --env DB_PORT=5432 \
+  --entrypoint /app/.venv/bin/python "$RECOVERY_IMAGE" \
+  /app/manage.py reconcile_recovery --actor "$RECOVERY_MANAGER" \
+  --cutoff "$RECOVERY_CUTOFF" > "$RESTORE_WORKSPACE/payment-recovery.json"
+```
+
+A successful report has `history_complete: true`. If the command reports
+unresolved history, keep traffic paused and rerun after correcting the read
+failure or the bot credentials. The audit action ID identifies the failed
+review. Review quarantined payment cases and held refund portions through their
+internal IDs in the report. Keep the affected Customers' payments held while a
+Manager verifies the evidence and corrects the restored records. Rerun
+reconciliation after obtaining new evidence. A confirmed refund updates the
+existing external portion. An inconclusive refund stays out of automatic retry.
+Use Telegram's history and the original obligation and receipt to verify
+external effects before deciding whether to retry.
+
+### Rebuild work and resume one poller
+
+On the recovery deployment, use a new Compose project name and fresh database,
+document and broker storage. Keep the dashboard and poller stopped. Prepare the
+compatible application image and deployment configuration before promotion.
+Start only PostgreSQL and Valkey and confirm that the configured Valkey database
+is empty. Do not import queue state from the old deployment.
+
+```sh
+kiri compose --env-file "$RECOVERY_DEPLOY_ENV" up -d --wait postgres valkey
+kiri compose --env-file "$RECOVERY_DEPLOY_ENV" exec -T valkey \
+  valkey-cli -n "$RECOVERY_VALKEY_DB" DBSIZE
+```
+
+Copy the reconciled database and verified private documents into the fresh
+deployment. These commands assume Bash and the database user configured in the
+new PostgreSQL container.
+
+```sh
+set -o pipefail
+kiri exec "$RECOVERY_DATABASE" pg_dump -Fc -U restore -d restore |
+  kiri compose --env-file "$RECOVERY_DEPLOY_ENV" exec -T postgres sh -ec \
+    'pg_restore --exit-on-error --single-transaction --no-owner --no-privileges -U "$POSTGRES_USER" -d "$POSTGRES_DB"'
+tar -C "$RESTORE_WORKSPACE/documents" -cf - . |
+  kiri compose --env-file "$RECOVERY_DEPLOY_ENV" run --rm -T --no-deps \
+    --entrypoint tar django -xf - -C /var/lib/openscience/private-documents
+kiri compose --env-file "$RECOVERY_DEPLOY_ENV" run --rm -T --no-deps django \
+  python manage.py replay_recovery --actor "$RECOVERY_MANAGER" --cutoff "$RECOVERY_CUTOFF"
+```
+
+The replay command requires the latest Stars review for that recovery point to
+be complete. It processes pending updates in order and leases due Outbox work
+into the new broker. Review `inbox_retry` and `inbox_remaining`. Rerun by the
+same cutoff for further batches or after a temporary failure. Workers recheck
+current records and access before acting. Held refunds remain excluded and
+expired leases become eligible through ordinary dispatch.
+
+Start the backend, dispatcher and workers. Once they are healthy, confirm the
+previous deployment still has no poller for this bot. Start one poller and then
+reopen the dashboard.
+
+```sh
+kiri compose --env-file "$RECOVERY_DEPLOY_ENV" up -d --wait django dispatcher worker
+kiri compose --env-file "$RECOVERY_DEPLOY_ENV" up -d --no-deps --scale poller=1 poller
+kiri compose --env-file "$RECOVERY_DEPLOY_ENV" ps --status running --services poller
+kiri compose --env-file "$RECOVERY_DEPLOY_ENV" up -d --wait caddy
+kiri compose --env-file "$RECOVERY_DEPLOY_ENV" exec django python manage.py deployment_health
+```
+
+Expect one running poller. Check poller progress, retry age, exhausted work and
+the held cases in the Manager dashboard. Verify an unaffected Order progresses
+and that a replayed update and work item leave the receipt, refund and Referral
+Reward counts unchanged. Record the recovery cutoff, elapsed time, measurable
+data loss and remaining exceptions in the drill evidence. If an unexpected
+financial effect or invalid recovery state appears, pause traffic and outbound
+work, retain the audit and database evidence, and investigate before attempting
+another cutover.
