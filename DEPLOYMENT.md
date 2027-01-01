@@ -37,6 +37,44 @@ Use separate secrets and resources for test and production:
 - `BOT_API_TOKEN` is the bot-to-DRF credential and must differ from `TELEGRAM_BOT_TOKEN`.
 - `TELEGRAM_BOT_TOKEN` is supplied only to the poller, the Django membership adapter and the worker Telegram adapter. Caddy, PostgreSQL, Valkey and the dispatcher receive no Telegram token. The dispatcher also receives no bot-to-DRF credential.
 - The poller receives no `DB_*` variables and no private document mount; it talks only to Telegram and Django over the private network.
+- `SUPPORT_TELEGRAM_CONTACT` and `SUPPORT_EMAIL` reach the poller for `/paysupport` and Django for preflight verification; they must match the Dashboard Configuration support contacts.
+- `PRIVATE_CHANNEL_ACCESS_REVIEW` records the staff review that private channel access is limited to the bot and authorized staff. Fill it before launch readiness can pass.
+
+## First launch procedure
+
+1. Copy the environment file and replace its placeholders. Set distinct non-empty `PUBLIC_CHANNEL_ID` and `PRIVATE_CHANNEL_ID` values, Telegram and bot-to-DRF credentials, and matching support contacts.
+2. Add the bot as an administrator of the public channel. Add the bot to the private channel with posting access and limit private channel access to the bot and authorized staff. Have staff review that access and record the review in `PRIVATE_CHANNEL_ACCESS_REVIEW`.
+3. Start the stack with the documented Compose commands.
+4. Create a named Manager and provision MFA for that Manager:
+
+   ```sh
+   docker compose --env-file deploy/test.env exec django python manage.py createsuperuser --username <manager>
+   docker compose --env-file deploy/test.env exec django python manage.py manager_mfa --username <manager>
+   ```
+
+   Confirm that the named Manager can sign in with the second factor. Preflight will withhold launch readiness until an active named Manager with a usable password and MFA factor exists.
+5. Sign in to the dashboard and configure the shop terms, Telegram contact and email address. Keep `SUPPORT_TELEGRAM_CONTACT` and `SUPPORT_EMAIL` aligned with those values so `/paysupport` and the bot support view show the same contacts.
+6. Initialize the catalog once:
+
+   ```sh
+   docker compose --env-file deploy/test.env exec django python manage.py seed_catalog
+   ```
+
+   Verify all six offerings exist with the agreed rates and that the initial master’s thesis proposal (کارشناسی ارشد) Base Price is 700 Stars. Re-running catalog initialization preserves edits and creates no duplicate catalog rows.
+7. Run the repeatable preflight check:
+
+   ```sh
+   docker compose --env-file deploy/test.env exec django python manage.py preflight
+   ```
+
+   Preflight verifies database reachability, non-empty distinct credentials and channel IDs, bot administrator status in the public channel, a successful test document copy in the private channel, the recorded staff review, terms and support contacts, `/paysupport` payment help, named Manager MFA sign-in, catalog initialization and one active receiver. Each failed check prints a corrective action, launch readiness is withheld until every check passes, and the command exits non-zero on failure. Output omits credentials and private content.
+
+## Change a price and redeploy
+
+1. Change a rate through the dashboard, for example set the master’s thesis proposal Base Price from 700 to 710 Stars, and confirm the Manager audit entry.
+2. Run `manage.py preflight` and confirm it still passes.
+3. Redeploy with `docker compose --env-file deploy/test.env up -d --build` (or `--force-recreate`) without deleting volumes. Keep exactly one poller and replace it without overlap so there is one active receiver. Do not configure a Telegram webhook.
+4. Run `manage.py preflight` again. Verify 710 Stars in the dashboard and in a fresh Price Offer, no duplicate catalog rows (all six offerings and the agreed rates remain single rows), and one active receiver.
 
 ## Start the stack
 
@@ -96,4 +134,5 @@ To stop the stack, run `docker compose --env-file deploy/test.env down` without 
 - The poller has no database credentials and no document mount.
 - An invalid DRF credential is rejected.
 - Test and production environment files use distinct tokens, channels, databases, queues and storage names.
+- `python manage.py preflight` reports `Launch readiness: ready` with no failed checks before enabling production traffic.
 - A database record and private file keep their values and checksum across container recreation.
