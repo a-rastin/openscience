@@ -388,3 +388,4 @@
 | `spec11-ticket02-test02` | Price edits, Order decisions and recovery actions are traced by correlation key and identical retries commit once |
 | `spec11-ticket02-test03` | Audit details, error logs and private channel captions redact sensitive input while preserving safe identifiers |
 | `spec11-ticket02-test04` | Direct, bulk and forged edits to audit and financial history or lifecycle flags are blocked while authorized actions still work |
+| `spec11-ticket03-test01` | Two Managers editing the same Customer version preserve the winning edit, show the latest version and allow reviewed resubmission |
