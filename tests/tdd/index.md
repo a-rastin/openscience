@@ -436,3 +436,4 @@
 | `spec11-ticket12-test04` | Reopened earlier cutoffs keep original totals after refund and later spending while the credit report stays read-only |
 | `spec11-ticket12-test05` | Outstanding credit includes opening balance and linked Discount Code, Referral Reward and Manager adjustment grants |
 | `spec11-bug01-test01` | Manual retry after a recorded successful outcome is rejected while normal completion recovers without another send |
+| `spec11-bug02-test01` | Editing a pending notification policy supersedes old scheduled work and delivers only to the current recipient |
