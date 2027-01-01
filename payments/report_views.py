@@ -1,4 +1,4 @@
-from datetime import timedelta, timezone
+from datetime import datetime, time, timedelta, timezone
 
 from django import forms
 from django.contrib import admin
@@ -22,6 +22,24 @@ class TehranDateRangeForm(forms.Form):
     start = TehranDateField(label="Start date (Solar Hijri)", max_length=10)
     end = TehranDateField(label="End date (Solar Hijri)", max_length=10)
 
+    def clean(self):
+        cleaned = super().clean()
+        start = cleaned.get("start")
+        end = cleaned.get("end")
+        if start is None or end is None:
+            return cleaned
+        if start > end:
+            self.add_error("end", "End date must be on or after the start date.")
+            return cleaned
+        try:
+            next_day = end.astimezone(TEHRAN_TZ).date() + timedelta(days=1)
+            cleaned["stop"] = datetime.combine(
+                next_day, time.min, tzinfo=TEHRAN_TZ
+            ).astimezone(timezone.utc)
+        except OverflowError:
+            self.add_error("end", "Enter a valid Solar Hijri date.")
+        return cleaned
+
 
 @require_safe
 def external_stars_report(request):
@@ -31,10 +49,14 @@ def external_stars_report(request):
         "title": "External Stars receipts",
         "form": form,
     }
+    status = 200
     if form.is_valid():
-        start = form.cleaned_data["start"]
-        end = form.cleaned_data["end"].astimezone(TEHRAN_TZ)
-        stop = (end + timedelta(days=1)).astimezone(timezone.utc)
-        context["net_stars"] = gross_external_stars(start, stop)
+        context["net_stars"] = gross_external_stars(
+            form.cleaned_data["start"], form.cleaned_data["stop"]
+        )
+    elif form.is_bound:
+        status = 400
     request.current_app = admin.site.name
-    return TemplateResponse(request, "admin/payments/external_stars.html", context)
+    return TemplateResponse(
+        request, "admin/payments/external_stars.html", context, status=status
+    )
