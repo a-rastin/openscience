@@ -351,3 +351,4 @@
 | `spec10-ticket01-test02` | Revision accepts a validated Word document and rejects empty disguised oversized and foreign-Order submissions without side effects |
 | `spec10-ticket01-test03` | Revision denies foreign Customers lapsed or uncertain membership and Orders without a confirmed original send |
 | `spec10-ticket01-test04` | Revision adds one Solar Hijri month at the Tehran wall time and keeps redelivery from moving the cutoff |
+| `spec10-ticket01-test05` | Revision charges the offering fee for late or previously claimed requests while leaving Orders and Quotes intact |
