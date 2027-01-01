@@ -155,16 +155,20 @@ def _error_button(result: dict) -> dict | None:
     return {"text": label, "action": callback}
 
 
-def _support_message() -> str:
+def support_message(telegram_contact: str = "", email: str = "") -> str:
     contacts = [
         value.strip()
-        for value in (
-            os.environ.get("SUPPORT_TELEGRAM_CONTACT", ""),
-            os.environ.get("SUPPORT_EMAIL", ""),
-        )
+        for value in (telegram_contact, email)
         if value.strip()
     ]
     return "پشتیبانی پرداخت:\n" + "\n".join(contacts)
+
+
+def _support_message() -> str:
+    return support_message(
+        os.environ.get("SUPPORT_TELEGRAM_CONTACT", ""),
+        os.environ.get("SUPPORT_EMAIL", ""),
+    )
 
 
 def _render(

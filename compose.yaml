@@ -59,6 +59,9 @@ services:
       CELERY_BROKER_URL: redis://valkey:6379/${VALKEY_DB:-0}
       PRIVATE_DOCUMENT_ROOT: /var/lib/openscience/private-documents
       PRIVATE_DOCUMENT_QUARANTINE_ROOT: /var/lib/openscience/private-documents/quarantine
+      SUPPORT_TELEGRAM_CONTACT: ${SUPPORT_TELEGRAM_CONTACT:-}
+      SUPPORT_EMAIL: ${SUPPORT_EMAIL:-}
+      PRIVATE_CHANNEL_ACCESS_REVIEW: ${PRIVATE_CHANNEL_ACCESS_REVIEW:-}
     volumes:
       - type: volume
         source: private_documents
