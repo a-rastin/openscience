@@ -46,6 +46,13 @@ REVISION_FEES = {
     "paper": 350,
 }
 REVISION_PROMPT_MESSAGE = "متن اصلاحیه یا فایل Word خود را ارسال کنید"
+REVISION_PREVIEW_LIMIT = 120
+
+
+def revision_text_preview(text, limit=REVISION_PREVIEW_LIMIT):
+    if len(text) <= limit:
+        return text
+    return f"{text[:limit]}…"
 
 
 class RevisionError(Exception):
@@ -524,6 +531,44 @@ def revision_latest_view(revision, order):
     view["request_text"] = revision.request_text
     view["document_reference"] = revision.document_reference
     return view
+
+
+def revision_content_view(customer, revision_reference):
+    revision = (
+        Revision.objects.select_related("order")
+        .filter(order__customer=customer, reference=revision_reference)
+        .first()
+    )
+    if revision is None:
+        raise RevisionNotFound()
+    lines = [
+        "درخواست کامل اصلاحیه",
+        f"کد سفارش: {revision.order.reference}",
+        f"کد اصلاحیه: {revision.reference}",
+        f"نسخه: {revision.version}",
+    ]
+    if revision.request_text:
+        lines.append(f"متن درخواست:\n{revision.request_text}")
+    elif revision.document_reference:
+        lines.append("درخواست: فایل Word")
+    return {
+        "view": "revision_content",
+        "message": "\n".join(lines),
+        "order": {"reference": revision.order.reference},
+        "revision": {
+            "reference": revision.reference,
+            "version": revision.version,
+            "status": revision.status,
+            "request_text": revision.request_text,
+            "document_reference": revision.document_reference,
+        },
+        "buttons": [
+            {
+                "text": "بازگشت به سفارش",
+                "action": f"order:{revision.order.reference}",
+            }
+        ],
+    }
 
 
 def _revision_amended_result(revision, order, submitted_at):

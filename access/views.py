@@ -180,7 +180,10 @@ def _order_history_response(customer, cursor):
                 f"\nکد اصلاحیه: {open_revision.reference}"
             )
             if open_revision.request_text:
-                entry += f"\nدرخواست: {open_revision.request_text}"
+                entry += (
+                    "\nدرخواست: "
+                    f"{revisions.revision_text_preview(open_revision.request_text)}"
+                )
             elif open_revision.document_reference:
                 entry += "\nدرخواست: فایل Word"
             if open_revision.status == "confirmed":
@@ -213,6 +216,13 @@ def _order_history_response(customer, cursor):
                 "action": f"order:{order.reference}",
             }
         )
+        if open_revision is not None and open_revision.request_text:
+            buttons.append(
+                {
+                    "text": "مشاهده متن کامل درخواست",
+                    "action": f"revision:view:{open_revision.reference}",
+                }
+            )
         if open_revision is not None and open_revision.status in {
             "awaiting_fee",
             "awaiting_confirmation",
@@ -775,9 +785,17 @@ def _revision_callback(customer, action, referenced, data):
             "submit",
         }:
             order_reference = remainder
+        elif mode == "view":
+            pass
         else:
             mode = "start"
             order_reference = referenced
+    if mode == "view":
+        if not remainder:
+            raise OrderNotFound()
+        return _revision_response(
+            lambda: revisions.revision_content_view(customer, remainder)
+        )
     if mode == "amend":
         content = _revision_content_from(data)
         retry_key = _require_retry_key(data)

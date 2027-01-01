@@ -198,6 +198,7 @@ def order_detail(customer, reference):
         else:
             lines.append("بازپرداخت: در انتظار")
     from revisions.models import OPEN_REVISION_STATUSES, Revision
+    from revisions.services import revision_text_preview
 
     open_revision = (
         Revision.objects.filter(order=order, status__in=OPEN_REVISION_STATUSES)
@@ -216,7 +217,9 @@ def order_detail(customer, reference):
             f"کد اصلاحیه: {open_revision.reference}"
         )
         if open_revision.request_text:
-            lines.append(f"درخواست: {open_revision.request_text}")
+            lines.append(
+                f"درخواست: {revision_text_preview(open_revision.request_text)}"
+            )
         elif open_revision.document_reference:
             lines.append("درخواست: فایل Word")
     detail = {
@@ -265,6 +268,13 @@ def order_detail(customer, reference):
                 }
             )
     if open_revision is not None:
+        if open_revision.request_text:
+            buttons.append(
+                {
+                    "text": "مشاهده متن کامل درخواست",
+                    "action": f"revision:view:{open_revision.reference}",
+                }
+            )
         if open_revision.status in {
             "awaiting_fee",
             "awaiting_confirmation",
