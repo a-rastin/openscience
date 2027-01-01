@@ -14,7 +14,7 @@ const candidateRelease = "test-candidate";
 const updateId = 92121001;
 const owner = 92121002;
 
-export async function releaseFixture({ breakOrderLookup = false } = {}) {
+export async function releaseFixture({ breakOrderLookup = false, incompatibleSchema = false } = {}) {
   const recovery = recoveryFixture();
   const { directory, home, store } = recovery;
   const project = `openscience-test-release-${randomBytes(5).toString("hex")}`;
@@ -25,7 +25,7 @@ export async function releaseFixture({ breakOrderLookup = false } = {}) {
   const archive = join(directory, "release.zip.gpg");
   const relay = `${project}-telegram`;
   const telegramSocket = join(directory, "telegram.sock");
-  const { telegramBotToken, telegramApiBaseUrl } = readHarnessState();
+  const { telegramBotToken, telegramApiBaseUrl, telegramBotUsername } = readHarnessState();
   const processEnv = { PATH: process.env.PATH };
   let holdNext = false;
   let active = 0;
@@ -129,15 +129,32 @@ asyncio.run(run())
     writeFileSync(join(directory, "celery"), '#!/bin/sh\nexec python -m celery "$@"\n', { mode: 0o755 });
     build(prior, oldRelease, `FROM ${base}\nCOPY receiver.py /app/bot/main.py\nCOPY celery /usr/local/bin/celery\n`);
     const migration = "0005_release_rehearsal";
+    const operations = [
+      `migrations.RunSQL("CREATE TABLE release_rehearsal (id integer PRIMARY KEY)",
+                                     "DROP TABLE release_rehearsal")`,
+    ];
+    if (incompatibleSchema) {
+      operations.push(
+        `migrations.RunSQL("ALTER TABLE catalog_rate RENAME COLUMN base_price TO base_price_v2",
+                        "ALTER TABLE catalog_rate RENAME COLUMN base_price_v2 TO base_price")`,
+      );
+    }
     writeFileSync(join(directory, `${migration}.py`), `
 from django.db import migrations
 
 class Migration(migrations.Migration):
     dependencies = [("catalog", "0004_rate_rush_total_within_stars_limit")]
-    operations = [migrations.RunSQL("CREATE TABLE release_rehearsal (id integer PRIMARY KEY)",
-                                     "DROP TABLE release_rehearsal")]
+    operations = [${operations.join(", ")}]
 `);
     const candidateFiles = [`COPY ${migration}.py /app/catalog/migrations/`];
+    if (incompatibleSchema) {
+      const models = readFileSync("catalog/models.py", "utf8").replace(
+        "    base_price = models.PositiveIntegerField()",
+        '    base_price = models.PositiveIntegerField(db_column="base_price_v2")',
+      );
+      writeFileSync(join(directory, "catalog_models.py"), models);
+      candidateFiles.push("COPY catalog_models.py /app/catalog/models.py");
+    }
     if (breakOrderLookup) {
       writeFileSync(join(directory, "broken_views.py"),
         readFileSync("access/views.py", "utf8") + "\norder_detail = lambda *_args: None\n");
@@ -149,7 +166,7 @@ class Migration(migrations.Migration):
     const configure = (endpoint: string) => {
       const values: Record<string, string> = {
         COMPOSE_PROJECT_NAME: project, DEPLOYMENT_VERSION: oldRelease, TELEGRAM_BOT_TOKEN: telegramBotToken,
-        TELEGRAM_API_BASE_URL: endpoint,
+        TELEGRAM_API_BASE_URL: endpoint, TELEGRAM_BOT_USERNAME: telegramBotUsername,
       };
       writeFileSync(envFile, example.replace(/^(\w+)=.*$/gm, (line, name) =>
         name in values ? `${name}=${values[name]}` : line), { mode: 0o600 });
@@ -328,8 +345,74 @@ with transaction.atomic():
 `);
     }
 
+    function appImages() {
+      const ids = services.flatMap((service) => running(service));
+      if (ids.length === 0) return [];
+      return JSON.parse(String(succeeded(command("kiri", ["inspect", ...ids]))))
+        .map((container: { Image: string }) => container.Image);
+    }
+
+    function restoreAndResume(cutoff: string) {
+      if (services.some((service) => running(service))) {
+        throw new Error("application services must be paused before restore");
+      }
+      const work = join(directory, "restore-work");
+      mkdirSync(work);
+      writeFileSync(join(work, "archive.zip"), succeeded(command("gpg",
+        ["--homedir", home, "--batch", "--no-tty", "--decrypt", archive])));
+      succeeded(command(".venv/bin/python", ["-c", `
+import shutil, sys, zipfile
+from pathlib import Path
+source, target = Path(sys.argv[1]), Path(sys.argv[2])
+with zipfile.ZipFile(source) as archive:
+    for name in archive.namelist():
+        if name == "database.dump" or name.startswith("documents/"):
+            path = target / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with archive.open(name) as stream, path.open("wb") as output:
+                shutil.copyfileobj(stream, output)
+`, join(work, "archive.zip"), work]));
+      mkdirSync(join(work, "documents"), { recursive: true });
+      succeeded(compose("exec", "-T", "postgres", "sh", "-ec",
+        'PGPASSWORD="$POSTGRES_PASSWORD" psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" '
+        + '-c "DROP SCHEMA public CASCADE; CREATE SCHEMA public;"'));
+      succeeded(command("kiri", [...args, "exec", "-T", "postgres", "sh", "-ec",
+        'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore --exit-on-error --no-owner --no-privileges '
+        + '-U "$POSTGRES_USER" -d "$POSTGRES_DB"'],
+      { input: readFileSync(join(work, "database.dump")), env: processEnv, timeout: 60_000 }));
+      succeeded(command("kiri", [...args, "run", "--rm", "--no-deps", "-T",
+        "--volume", `${join(work, "documents")}:/restore-documents:ro`, "django", "python", "-c", `
+import shutil
+from pathlib import Path
+source, target = Path("/restore-documents"), Path("/var/lib/openscience/private-documents")
+if target.exists():
+    for child in target.iterdir():
+        shutil.rmtree(child) if child.is_dir() else child.unlink()
+target.mkdir(parents=True, exist_ok=True)
+shutil.copytree(source, target, dirs_exist_ok=True)
+`], { env: processEnv, timeout: 30_000 }));
+      const runManage = (extra: string[], environment: string[] = []) => String(succeeded(command("kiri",
+        [...args, "run", "--rm", "--no-deps", "-T", ...environment, "django", "python", "manage.py", ...extra],
+      { env: processEnv, timeout: 60_000 }))).trim();
+      runManage(["shell", "-c", `
+from audit.models import ManagerAction
+from django.contrib.auth import get_user_model
+ManagerAction.objects.create(manager=get_user_model().objects.get(username="release-manager"),
+    operation="validate_recovery", target_type="recovery_point", target_id="${cutoff}",
+    correlation_key="release-rollback-validation")
+`]);
+      succeeded(compose("exec", "-T", "valkey", "valkey-cli", "-n", "1", "FLUSHDB"));
+      const reconciled = JSON.parse(runManage(["reconcile_recovery", "--actor", "release-manager",
+        "--cutoff", cutoff], ["-e", "OPENSCIENCE_ENV=restore"]).split("\n").at(-1)!);
+      const replayed = JSON.parse(runManage(["replay_recovery", "--actor", "release-manager",
+        "--cutoff", cutoff]).split("\n").at(-1)!);
+      succeeded(compose("up", "-d", "--wait", "--no-build", "django", "dispatcher", "worker"));
+      succeeded(compose("up", "-d", "--no-build", "poller"));
+      return { reconciled, replayed };
+    }
+
     return { archive, prior, candidate, migration, project, capture, stageHandover, release, cleanup, compose,
-      manage, sql, running, orderDetail, queueRefund, updateId,
+      manage, sql, running, appImages, orderDetail, queueRefund, restoreAndResume, updateId,
       observe: () => ({ activity, maxActive, deliveryCount, acknowledged, polls, refunds }) };
   } catch (error) {
     await cleanup();
