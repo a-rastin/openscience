@@ -1,0 +1,49 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<div id="content-main">
+  <h1>Outstanding and overdue work</h1>
+  <form method="get">
+    <label>State <input type="text" name="state" value="{{ filters.state }}"></label>
+    <label>Deadline
+      <select name="deadline">
+        <option value="" {% if not filters.deadline %}selected{% endif %}>Any</option>
+        <option value="overdue" {% if filters.deadline == "overdue" %}selected{% endif %}>Overdue</option>
+        <option value="upcoming" {% if filters.deadline == "upcoming" %}selected{% endif %}>Upcoming</option>
+        <option value="none" {% if filters.deadline == "none" %}selected{% endif %}>No deadline</option>
+      </select>
+    </label>
+    <button type="submit">Filter</button>
+  </form>
+
+  <section id="overdue-revisions">
+    <h2>Overdue Revisions</h2>
+    {% if revision_rows %}
+    <table>
+      <thead>
+        <tr>
+          <th>Revision</th>
+          <th>Version</th>
+          <th>Order</th>
+          <th>Customer</th>
+          <th>Deadline (Tehran Solar Hijri)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in revision_rows %}
+        <tr>
+          <td><a href="{{ row.revision_url }}">{{ row.revision.reference }}</a></td>
+          <td>Version {{ row.revision.version }}</td>
+          <td><a href="{{ row.order_url }}">{{ row.order.reference }}</a></td>
+          <td><a href="{{ row.customer_url }}">{{ row.customer.telegram_id }} - {{ row.customer.display_name }}</a></td>
+          <td>{{ row.deadline }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No overdue Revisions.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

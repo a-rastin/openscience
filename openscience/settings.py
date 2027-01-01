@@ -84,6 +84,7 @@ INSTALLED_APPS = [
     "referrals",
     "wallet",
     "outbox",
+    "reports",
 ]
 
 MIDDLEWARE = [
