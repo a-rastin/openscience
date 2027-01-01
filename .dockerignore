@@ -1,0 +1,17 @@
+.git
+.gitignore
+.venv
+__pycache__
+*.py[cod]
+.pytest_cache
+node_modules
+tests
+dev
+deploy
+.env
+.env.*
+*.log
+compose.yaml
+Caddyfile
+DEPLOYMENT.md
+changelog.md
