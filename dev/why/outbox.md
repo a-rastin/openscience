@@ -168,6 +168,22 @@ Notification configuration lives in one versioned `NotificationPolicy` row separ
 
 **Rejected alternative:** store the policy on the mutable `Configuration` row with a single per-customer notification key, or allow readiness to be disabled through the form. A single mutable key and shared row would let policy edits overwrite schedule intent or lose prior attempt context, and disabling readiness would leave Customers unable to know Final Payment is available. Whether a separate policy history table was considered is unknown.
 
+## Notification attempts are retained separately and manual retry reopens the original effect
+
+**Id:** 8f621df0-bfe6-49b2-9a2c-390f6c06e7df
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-11 implementation decisions; ticket-08 acceptance criteria; commits d0461ea, f21e266, 7bd7601
+**Revisit when:** notification retries may target a different effect key or attempt history moves onto the work row's outcome
+
+Each notification attempt is stored as a separate append-only `NotificationAttempt` row with recipient, attempt time, outcome, safe failure reason and next retry time, while manual recovery reopens the existing `OutboxWork` under its original `effect_key` rather than creating a new obligation. Retry locks the work, requires a correlation key, rejects completed, non-failed and active-lease work, clears only retry state while retaining earlier attempts, and commits a redacted `retry_notification` `ManagerAction` in the same transaction without changing policy, Orders, installments or delivery evidence.
+
+**Reason:** retaining failures beside later recoveries preserves the full outcome history required for inspection, and reusing the original effect key keeps duplicate-effect suppression intact so concurrent retries and post-completion replays cannot cause a second send. Rejecting active-lease work and completed notices prevents a Manager action from racing a worker or reopening an effect that already happened, while transactional redacted audit records who recovered the notice without exposing message contents or mutating unrelated financial and delivery state.
+
+**Rejected alternative:** create a new outbox row for a retry, overwrite the work row's outcome so only the latest state remains, or allow retrying completed or leased work. A new row or new effect key loses uniqueness of the original obligation and can send twice; overwriting outcomes loses the failure history Managers need; retrying completed or in-flight work can duplicate an already-recorded external effect.
+
 ## Refund completion requires completed portions to total the Deposit
 
 **Id:** 957c1796-931c-4681-b234-5d432e1c09f1
