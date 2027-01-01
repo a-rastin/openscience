@@ -78,6 +78,7 @@ One line per topic file; load only the topics needed.
 ## V
 
 ## W
+- [wallet.md](wallet.md): Manager Wallet credits compensate outstanding debits on original grants oldest-first before opening a new grant, keeping the original ledger entry and grant reference under Customer and grant locks.
 
 ## X
 
