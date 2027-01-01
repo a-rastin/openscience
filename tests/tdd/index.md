@@ -487,3 +487,4 @@
 | `spec12-ticket08-test04` | Refund recovery verifies Telegram evidence before retry and preserves completed Wallet portions |
 | `spec12-ticket08-test05` | A conflicting Stars charge stays quarantined when earlier Checkout and successful payment updates are replayed |
 | `spec12-ticket08-test06` | Recovery rebuilds pending Inbox and Outbox work from PostgreSQL into an empty broker |
+| `spec12-ticket08-test07` | A post-backup external refund without a restored refund obligation holds the affected payment |
