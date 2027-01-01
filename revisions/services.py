@@ -1,4 +1,4 @@
-from datetime import datetime, timezone as datetime_timezone
+from datetime import datetime, timedelta, timezone as datetime_timezone
 import hashlib
 import secrets
 from pathlib import Path
@@ -8,6 +8,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import Q
 
 from access.models import MutationRetry
+from audit.models import ManagerAction
 from orders.delivery import first_confirmed_original_delivery
 from orders.documents import (
     DocumentError,
@@ -80,6 +81,32 @@ class RevisionLocked(RevisionError):
         super().__init__("revision_locked")
         self.revision = revision
         self.order = order
+
+
+class RevisionConfirmUnauthorized(RevisionError):
+    pass
+
+
+class RevisionConfirmNotFound(RevisionError):
+    pass
+
+
+class RevisionConfirmRetryConflict(RevisionError):
+    pass
+
+
+class RevisionConfirmStale(RevisionError):
+    def __init__(self, revision, order):
+        super().__init__("revision_version_conflict")
+        self.revision = revision
+        self.order = order
+
+
+class RevisionConfirmUnavailable(RevisionError):
+    def __init__(self, revision, reason):
+        super().__init__(reason)
+        self.revision = revision
+        self.reason = reason
 
 
 def _solar_month_length(jy, jm):
@@ -594,6 +621,152 @@ def amend_revision(
 
 def has_prompt(customer):
     return RevisionPrompt.objects.filter(customer=customer).exists()
+
+
+def _confirmation_authorized(actor):
+    return bool(
+        getattr(actor, "is_authenticated", False)
+        and getattr(actor, "is_active", False)
+        and getattr(actor, "is_staff", False)
+        and actor.has_perm("revisions.change_revision")
+    )
+
+
+def _confirmation_matches(existing, revision, order, actor, reviewed_version):
+    return (
+        existing.manager_id == actor.pk
+        and existing.target_type == "revision"
+        and existing.target_id == str(revision.pk)
+        and existing.operation == "confirm_revision"
+        and existing.before.get("version") == reviewed_version
+        and existing.before.get("order_reference") == order.reference
+    )
+
+
+def confirm_revision(
+    revision_id, *, reviewed_version, actor, correlation_key
+):
+    if not _confirmation_authorized(actor):
+        raise RevisionConfirmUnauthorized()
+    if (
+        isinstance(reviewed_version, bool)
+        or not isinstance(reviewed_version, int)
+        or reviewed_version < 1
+    ):
+        raise ValueError("reviewed_version must be a positive integer")
+    if (
+        not isinstance(correlation_key, str)
+        or not correlation_key
+        or len(correlation_key) > 64
+    ):
+        raise ValueError(
+            "correlation_key must be a non-empty string up to 64 characters"
+        )
+    stub = Revision.objects.filter(pk=revision_id).first()
+    if stub is None:
+        raise RevisionConfirmNotFound()
+    try:
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .filter(pk=stub.order_id)
+                .first()
+            )
+            if order is None:
+                raise RevisionConfirmNotFound()
+            revision = (
+                Revision.objects.select_for_update()
+                .select_related("order")
+                .filter(pk=revision_id)
+                .first()
+            )
+            if revision is None:
+                raise RevisionConfirmNotFound()
+            existing = ManagerAction.objects.filter(
+                correlation_key=correlation_key
+            ).first()
+            if existing is not None:
+                if not _confirmation_matches(
+                    existing, revision, order, actor, reviewed_version
+                ):
+                    raise RevisionConfirmRetryConflict()
+                return revision
+            if revision.status in {"confirmed", "delivered"}:
+                if reviewed_version != revision.version:
+                    raise RevisionConfirmStale(revision, order)
+                raise RevisionConfirmUnavailable(revision, "already_confirmed")
+            if revision.status == "awaiting_fee" or (
+                revision.fee > 0 and revision.fee_settled_at is None
+            ):
+                raise RevisionConfirmUnavailable(
+                    revision, "revision_fee_unpaid"
+                )
+            if revision.status != "awaiting_confirmation":
+                raise RevisionConfirmUnavailable(
+                    revision, "not_awaiting_confirmation"
+                )
+            if reviewed_version != revision.version:
+                raise RevisionConfirmStale(revision, order)
+            current = clock.now()
+            if current.tzinfo is None:
+                current = current.replace(tzinfo=datetime_timezone.utc)
+            else:
+                current = current.astimezone(datetime_timezone.utc)
+            due = current + timedelta(hours=96)
+            previous_status = revision.status
+            previous_version = revision.version
+            revision.status = "confirmed"
+            revision.confirmed_at = current
+            revision.due_at = due
+            revision.save(
+                update_fields=["status", "confirmed_at", "due_at"]
+            )
+            order.revision_confirmed_at = current
+            order.revision_due_at = due
+            order.save(
+                update_fields=["revision_confirmed_at", "revision_due_at"]
+            )
+            ManagerAction.objects.create(
+                manager=actor,
+                target_type="revision",
+                target_id=str(revision.pk),
+                operation="confirm_revision",
+                correlation_key=correlation_key,
+                before={
+                    "status": previous_status,
+                    "version": previous_version,
+                    "order_reference": order.reference,
+                    "confirmed_at": None,
+                    "due_at": None,
+                },
+                after={
+                    "status": revision.status,
+                    "version": revision.version,
+                    "order_reference": order.reference,
+                    "confirmed_at": current.isoformat(),
+                    "due_at": due.isoformat(),
+                    "fee": revision.fee,
+                    "eligibility": revision.eligibility,
+                },
+            )
+            return revision
+    except IntegrityError:
+        existing = ManagerAction.objects.filter(
+            correlation_key=correlation_key
+        ).first()
+        if existing is None:
+            raise
+        revision = Revision.objects.filter(pk=revision_id).first()
+        order = Order.objects.filter(pk=stub.order_id).first()
+        if (
+            revision is None
+            or order is None
+            or not _confirmation_matches(
+                existing, revision, order, actor, reviewed_version
+            )
+        ):
+            raise RevisionConfirmRetryConflict()
+        return revision
 
 
 def submit_revision_prompt(
