@@ -374,3 +374,4 @@
 | `spec10-ticket05-test04` | Confirmed revised delivery closes only the matching Revision, records Telegram evidence, replays once and shows the delivered version in Order history |
 | `spec10-ticket05-test05` | Free and paid Revisions preserve Order, Quote, installments, reward and evidence history and never start another free month |
 | `spec10-bug01-test01` | Stale Revision amendment actions and prompts reject a delivered Revision without modifying a newer same-version Revision |
+| `spec10-bug02-test01` | Returning from a Revision prompt routes the next answer exclusively to a newly started intake |
