@@ -177,6 +177,13 @@ def _order_history_response(customer, cursor):
                 entry += f"\nدرخواست: {open_revision.request_text}"
             elif open_revision.document_reference:
                 entry += "\nدرخواست: فایل Word"
+            if open_revision.status == "confirmed":
+                deadline = open_revision.due_at or order.revision_due_at
+                if deadline is not None:
+                    entry += (
+                        "\nمهلت اصلاحیه: "
+                        f"{format_tehran_datetime(deadline)}"
+                    )
         lines.append(entry)
         buttons.append(
             {
