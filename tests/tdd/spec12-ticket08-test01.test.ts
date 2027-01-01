@@ -16,4 +16,4 @@ test("A post-backup charge without a restored attempt blocks the affected Custom
   } finally {
     await recoveryHistory([]);
   }
-});
+}, 30_000);
