@@ -143,6 +143,7 @@ def main():
                     raise ReleaseError("current_release_recovery_point")
                 compose = compose_for(args.env_file, current)
                 isolated_configuration(compose)
+                report["environment"] = "test"
                 running_application(compose, candidate)
                 compose("stop", "--timeout", "10", "poller")
                 compose("stop", "--timeout", "10", "dispatcher", "worker")
@@ -172,6 +173,7 @@ def main():
             target = current if args.action == "rollback" else candidate
             compose = compose_for(args.env_file, target)
             isolated_configuration(compose)
+            report["environment"] = "test"
             deployed = candidate if args.action == "rollback" else current
             workers = running_application(compose, deployed)
 
