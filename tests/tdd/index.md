@@ -438,3 +438,4 @@
 | `spec11-bug01-test01` | Manual retry after a recorded successful outcome is rejected while normal completion recovers without another send |
 | `spec11-bug02-test01` | Editing a pending notification policy supersedes old scheduled work and delivers only to the current recipient |
 | `spec11-bug02-test02` | Worker skips stale policy-version work before sending while current policy work delivers |
+| `spec12-ticket01-test01` | Fresh deployment exposes only the dashboard and static assets over HTTPS and blocks the private bot interface |
