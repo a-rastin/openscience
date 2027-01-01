@@ -354,3 +354,4 @@
 | `spec10-ticket01-test05` | Revision charges the offering fee for late or previously claimed requests while leaving Orders and Quotes intact |
 | `spec10-ticket01-test06` | Racing revision submissions commits one open request and at most one free claim while replay is idempotent and changed input conflicts |
 | `spec10-ticket02-test01` | Late and timely additional Revision requests require the offering fee through checkout with zero applied credit |
+| `spec10-ticket02-test02` | Revision checkout refuses free settled foreign and tampered requests while resuming or sharing the active attempt guard |
