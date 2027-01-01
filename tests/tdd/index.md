@@ -444,3 +444,4 @@
 | `spec12-ticket01-test04` | Two outbox jobs submit after startup and its first dispatch cycle, complete through Valkey and survive a server recreation with the private file |
 | `spec12-ticket01-test05` | Documented commands start the stack and persistent database and document volumes survive recreation |
 | `spec12-ticket02-test01` | Preflight rejects a bot without administrator access to the configured public channel and withholds launch readiness |
+| `spec12-ticket02-test02` | Preflight rejects missing or identical credentials and channel IDs while keeping secrets out of output |
