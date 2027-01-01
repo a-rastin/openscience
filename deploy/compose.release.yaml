@@ -1,0 +1,15 @@
+# Run migrations explicitly when rehearsing an image release.
+services:
+  django:
+    image: &release_image ${OPENSCIENCE_RELEASE_IMAGE:?set OPENSCIENCE_RELEASE_IMAGE}
+    init: true
+    command: ["python", "manage.py", "runserver", "0.0.0.0:8000", "--noreload"]
+  worker:
+    image: *release_image
+    init: true
+  dispatcher:
+    image: *release_image
+    init: true
+  poller:
+    image: *release_image
+    init: true

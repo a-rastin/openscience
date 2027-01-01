@@ -63,11 +63,17 @@ export async function releaseFixture() {
         return;
       }
       const upstream = await fetch(new URL(request.url!, telegramApiBaseUrl), {
-        method: request.method, headers: { "Content-Type": request.headers["content-type"] ?? "" },
+        method: request.method, headers: { "Content-Type": request.headers["content-type"] ?? "", Connection: "close" },
         body: request.method === "POST" ? body : undefined,
       });
       response.writeHead(upstream.status, { "Content-Type": "application/json" });
-      response.end(Buffer.from(await upstream.arrayBuffer()));
+      const payload = await upstream.json();
+      if (request.url?.endsWith("/sendMessage") && payload.ok) {
+        // The shared fixture omits fields aiogram requires on a Message.
+        payload.result.date = Math.floor(Date.now() / 1000);
+        payload.result.chat.type = "private";
+      }
+      response.end(JSON.stringify(payload));
     } catch {
       response.writeHead(502).end();
     }
@@ -112,7 +118,8 @@ async def run():
     async with Bot(os.environ["TELEGRAM_BOT_TOKEN"], session=AiohttpSession(
         api=TelegramAPIServer.from_base(os.environ["TELEGRAM_API_BASE_URL"])
     )) as bot:
-        await UpdatePoller(bot, HttpBackend(os.environ["BOT_API_BASE_URL"], os.environ["BOT_API_TOKEN"])).run_forever()
+        await UpdatePoller(bot, HttpBackend(os.environ["BOT_API_BASE_URL"], os.environ["BOT_API_TOKEN"]),
+                           idle_delay=0.1).run_forever()
 
 asyncio.run(run())
 `);

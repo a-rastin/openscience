@@ -1,10 +1,79 @@
 """Rehearse an application release against an isolated deployment."""
 
 import argparse
+from datetime import datetime, timedelta, timezone
+import fcntl
 import json
+import os
 from pathlib import Path
+import re
+import subprocess
 
 from backup import INVALID_SET, verify
+
+ROOT = Path(__file__).resolve().parent.parent
+APPLICATIONS = ("django", "worker", "dispatcher", "poller")
+
+
+class ReleaseError(Exception):
+    pass
+
+
+def kiri(*args, env=None):
+    return subprocess.run(
+        ["kiri", *args], cwd=ROOT, env=env, stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+        timeout=90, check=True,
+    ).stdout
+
+
+def image_info(reference):
+    image, = json.loads(kiri("image", "inspect", reference))
+    release = (image["Config"].get("Labels") or {}).get("openscience.release", "")
+    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}", release):
+        raise ReleaseError("image_release_label")
+    return {"image": image["Id"], "release": release}
+
+
+def compose_for(env_file, image):
+    environment = {
+        **os.environ,
+        "OPENSCIENCE_RELEASE_IMAGE": image["image"],
+        "DEPLOYMENT_VERSION": image["release"],
+    }
+
+    def compose(*args):
+        return kiri(
+            "compose", "--env-file", str(env_file.resolve()),
+            "-f", "compose.yaml", "-f", "deploy/compose.release.yaml", *args,
+            env=environment,
+        )
+
+    return compose
+
+
+def isolated_configuration(compose):
+    config = json.loads(compose("config", "--format", "json"))
+    if not re.fullmatch(r"openscience-test(?:-[a-z0-9]+)*", config["name"]):
+        raise ReleaseError("isolated_deployment")
+    if any(service["labels"]["openscience.environment"] != "test"
+           for service in config["services"].values()):
+        raise ReleaseError("isolated_deployment")
+
+
+def running(compose, service):
+    return compose("ps", "--status", "running", "-q", service).split()
+
+
+def rollout(compose, workers):
+    start = ("up", "-d", "--no-deps", "--no-build", "--pull", "never", "--wait", "--wait-timeout", "45")
+    compose(*start, "--scale", f"worker={workers}", "worker", "django", "dispatcher")
+    compose("stop", "--timeout", "10", "poller")
+    if running(compose, "poller"):
+        raise ReleaseError("prior_poller_still_running")
+    compose(*start, "--scale", "poller=1", "poller")
+    if len(running(compose, "poller")) != 1:
+        raise ReleaseError("single_poller")
 
 
 def main():
@@ -16,19 +85,57 @@ def main():
         parser.add_argument(f"--{argument}", required=True)
     args = parser.parse_args()
 
+    report = {}
+
+    def finish(outcome, failure=None):
+        report["outcome"] = outcome
+        if failure:
+            report["failed_checks"] = [failure]
+        print(json.dumps(report))
+        return int(failure is not None)
+
     try:
-        recovery = verify(args.archive, args.keyring)
+        point = verify(args.archive, args.keyring)
     except INVALID_SET:
-        print(json.dumps({"outcome": "blocked", "failed_checks": ["restorable_recovery_point"]}))
-        return 1
+        return finish("blocked", "restorable_recovery_point")
+    report["recovery_point"] = point
     if args.migration_compatibility != "compatible":
-        print(json.dumps({
-            "outcome": "blocked", "failed_checks": ["migration_compatibility"],
-            "recovery_point": recovery,
-        }))
-        return 1
-    print(json.dumps({"outcome": "verified", "recovery_point": recovery}))
-    return 0
+        return finish("blocked", "migration_compatibility")
+    report["migration_compatibility"] = args.migration_compatibility
+
+    phase = "release_plan"
+    try:
+        with args.env_file.open("rb") as environment:
+            fcntl.flock(environment, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            current = report["current"] = image_info(args.current)
+            candidate = report["candidate"] = image_info(args.candidate)
+            if current == candidate or current["release"] == candidate["release"]:
+                raise ReleaseError("distinct_releases")
+            age = datetime.now(timezone.utc) - datetime.fromisoformat(point["cutoff"])
+            if point["release"] != current["release"] or not timedelta(0) <= age < timedelta(days=1):
+                raise ReleaseError("current_release_recovery_point")
+
+            compose = compose_for(args.env_file, candidate)
+            isolated_configuration(compose)
+            app = {service: running(compose, service) for service in APPLICATIONS}
+            if not all(app.values()) or len(app["poller"]) != 1:
+                raise ReleaseError("running_application")
+            containers = json.loads(kiri("inspect", *(cid for ids in app.values() for cid in ids)))
+            if any(container["Image"] != current["image"] or
+                   container["Config"]["Labels"]["openscience.environment"] != "test"
+                   for container in containers):
+                raise ReleaseError("current_application_image")
+
+            phase = "migration"
+            compose("run", "--rm", "--no-deps", "-T", "--pull", "never", "django",
+                    "python", "manage.py", "migrate", "--noinput")
+            phase = "rollout"
+            rollout(compose, len(app["worker"]))
+    except ReleaseError as error:
+        return finish("blocked" if phase == "release_plan" else "failed", str(error))
+    except INVALID_SET:
+        return finish("blocked" if phase == "release_plan" else "failed", phase)
+    return finish("deployed")
 
 
 if __name__ == "__main__":
