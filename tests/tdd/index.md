@@ -347,3 +347,4 @@
 | `spec09-ticket07-test04` | Deletion removes private bytes and requests channel copy removal while unresolved Telegram outcomes stay visible and retry without claimed success |
 | `spec09-ticket07-test05` | Restored pre-deletion snapshot bytes and stale jobs stay blocked after reapplying deletion records while an unrelated retained archive is retrievable |
 | `spec09-ticket07-test06` | Retention review, deletion authorization and audit, cleanup failures, deletion races and restore reapply work at the Django seam |
+| `spec10-ticket01-test01` | A Customer submits nonblank revision text from delivered Order history and receives the eligibility result |
