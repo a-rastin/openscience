@@ -460,3 +460,4 @@
 | `spec12-ticket04-test02` | PostgreSQL, dispatch and worker interruptions are detected independently and recover with a completed job |
 | `spec12-ticket04-test03` | Operational measurements match known event times, file sizes, latency and send outcomes with documented units and windows |
 | `spec12-ticket04-test04` | Low temporary disk and nearly full persistent volume identify their storage and clear when capacity returns |
+| `spec12-ticket04-test05` | Operational diagnostics are private and redact Customer data, payment payloads, document names and credentials |
