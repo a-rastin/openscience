@@ -57,9 +57,12 @@ class PaymentRecoveryPending(APIException):
         })
 
 
-def recovery_payment_blocked(customer):
-    return customer.payment_reconciliation_cases.filter(
-        status="pending", reason__startswith="recovery_"
+def recovery_payment_blocked(customer, *, charge_id=""):
+    affected = Q(customer=customer)
+    if charge_id:
+        affected |= Q(telegram_payment_charge_id=charge_id)
+    return PaymentReconciliationCase.objects.filter(
+        affected, status="pending", reason__startswith="recovery_"
     ).exists()
 
 
@@ -1204,7 +1207,7 @@ def _receipt_matches_evidence(receipt, customer, payload):
     return True
 
 
-def handle_successful_payment(customer, evidence):
+def handle_successful_payment(customer, evidence, *, recovery=False):
     payload = dict(evidence)
     with transaction.atomic():
         locked = Customer.objects.select_for_update().get(pk=customer.pk)
@@ -1250,6 +1253,8 @@ def handle_successful_payment(customer, evidence):
                 obligation=existing.obligation,
                 receipt=existing,
             )
+            return None
+        if not recovery and recovery_payment_blocked(locked, charge_id=charge_id):
             return None
         if attempt is None:
             _record_evidence_case(

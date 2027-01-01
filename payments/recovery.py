@@ -46,6 +46,16 @@ def quarantine(customer, evidence, *, reason, attempt=None, receipt=None):
     )
 
 
+def _attempt_matches_charge(attempt, customer, evidence):
+    return (
+        attempt is not None
+        and attempt.customer_id == customer.pk
+        and attempt.invoice_payload == evidence["invoice_payload"]
+        and attempt.currency == evidence["currency"]
+        and attempt.external_amount == evidence["total_amount"]
+    )
+
+
 def reconcile_charges(transactions, cutoff):
     decisions = []
     charges = []
@@ -92,7 +102,8 @@ def reconcile_charges(transactions, cutoff):
         receipt = PaymentReceipt.objects.filter(telegram_payment_charge_id=charge).first()
         multiple = charge_counts[charge] != 1 or (invoice and invoice_counts[invoice] != 1)
         if (
-            not multiple and receipt is not None and attempt is not None
+            not multiple and receipt is not None
+            and _attempt_matches_charge(attempt, customer, evidence)
             and receipt.attempt_id == attempt.pk and receipt.purpose == attempt.purpose
             and _receipt_matches_evidence(receipt, customer, evidence)
         ):
@@ -100,9 +111,12 @@ def reconcile_charges(transactions, cutoff):
             continue
         if (
             not multiple and receipt is None and charge not in refunded_charges
-            and attempt is not None and attempt.customer_id == customer.pk
+            and _attempt_matches_charge(attempt, customer, evidence)
+            and attempt.approved_at is not None and attempt.status in {"active", "pending"}
         ):
-            handle_successful_payment(customer, {**evidence, "evidence_source": "get_star_transactions"})
+            handle_successful_payment(
+                customer, {**evidence, "evidence_source": "get_star_transactions"}, recovery=True
+            )
             receipt = PaymentReceipt.objects.filter(telegram_payment_charge_id=charge).first()
             if receipt is not None:
                 decisions.append({"receipt_id": receipt.pk, "decision": "receipt_recovered"})

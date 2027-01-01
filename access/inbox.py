@@ -8,6 +8,7 @@ from rest_framework.response import Response
 from access.chat import require_private_chat
 from access.membership import require_channel_membership
 from access.models import UpdateInbox
+from payments.services import PaymentRecoveryPending, recovery_payment_blocked
 
 COMPLETED_HEADER = {"X-Telegram-Update-Status": "completed"}
 PENDING_HEADER = {"X-Telegram-Update-Status": "pending"}
@@ -76,6 +77,16 @@ def _recheck_replay_access(row):
 def _completed_response(row):
     try:
         _recheck_replay_access(row)
+        if isinstance(row.result, dict) and (
+            "invoice" in row.result
+            or (row.payload.get("kind") == "pre_checkout_query" and row.result.get("ok") is True)
+        ) and recovery_payment_blocked(row.customer):
+            if row.payload.get("kind") == "pre_checkout_query":
+                return Response(
+                    {"ok": False, "reason": "payment_recovery_pending"},
+                    headers=COMPLETED_HEADER,
+                )
+            raise PaymentRecoveryPending()
     except APIException as exc:
         result_status, result = _api_exception_result(exc)
         return Response(
