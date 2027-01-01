@@ -226,3 +226,69 @@ before a database commit whose outcome was uncertain. A journal upload failure
 rolls back the live deletion. If receipt of the upload was uncertain, retry the
 same action and keep the off-host record for isolated recovery. Retain the
 journal for as long as any archived recovery point can contain a deleted file.
+
+### Restore business records and review exceptions
+
+Use a dedicated recovery host with Kiri, GnuPG, Python and PostgreSQL 17 or newer
+client tools. Bring a local PostgreSQL 17 image and a trusted OpenScience image
+with the restore command and the schema of the release reported by `verify`.
+Label the application image with `openscience.release` set to that release. The restore command checks the
+label and runs the validated image by ID. Fetch the complete encrypted deletion
+journal, including records received after the selected cutoff. Keep an empty
+`deletions` directory only when the recovery host confirms that the journal has
+no entries.
+
+Use protected scratch storage for the workspace and temporary files. Choose an
+active Manager account present in the restored database. If a private archive
+or an authorized channel mirror provides candidate copies, stage them under the
+optional copies directory using the path relative to the original private
+document root. Supply that directory with `--copies`. Collect copies outside
+the recovery environment and transfer them privately.
+
+```sh
+umask 077
+kiri build --label "openscience.release=$RELEASE" --tag "$RECOVERY_IMAGE" .
+TMPDIR="$RECOVERY_SCRATCH" python3 deploy/restore.py \
+  --archive "$ENCRYPTED_SET" --store "$RECOVERY_STORE" \
+  --keyring "$ISOLATED_KEYRING" --image "$RECOVERY_IMAGE" \
+  --actor "$RECOVERY_MANAGER" --workspace "$RESTORE_WORKSPACE"
+```
+
+Choose a workspace path that does not exist. The command verifies the encrypted
+set, restores configuration as private files under `config/`, creates fresh
+PostgreSQL and private document storage, and runs one validation command. The
+recovered configuration contains sensitive deployment values. Keep it restricted
+and use it as reference material. Both containers have networking disabled and
+PostgreSQL uses a dedicated Unix socket. The dashboard, Customer interface,
+poller, dispatcher and workers stay off. The isolated database defaults to
+read-only transactions after validation.
+
+Review `recovery-evidence.json` as the named Manager. It records the compatible
+release, cutoff, elapsed time, Manager and audit record IDs, checks and repairs.
+Follow each exception using the recorded internal ID. Use the database container
+name in `isolation.json` for local review.
+
+```sh
+kiri exec "$RECOVERY_DATABASE" psql -X -U restore -d restore \
+  -c 'SHOW transaction_read_only'
+```
+
+- For deletion exceptions, check the restored cleanup tasks against the
+  complete journal. A pending or unresolved channel task requires independent
+  confirmation before anyone records the copy as removed. For an unmatched
+  entry, its position refers to the sorted journal export from `backup.py
+  deletions`. Keep affected files unavailable during review.
+- For missing or mismatched bytes, look for another authorized copy and rerun
+  into a fresh workspace with the complete journal. The recorded checksum
+  governs which bytes can be restored. Leave unrecoverable files unavailable.
+- For Quote or Wallet exceptions, compare the identified records with
+  independent obligation, grant, allocation and audit evidence. Record the
+  discrepancy for payment reconciliation.
+- For a command failure, preserve private diagnostic material and inspect the
+  isolated PostgreSQL container before retrying in a fresh workspace. A
+  completed restore with exceptions reports `manager_review_required`. A
+  completed restore without exceptions reports `payment_reconciliation_required`.
+
+Keep the database, documents and recovery evidence isolated for the payment
+reconciliation procedure. Carry the selected cutoff forward and keep ordinary
+traffic and outbound work paused.

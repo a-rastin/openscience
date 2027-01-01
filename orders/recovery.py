@@ -1,6 +1,6 @@
 from datetime import datetime, timezone as datetime_timezone
-from pathlib import Path
 import hashlib
+from pathlib import Path
 import shutil
 from tempfile import TemporaryDirectory
 
@@ -464,3 +464,21 @@ def recover_documents(*, copies=None):
         document.save(update_fields=["available"])
         result["exceptions"].append({**identity, "issue": issue})
     return result
+
+def restored_deletion_evidence(records):
+    reapplied = reapply_deletion_records([*export_deletion_records(), *records])
+    issues = [
+        {"file_reference_id": issue["file_reference_id"], "issue": issue["issue"]}
+        for issue in deletion_recovery_issues(records)
+    ]
+    tasks = DeletionCleanupTask.objects.exclude(status="completed").order_by("id")
+    for task in tasks.iterator():
+        issues.append({
+            "cleanup_task_id": task.pk,
+            "issue": "channel_removal_unverified" if task.target_type == "channel_copy" else "private_removal_unverified",
+            "status": task.status,
+        })
+    for position, record in enumerate(records, start=1):
+        if record["channel_copies"] and _find_file(record) is None:
+            issues.append({"journal_entry": position, "issue": "channel_removal_unverified", "status": "unmatched"})
+    return {"reapplied": len({deletion.pk for deletion in reapplied}), "exceptions": issues}

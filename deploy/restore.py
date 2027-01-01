@@ -1,6 +1,7 @@
 """Restore a verified recovery point using network-disabled containers."""
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import sys
 from time import monotonic, sleep
 from uuid import uuid4
 
-from backup import BackupError, INVALID_SET, deletion_records, verified_archive
+from backup import BackupError, INVALID_SET, deletion_records, sync_directory, verified_archive
 
 DOCUMENT_ROOT = "/var/lib/openscience/private-documents"
 SOCKET = "/var/run/postgresql"
@@ -61,6 +62,8 @@ def start_database(name, data, socket):
 
 
 def restore(args):
+    started_at = datetime.now(timezone.utc)
+    start = monotonic()
     args.workspace.mkdir(mode=0o700)
     workspace = args.workspace.resolve()
     with verified_archive(args.archive, args.keyring) as (archive, point):
@@ -93,7 +96,7 @@ def restore(args):
                 "--no-owner", "--no-privileges", "--dbname=restore", "--username=restore", stdin=dump,
             )
 
-        return kiri(
+        checks = json.loads(kiri(
             "run", "--rm", "-i", "--pull=never", "--network=none", "--no-healthcheck",
             "--user", f"{os.getuid()}:{os.getgid()}",
             "--mount", f"type=volume,source={socket},target={SOCKET}",
@@ -105,8 +108,8 @@ def restore(args):
             "DB_NAME=restore", "DB_USER=restore", "DB_PASSWORD=", f"DB_HOST={SOCKET}", "DB_PORT=5432",
             f"PRIVATE_DOCUMENT_ROOT={DOCUMENT_ROOT}",
             "python", "/app/manage.py", "restore_records", "--actor", args.actor, "--source-root", str(source_root),
-            *copy_argument, input=json.dumps(records).encode(),
-        )
+            "--cutoff", point["cutoff"], *copy_argument, input=json.dumps(records).encode(),
+        ))
     finally:
         try:
             kiri("exec", database, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "restore",
@@ -116,6 +119,27 @@ def restore(args):
             raise
         finally:
             dump_path.unlink(missing_ok=True)
+
+    requires_review = any(checks[key]["exceptions"] for key in ("deletions", "documents", "quotes", "wallet"))
+    evidence = {
+        "state": "manager_review_required" if requires_review else "payment_reconciliation_required",
+        "recovery_point": {"cutoff": point["cutoff"], "release": point["release"]},
+        "started_at": started_at.isoformat(),
+        "completed_at": datetime.now(timezone.utc).isoformat(),
+        "elapsed_seconds": round(monotonic() - start, 3),
+        "isolation": {
+            "application_writes": False, "polling": False, "dispatch": False, "outbound_sends": False,
+        },
+        **checks,
+    }
+    report = json.dumps(evidence, indent=2) + "\n"
+    with (workspace / ".recovery-evidence.tmp").open("x") as stream:
+        stream.write(report)
+        stream.flush()
+        os.fsync(stream.fileno())
+    (workspace / ".recovery-evidence.tmp").rename(workspace / "recovery-evidence.json")
+    sync_directory(workspace)
+    return report
 
 
 def main():
@@ -127,7 +151,10 @@ def main():
     parser.add_argument("--actor", required=True)
     os.umask(0o077)
     try:
-        sys.stdout.buffer.write(restore(parser.parse_args()))
+        sys.stdout.write(restore(parser.parse_args()))
+    except BackupError as exc:
+        print(f"Isolated restore failed: {exc}", file=sys.stderr)
+        return 1
     except INVALID_SET:
         print("Isolated restore failed", file=sys.stderr)
         return 1
