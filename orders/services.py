@@ -196,6 +196,28 @@ def order_detail(customer, reference):
             )
         else:
             lines.append("بازپرداخت: در انتظار")
+    from revisions.models import OPEN_REVISION_STATUSES, Revision
+
+    open_revision = (
+        Revision.objects.filter(order=order, status__in=OPEN_REVISION_STATUSES)
+        .order_by("-id")
+        .first()
+    )
+    if open_revision is not None:
+        revision_labels = {
+            "awaiting_fee": "در انتظار پرداخت هزینه",
+            "awaiting_confirmation": "در انتظار تأیید مدیر",
+            "confirmed": "در حال انجام",
+        }
+        lines.append(
+            "اصلاحیه: "
+            f"{revision_labels.get(open_revision.status, open_revision.status)}\n"
+            f"کد اصلاحیه: {open_revision.reference}"
+        )
+        if open_revision.request_text:
+            lines.append(f"درخواست: {open_revision.request_text}")
+        elif open_revision.document_reference:
+            lines.append("درخواست: فایل Word")
     detail = {
         "view": "order_detail",
         "message": "\n".join(lines),
@@ -239,6 +261,37 @@ def order_detail(customer, reference):
                 {
                     "text": "دریافت فایل",
                     "action": f"file:{archive.pk}",
+                }
+            )
+    if open_revision is not None:
+        if open_revision.status in {
+            "awaiting_fee",
+            "awaiting_confirmation",
+        }:
+            buttons.append(
+                {
+                    "text": "ویرایش درخواست اصلاحیه",
+                    "action": (
+                        f"revision:amend:{order.reference}:"
+                        f"{open_revision.version}"
+                    ),
+                }
+            )
+        if open_revision.status == "awaiting_fee":
+            buttons.append(
+                {
+                    "text": "پرداخت هزینه اصلاحیه",
+                    "action": f"pay:revision_fee:{open_revision.reference}",
+                }
+            )
+    elif order.state == "delivered":
+        from orders.delivery import first_confirmed_original_delivery
+
+        if first_confirmed_original_delivery(order) is not None:
+            buttons.append(
+                {
+                    "text": "درخواست اصلاحیه",
+                    "action": f"revision:start:{order.reference}",
                 }
             )
     if buttons:

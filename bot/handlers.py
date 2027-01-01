@@ -103,6 +103,12 @@ _ERROR_MESSAGES = {
     "revision_fee_not_required": "برای این اصلاحیه پرداخت هزینه لازم نیست.",
     "revision_fee_already_paid": "هزینه این اصلاحیه قبلاً پرداخت شده است.",
     "amount_mismatch": "مبلغ پرداخت با هزینه اصلاحیه یکسان نیست.",
+    "revision_ineligible": "امکان ثبت اصلاحیه برای این سفارش وجود ندارد.",
+    "revision_already_open": "برای این سفارش یک اصلاحیه باز وجود دارد.",
+    "revision_version_conflict": "درخواست اصلاحیه تغییر کرده است. لطفاً نسخه جدید را باز کنید.",
+    "revision_locked": "این اصلاحیه تأیید یا تحویل شده و قابل ویرایش نیست.",
+    "invalid_revision_content": "متن اصلاحیه نمی‌تواند خالی باشد.",
+    "invalid_offering": "امکان ثبت اصلاحیه برای این خدمت وجود ندارد.",
 }
 _DEFAULT_ERROR_MESSAGE = "خطایی رخ داد. لطفاً دوباره تلاش کنید."
 

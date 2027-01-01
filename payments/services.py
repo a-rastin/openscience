@@ -685,7 +685,7 @@ def start_revision_fee(customer, revision_reference, *, amount=None):
         )
         if revision is None or revision.order.customer_id != locked.pk:
             raise RevisionNotFound()
-        if revision.fee <= 0:
+        if revision.eligibility == "free" or revision.fee <= 0:
             raise RevisionFeeNotRequired()
         if revision.fee_settled_at is not None or revision.status != "awaiting_fee":
             raise RevisionFeeAlreadyPaid()
