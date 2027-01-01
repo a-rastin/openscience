@@ -4,7 +4,7 @@ import { expect, test } from "vitest";
 import { command, succeeded } from "../harness/backup";
 import { runOutbox } from "../harness/outbox";
 import { readHarnessState } from "../harness/state";
-import { recoveryCommand, recoveryCommandWithEnv, recoveryCutoff, recoveryHistory, recoveryManager, recoveryTelegram, recoveryUpdate } from "../harness/payment-recovery";
+import { recoveryCommand, recoveryCommandWithEnv, recoveryCutoff, recoveryHistory, recoveryManager, recoveryUpdate } from "../harness/payment-recovery";
 
 test("Recovery rebuilds pending Inbox and Outbox work from PostgreSQL into an empty broker", async () => {
   const actor = "recovery-ticket08-test06";
@@ -12,6 +12,11 @@ test("Recovery rebuilds pending Inbox and Outbox work from PostgreSQL into an em
   const payer = 92120809;
   const departed = 92120810;
   const state = readHarnessState();
+  const setMembership = (status: string) => fetch(`${state.telegramApiBaseUrl}/__control`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ memberships: { [departed]: { status } } }),
+  });
   const database = new pg.Client({ ...state.database, database: state.database.name });
   await database.connect();
   try {
@@ -51,7 +56,7 @@ OutboxWork.objects.create(work_type="refund", effect_key="rebuild-08-refund", ta
     const ids = Object.fromEntries((await database.query(
       "SELECT effect_key, id::int FROM outbox_outboxwork WHERE effect_key LIKE 'rebuild-08-%'",
     )).rows.map((row) => [row.effect_key, row.id]));
-    await recoveryTelegram({ memberships: { [departed]: { status: "left" } } });
+    expect((await setMembership("left")).ok).toBe(true);
     await recoveryHistory([]);
     succeeded(command("kiri", ["run", "--rm", "--pull=never", "--detach", "--name", name,
       "-p", "127.0.0.1::6379", "valkey/valkey:8-alpine", "valkey-server", "--appendonly", "no"]));
@@ -96,7 +101,7 @@ OutboxWork.objects.create(work_type="refund", effect_key="rebuild-08-refund", ta
       .toMatchObject({ status: 200 });
   } finally {
     command("kiri", ["rm", "-f", name]);
-    await recoveryTelegram({ memberships: { [departed]: { status: "member" } } });
+    await setMembership("member");
     await database.end();
   }
 }, 60_000);
