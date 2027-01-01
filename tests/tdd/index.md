@@ -441,3 +441,4 @@
 | `spec12-ticket01-test01` | Fresh deployment exposes only the dashboard and static assets over HTTPS and blocks the private bot interface |
 | `spec12-ticket01-test02` | Compose starts the full stack with one isolated poller, aiogram in the poller image and a separate DRF credential |
 | `spec12-ticket01-test03` | Test and production deployments use distinct tokens, channels, databases, queues and storage with synthetic test markers |
+| `spec12-ticket01-test04` | Two outbox jobs submit after startup and its first dispatch cycle, complete through Valkey and survive a server recreation with the private file |
