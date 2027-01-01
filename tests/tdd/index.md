@@ -426,3 +426,4 @@
 | `spec11-ticket10-test04` | External refunds reduce net Stars once in the Tehran range where they complete |
 | `spec11-ticket10-test05` | Dashboard Stars totals reconcile to linked read-only receipts and refund portions |
 | `spec11-ticket11-test01` | Mixed Wallet and external Deposit settles once while top-ups add no settled value |
+| `spec11-ticket11-test02` | Wallet-funded Final Payment and paid Revision fee appear under their own purposes and sources |
