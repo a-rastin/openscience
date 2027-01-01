@@ -4,10 +4,10 @@ import { join } from "node:path";
 import { command, deploymentEnvironment, recoveryFixture, succeeded } from "./backup";
 import { readHarnessState } from "./state";
 
-export function restoreFixture() {
+export function restoreFixture({ separateSourceFiles = false } = {}) {
   const recovery = recoveryFixture();
   const { directory, store } = recovery;
-  const root = "/var/lib/openscience/private-documents";
+  const root = separateSourceFiles ? join(directory, "source-files") : "/var/lib/openscience/private-documents";
   const workspace = join(directory, "restored");
   const archive = join(directory, "recovery.zip.gpg");
   mkdirSync(join(store, "deletions"));
@@ -20,9 +20,9 @@ export function restoreFixture() {
   succeeded(command("createdb", [...connection, source], { env }));
   succeeded(command(".venv/bin/python", ["manage.py", "migrate", "--noinput"], { env }));
 
-  function seed(source: string) {
+  function seed(source: string, overrides: NodeJS.ProcessEnv = {}) {
     return succeeded(command(".venv/bin/python", ["manage.py", "shell", "-c", source], {
-      env,
+      env: { ...env, ...overrides },
     }));
   }
 
@@ -64,10 +64,10 @@ with zipfile.ZipFile(zip_path, "w") as archive:
     succeeded(recovery.receiver(["receive-deletion"], recovery.encrypt(path)));
   }
 
-  function restore(extra: string[] = []) {
+  function restore(extra: string[] = [], overrides: NodeJS.ProcessEnv = {}) {
     return command(".venv/bin/python", ["deploy/restore.py", "--archive", archive, "--store", store,
       "--keyring", recovery.home, "--workspace", workspace, "--image", image, "--actor", manager, ...extra],
-    { timeout: 90_000 });
+    { timeout: 90_000, env: { ...process.env, ...overrides } });
   }
 
   function isolation(): { database: string; volumes: string[] } {
@@ -79,7 +79,9 @@ with zipfile.ZipFile(zip_path, "w") as archive:
       "-XAt", "-v", "ON_ERROR_STOP=1", "-U", "restore", "-d", "restore", "-c", sql]))).trim();
   }
 
+  const dropSource = () => command("dropdb", ["--if-exists", ...connection, source], { env });
   return { root, workspace, manager, archive, seed, capture, journal, restore, query, isolation,
+    recovery, sourceEnvironment: env, dropSource,
     cleanup() {
       try {
         const { database, volumes } = isolation();
@@ -88,7 +90,7 @@ with zipfile.ZipFile(zip_path, "w") as archive:
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
       } finally {
-        command("dropdb", [...connection, source], { env });
+        dropSource();
         recovery.cleanup();
       }
     },
