@@ -4,7 +4,11 @@ from outbox.models import RefundPortion
 from payments.models import PaymentAttempt, PaymentReceipt
 from wallet.models import WalletLedgerEntry
 
-PURPOSES = (("deposit", "Deposit"),)
+PURPOSES = (
+    ("deposit", "Deposit"),
+    ("final_payment", "Final Payment"),
+    ("revision_fee", "Revision fee"),
+)
 SOURCES = (("wallet", "Wallet credit"), ("external", "External Stars"))
 
 
