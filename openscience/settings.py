@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 from django.core.exceptions import ImproperlyConfigured
+from django.urls import reverse_lazy
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -149,4 +150,23 @@ DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 REST_FRAMEWORK = {
     "EXCEPTION_HANDLER": "openscience.exceptions.private_exception_handler",
+}
+
+
+UNFOLD = {
+    "SIDEBAR": {
+        "show_all_applications": True,
+        "navigation": [
+            {
+                "title": "Reports",
+                "items": [
+                    {
+                        "title": "External Stars receipts",
+                        "icon": "receipt_long",
+                        "link": reverse_lazy("external_stars_report"),
+                    },
+                ],
+            },
+        ],
+    },
 }

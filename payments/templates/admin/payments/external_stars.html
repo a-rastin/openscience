@@ -2,20 +2,52 @@
 {% load l10n %}
 
 {% block content %}
-<form method="get">
-  <p>Enter Tehran dates in YYYY/MM/DD format.</p>
-  {{ form.as_p }}
-  <button type="submit">Show receipts</button>
-</form>
+<div class="space-y-6">
+  <form method="get" class="space-y-3">
+    <p>Enter Tehran dates in YYYY/MM/DD format.</p>
+    {{ form.as_p }}
+    <button type="submit" class="cursor-pointer rounded-default bg-primary-600 px-4 py-2 font-medium text-white">
+      Show receipts
+    </button>
+  </form>
 
-{% if net_stars is not None %}
-<dl>
-  <dt>Gross external receipts (Stars)</dt>
-  <dd id="gross-stars">{{ gross_stars|unlocalize }}</dd>
-  <dt>Completed external refund deductions (Stars)</dt>
-  <dd id="refund-stars">{{ refund_stars|unlocalize }}</dd>
-  <dt>Net external receipts (Stars)</dt>
-  <dd id="net-stars">{{ net_stars|unlocalize }}</dd>
-</dl>
-{% endif %}
+  {% if net_stars is not None %}
+  <dl class="space-y-1">
+    <dt><a href="#receipt-entries" class="underline">Gross external receipts (Stars)</a></dt>
+    <dd id="gross-stars">{{ gross_stars|unlocalize }}</dd>
+    <dt><a href="#refund-entries" class="underline">Completed external refund deductions (Stars)</a></dt>
+    <dd id="refund-stars">{{ refund_stars|unlocalize }}</dd>
+    <dt class="font-semibold">Net external receipts (Stars)</dt>
+    <dd id="net-stars">{{ net_stars|unlocalize }}</dd>
+  </dl>
+
+  <section id="receipt-entries">
+    <h2 class="font-semibold">Payment receipts</h2>
+    <ul>
+      {% for entry in receipt_entries %}
+      <li data-stars="{{ entry.stars|unlocalize }}">
+        <a href="{% url 'admin:payments_paymentreceipt_change' entry.id %}" class="underline">Payment receipt #{{ entry.id|unlocalize }}</a>
+        <span dir="ltr">+{{ entry.stars|unlocalize }} Stars</span>
+      </li>
+      {% empty %}
+      <li>No external receipts in this range.</li>
+      {% endfor %}
+    </ul>
+  </section>
+
+  <section id="refund-entries">
+    <h2 class="font-semibold">Completed external refunds</h2>
+    <ul>
+      {% for entry in refund_entries %}
+      <li data-stars="{{ entry.stars|unlocalize }}">
+        <a href="{% url 'admin:outbox_refundportion_change' entry.id %}" class="underline">Refund portion #{{ entry.id|unlocalize }}</a>
+        <span dir="ltr">{{ entry.stars|unlocalize }} Stars</span>
+      </li>
+      {% empty %}
+      <li>No completed external refunds in this range.</li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
+</div>
 {% endblock %}

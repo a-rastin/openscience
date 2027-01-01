@@ -4,12 +4,15 @@ from django import forms
 from django.contrib import admin
 from django.template.response import TemplateResponse
 from django.views.decorators.http import require_safe
+from unfold.widgets import UnfoldAdminTextInputWidget
 
 from orders.services import TEHRAN_TZ, parse_tehran_datetime
-from payments.reports import external_stars_totals
+from payments.reports import external_stars
 
 
 class TehranDateField(forms.CharField):
+    widget = UnfoldAdminTextInputWidget(attrs={"dir": "ltr"})
+
     def clean(self, value):
         date = super().clean(value)
         try:
@@ -51,9 +54,7 @@ def external_stars_report(request):
     }
     status = 200
     if form.is_valid():
-        context.update(
-            external_stars_totals(form.cleaned_data["start"], form.cleaned_data["stop"])
-        )
+        context.update(external_stars(form.cleaned_data["start"], form.cleaned_data["stop"]))
     elif form.is_bound:
         status = 400
     request.current_app = admin.site.name
