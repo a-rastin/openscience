@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.db import models
 
 DEFAULT_SYNTHETIC_DATA_TERMS = (
@@ -48,6 +49,18 @@ class UpdateInbox(models.Model):
         indexes = [
             models.Index(fields=["customer", "update_id"]),
         ]
+
+
+class ManagerSecondFactor(models.Model):
+    user = models.OneToOneField(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="manager_second_factor",
+    )
+    secret = models.CharField(max_length=64)
+    failed_attempts = models.PositiveIntegerField(default=0)
+    locked_until = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
 
 
 class MutationRetry(models.Model):

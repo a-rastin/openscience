@@ -1,0 +1,28 @@
+{% extends 'unfold/layouts/unauthenticated.html' %}
+
+{% load i18n unfold %}
+
+{% block title %}
+    Second factor | {{ site_title }}
+{% endblock %}
+
+{% block content %}
+    {% include "unfold/helpers/unauthenticated_title.html" with title=site_title|default:_('Open Science') subtitle=_('Enter your second factor code') %}
+
+    {% if error %}
+        <div class="flex flex-col gap-4 mb-8 *:mb-0">
+            {% include "unfold/helpers/messages/error.html" with error=error %}
+        </div>
+    {% endif %}
+
+    <form action="{% url 'manager_mfa' %}" method="post" id="mfa-form">
+        {% csrf_token %}
+        <div class="form-row">
+            <label for="id_code">{% translate 'Second factor code' %}</label>
+            <input type="text" name="code" id="id_code" inputmode="numeric" autocomplete="one-time-code" autofocus class="vTextField">
+        </div>
+        <div class="submit-row">
+            <button type="submit" class="button">{% translate 'Verify' %}</button>
+        </div>
+    </form>
+{% endblock %}
