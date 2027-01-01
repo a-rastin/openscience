@@ -497,3 +497,4 @@
 | `spec12-ticket09-test04` | One recovered receiver serves only the owning member and repeats no financial effect |
 | `spec12-ticket09-test05` | Meeting both recovery targets cannot pass a drill without verified cutover and alert rerun |
 | `spec12-ticket10-test01` | An upgrade cannot migrate without a verified restorable recovery point |
+| `spec12-ticket10-test02` | Unknown compatibility with running processes blocks migration even with a verified recovery point |
