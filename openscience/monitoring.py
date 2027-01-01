@@ -1,3 +1,5 @@
+import shutil
+import tempfile
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -246,6 +248,58 @@ def _db_guarded(name, action, probe):
         )
 
 
+def _format_bytes(value):
+    if value >= 1024**4:
+        return f"{value / 1024**4:.1f} TiB"
+    if value >= 1024**3:
+        return f"{value / 1024**3:.1f} GiB"
+    if value >= 1024**2:
+        return f"{value / 1024**2:.1f} MiB"
+    if value >= 1024:
+        return f"{value / 1024:.1f} KiB"
+    return f"{value} B"
+
+
+def _existing_path(path):
+    candidate = Path(path)
+    while not candidate.exists() and candidate != candidate.parent:
+        candidate = candidate.parent
+    return candidate
+
+
+def _default_capacity_probe(path):
+    return shutil.disk_usage(_existing_path(path))
+
+
+def _check_storage(name, label, path, probe, *, min_free_bytes, min_ratio):
+    try:
+        total, _used, free = probe(path)
+    except Exception:
+        return HealthCheck(
+            name,
+            False,
+            "failed",
+            f"{label} capacity unavailable",
+            f"Check the {label} mount and rerun the deployment health check.",
+        )
+    ratio = (free / total) if total else 0.0
+    detail = (
+        f"{label} free {_format_bytes(free)} of {_format_bytes(total)} "
+        f"({ratio * 100:.1f}%)"
+    )
+    if free < min_free_bytes or ratio < min_ratio:
+        return HealthCheck(
+            name,
+            False,
+            "warning",
+            detail,
+            f"Free space on the {label} ({_format_bytes(free)} free). Remove "
+            "expired temporary files or expand the persistent volume before "
+            "accepting more uploads.",
+        )
+    return HealthCheck(name, True, "ok", detail)
+
+
 def collect_operational_metrics(
     *,
     now=None,
@@ -410,6 +464,13 @@ def run_deployment_checks(
 ):
     instant = now or _clock_now()
     interval = _interval(interval_seconds)
+    probe = capacity_probe or _default_capacity_probe
+    min_free_bytes = int(
+        getattr(settings, "DEPLOYMENT_MIN_FREE_BYTES", 256 * 1024**2)
+    )
+    min_ratio = float(
+        getattr(settings, "DEPLOYMENT_MIN_FREE_RATIO", 0.10)
+    )
     checks = [
         _check_postgres(database),
         _db_guarded(
@@ -426,6 +487,22 @@ def run_deployment_checks(
             "worker",
             "Restore PostgreSQL connectivity before checking worker progress.",
             lambda: _check_worker(instant, interval),
+        ),
+        _check_storage(
+            "storage_temporary",
+            "temporary disk",
+            tempfile.gettempdir(),
+            probe,
+            min_free_bytes=min_free_bytes,
+            min_ratio=min_ratio,
+        ),
+        _check_storage(
+            "storage_persistent",
+            "persistent volume",
+            settings.PRIVATE_DOCUMENT_ROOT,
+            probe,
+            min_free_bytes=min_free_bytes,
+            min_ratio=min_ratio,
         ),
     ]
     try:
@@ -870,6 +947,59 @@ def _run_operational_metrics_drill():
                 OperationalSample.objects.filter(pk=sample.pk).delete()
 
 
+def _run_storage_capacity_drill():
+    import tempfile
+
+    gib = 1024**3
+    mib = 1024**2
+    old_root = settings.PRIVATE_DOCUMENT_ROOT
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory) / "private-documents"
+        root.mkdir()
+        settings.PRIVATE_DOCUMENT_ROOT = root
+        try:
+            def low_probe(path):
+                if Path(path).resolve() == root.resolve():
+                    return (100 * gib, 99 * gib, 1 * gib)
+                return (1 * gib, 1 * gib - 50 * mib, 50 * mib)
+
+            def healthy_probe(_path):
+                return (100 * gib, 20 * gib, 80 * gib)
+
+            low = run_deployment_checks(
+                now=_clock_now(),
+                database=lambda: True,
+                capacity_probe=low_probe,
+            )
+            temporary_low = low.check("storage_temporary")
+            persistent_low = low.check("storage_persistent")
+            recovered = run_deployment_checks(
+                now=_clock_now(),
+                database=lambda: True,
+                capacity_probe=healthy_probe,
+            )
+            temporary_ok = recovered.check("storage_temporary")
+            persistent_ok = recovered.check("storage_persistent")
+            evidence = {
+                "temporary_warning_detected": str(
+                    not temporary_low.passed
+                    and temporary_low.status == "warning"
+                    and "temporary" in temporary_low.action.lower()
+                ).lower(),
+                "persistent_warning_detected": str(
+                    not persistent_low.passed
+                    and persistent_low.status == "warning"
+                    and "persistent" in persistent_low.action.lower()
+                ).lower(),
+                "temporary_recovered": str(temporary_ok.passed).lower(),
+                "persistent_recovered": str(persistent_ok.passed).lower(),
+            }
+            passed = all(value == "true" for value in evidence.values())
+            return DrillCheck("storage_capacity", passed, evidence)
+        finally:
+            settings.PRIVATE_DOCUMENT_ROOT = old_root
+
+
 def run_failure_drill(*, scenarios=None, now=None):
     base = now or _clock_now()
     selected = list(scenarios) if scenarios else ["poller_progress"]
@@ -881,6 +1011,8 @@ def run_failure_drill(*, scenarios=None, now=None):
             report.checks.append(_run_dependency_failures_drill(base))
         elif name == "operational_metrics":
             report.checks.append(_run_operational_metrics_drill())
+        elif name == "storage_capacity":
+            report.checks.append(_run_storage_capacity_drill())
         else:
             report.checks.append(
                 DrillCheck(
