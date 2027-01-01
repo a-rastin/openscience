@@ -369,3 +369,4 @@
 | `spec10-ticket04-test04` | Confirmation commits the reviewed version and exact 96-hour deadline shown in Tehran Solar Hijri time on dashboard and history |
 | `spec10-ticket04-test05` | Replaying confirmation and racing two Managers records one transition and preserves deadlines |
 | `spec10-ticket05-test01` | Manager registers a revised ZIP for a confirmed Revision, rejects invalid uploads and preserves earlier versions |
+| `spec10-ticket05-test02` | Marking revised files ready queues release once, keeps the Revision open and retries a failed mirror |
