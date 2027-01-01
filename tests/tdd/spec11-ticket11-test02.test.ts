@@ -107,6 +107,11 @@ test("Wallet-funded Final Payment and paid Revision fee appear under their own p
       )
     ).rows[0].id;
 
+    const unpaidRevisionOrder = await reportDepositOrder(
+      client,
+      customer,
+      "unpaid-revision-order-111102",
+    );
     const unpaidRevision = (
       await client.query<{ id: string }>(
         `INSERT INTO revisions_revision
@@ -114,7 +119,7 @@ test("Wallet-funded Final Payment and paid Revision fee appear under their own p
             submitted_at, eligibility, request_text, created_at)
          VALUES ($1, 'unpaid-rev-111102', 100, 'awaiting_fee', NULL, 1, $2,
                  'paid', 'Unpaid revision', $2) RETURNING id`,
-        [revisionOrder, settledAt],
+        [unpaidRevisionOrder, settledAt],
       )
     ).rows[0].id;
     await client.query(
