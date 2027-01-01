@@ -3,7 +3,12 @@ import uuid
 
 from django import forms
 from django.contrib import admin, messages
+from django.contrib.auth import get_permission_codename
+from django.core.exceptions import PermissionDenied
 from django.db import DatabaseError
+from django.http import Http404
+from django.shortcuts import redirect, render
+from django.urls import path, reverse
 from django.utils.html import format_html
 from unfold.admin import ModelAdmin
 
@@ -13,6 +18,9 @@ from outbox.models import NotificationPolicy, OutboxWork, RefundPortion
 from outbox.notifications import (
     InvalidNotificationPolicy,
     NotificationPolicyConflict,
+    NotificationRetryConflict,
+    NotificationRetryNotFound,
+    retry_notification,
     update_notification_policy,
 )
 from outbox.refunds import evidence_summary
@@ -278,6 +286,16 @@ class OutboxWorkAdmin(ModelAdmin):
         *tuple(field.name for field in OutboxWork._meta.fields),
     )
 
+    def get_urls(self):
+        return [
+            path(
+                "<int:work_id>/retry-notification/",
+                self.admin_site.admin_view(self.retry_notification_view),
+                name="outbox_outboxwork_retry_notification",
+            ),
+            *super().get_urls(),
+        ]
+
     @admin.display(description="Target")
     def target(self, obj):
         payload = obj.payload if isinstance(obj.payload, dict) else {}
@@ -285,6 +303,78 @@ class OutboxWorkAdmin(ModelAdmin):
             payload.get("order_reference")
             or payload.get("reference")
             or "-"
+        )
+
+    def retry_notification_view(self, request, work_id):
+        opts = self.opts
+        codename = get_permission_codename("change", opts)
+        if not request.user.has_perm(f"{opts.app_label}.{codename}"):
+            raise PermissionDenied
+        work = OutboxWork.objects.filter(pk=work_id).first()
+        if work is None or work.work_type != "notification":
+            raise Http404
+        template = "admin/outbox/outboxwork/retry_notification.html"
+        correlation_key = request.POST.get("correlation_key", "").strip()
+        reason = request.POST.get("reason", "").strip()
+        error = None
+        status = 200
+        if request.method == "POST":
+            try:
+                retried = retry_notification(
+                    work.pk,
+                    actor=request.user,
+                    correlation_key=correlation_key,
+                    reason=reason,
+                )
+            except NotificationRetryNotFound:
+                raise Http404
+            except NotificationRetryConflict as exc:
+                if exc.reason == "notification_completed":
+                    error = "This notice is already completed and cannot be retried."
+                elif exc.reason == "notification_not_failed":
+                    error = "Only a failed notification can be retried."
+                elif exc.reason == "retry_key_conflict":
+                    error = "Retry key belongs to a different recovery action."
+                elif exc.reason == "invalid_correlation_key":
+                    error = "Retry key must be between 1 and 64 characters."
+                    status = 400
+                else:
+                    error = "This notice cannot be retried."
+                if exc.reason != "invalid_correlation_key":
+                    status = 409
+            except ValueError as exc:
+                error = str(exc)
+                status = 400
+            except DatabaseError:
+                logger.error(
+                    "manager_action_failed operation=retry_notification "
+                    "reason=database_error"
+                )
+                error = (
+                    "The recovery action could not be saved with its audit "
+                    "entry. Retry the same action."
+                )
+                status = 503
+            else:
+                messages.success(request, "Notification retry queued.")
+                return redirect(
+                    reverse(
+                        "admin:outbox_outboxwork_change",
+                        args=[retried.pk],
+                        current_app=self.admin_site.name,
+                    )
+                )
+        return render(
+            request,
+            template,
+            {
+                "title": "Retry notification",
+                "work": work,
+                "correlation_key": correlation_key or uuid.uuid4().hex,
+                "reason": reason,
+                "error": error,
+            },
+            status=status,
         )
 
     @admin.display(description="Unresolved portions")
