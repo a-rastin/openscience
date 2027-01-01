@@ -403,3 +403,4 @@
 | `spec11-ticket05-test04` | Invalid and stale configuration edits are rejected while failed audit writes roll back settings and identical retries commit once |
 | `spec11-ticket06-test01` | Manager debit against reserved credit is rejected while a partial debit and compensating credit keep the original grant |
 | `spec11-ticket06-test02` | Adjustment validation rejects blank reasons and non-whole amounts while a compensating credit keeps the original ledger entry and grant |
+| `spec11-ticket06-test03` | Adjustment audit traces a redacted change and a failed audit write rolls back credits and debits |
