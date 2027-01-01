@@ -413,3 +413,4 @@
 | `spec11-ticket10-test01` | Adjacent Tehran dates count each external Stars receipt once across midnight |
 | `spec11-ticket10-test02` | External Stars receipts reject reversed and invalid Solar Hijri ranges |
 | `spec11-ticket10-test03` | Gross external Stars come from verified receipts across all payment purposes |
+| `spec11-ticket10-test04` | External refunds reduce net Stars once in the Tehran range where they complete |
