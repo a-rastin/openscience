@@ -10,6 +10,8 @@
 
 {% if net_stars is not None %}
 <dl>
+  <dt>Gross external receipts (Stars)</dt>
+  <dd id="gross-stars">{{ gross_stars|unlocalize }}</dd>
   <dt>Net external receipts (Stars)</dt>
   <dd id="net-stars">{{ net_stars|unlocalize }}</dd>
 </dl>

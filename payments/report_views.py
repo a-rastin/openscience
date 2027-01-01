@@ -51,9 +51,10 @@ def external_stars_report(request):
     }
     status = 200
     if form.is_valid():
-        context["net_stars"] = gross_external_stars(
+        gross = gross_external_stars(
             form.cleaned_data["start"], form.cleaned_data["stop"]
         )
+        context.update(gross_stars=gross, net_stars=gross)
     elif form.is_bound:
         status = 400
     request.current_app = admin.site.name
