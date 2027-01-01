@@ -390,3 +390,4 @@
 | `spec11-ticket02-test04` | Direct, bulk and forged edits to audit and financial history or lifecycle flags are blocked while authorized actions still work |
 | `spec11-ticket03-test01` | Two Managers editing the same Customer version preserve the winning edit, show the latest version and allow reviewed resubmission |
 | `spec11-ticket03-test02` | Saving a valid display name reloads the record with redacted audit while overlong input makes no change |
+| `spec11-ticket03-test03` | Profile edits reject forged identity, Deposit, Wallet and invitation attribution changes while keeping links intact |
