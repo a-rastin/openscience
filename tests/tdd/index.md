@@ -366,3 +366,4 @@
 | `spec10-ticket04-test01` | Manager inspects current request and version history and opening a document is audited without contents |
 | `spec10-ticket04-test02` | Confirmation requires a free Revision or settled fee and keeps a timely free Amendment after the cutoff |
 | `spec10-ticket04-test03` | Racing a Revision amendment against confirmation preserves reviewed content or requires fresh review |
+| `spec10-ticket04-test04` | Confirmation commits the reviewed version and exact 96-hour deadline shown in Tehran Solar Hijri time on dashboard and history |
