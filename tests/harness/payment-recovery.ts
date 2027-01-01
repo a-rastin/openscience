@@ -37,12 +37,16 @@ export function recoveryCommand(...args: string[]) {
   });
 }
 
-export async function recoveryHistory(starTransactions: object[]) {
+export function recoveryHistory(starTransactions: object[]) {
+  return recoveryTelegram({ starTransactions });
+}
+
+export async function recoveryTelegram(control: object) {
   const state = readHarnessState();
   const response = await fetch(`${state.telegramApiBaseUrl}/__control/telegram`, {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ starTransactions }),
+    body: JSON.stringify(control),
   });
   expect(response.ok).toBe(true);
 }
