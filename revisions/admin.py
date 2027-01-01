@@ -15,7 +15,7 @@ from django.views.decorators.http import require_GET
 from unfold.admin import ModelAdmin
 
 from audit.models import ManagerAction
-from orders.models import DocumentDeletion, FileReference
+from orders.models import DeliverySend, DocumentDeletion, FileReference
 from orders.services import format_tehran_datetime
 from revisions import services as revisions_services
 from revisions.models import Revision, RevisionVersion
@@ -44,6 +44,7 @@ class RevisionAdmin(ModelAdmin):
         "version_history",
         "confirmed_at",
         "deadline",
+        "delivery_evidence",
     )
     readonly_fields = fields
     search_fields = ("reference", "order__reference")
@@ -86,6 +87,24 @@ class RevisionAdmin(ModelAdmin):
         if obj.due_at is None:
             return "-"
         return format_tehran_datetime(obj.due_at)
+
+    @admin.display(description="Delivery evidence")
+    def delivery_evidence(self, obj):
+        send = (
+            DeliverySend.objects.filter(
+                order=obj.order,
+                file_reference__revision=obj,
+            )
+            .order_by("-id")
+            .first()
+        )
+        if send is None:
+            return "-"
+        return (
+            f"v{send.version} · message {send.message_id} · "
+            f"{format_tehran_datetime(send.sent_at)} · "
+            f"recipient {send.recipient_telegram_id}"
+        )
 
     def _document_url(self, revision, document):
         url = reverse(

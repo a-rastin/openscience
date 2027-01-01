@@ -35,7 +35,13 @@ from orders.intake import (
     start_intake,
 )
 from orders import delivery as deliveries
-from orders.models import FileReference, IntakeDraft, Order, TitleEditPrompt
+from orders.models import (
+    DeliverySend,
+    FileReference,
+    IntakeDraft,
+    Order,
+    TitleEditPrompt,
+)
 from orders.services import (
     STATE_LABELS,
     TitleEditConflict,
@@ -184,6 +190,22 @@ def _order_history_response(customer, cursor):
                         "\nمهلت اصلاحیه: "
                         f"{format_tehran_datetime(deadline)}"
                     )
+        delivered_revision = (
+            Revision.objects.filter(order=order, status="delivered")
+            .order_by("-id")
+            .first()
+        )
+        if delivered_revision is not None:
+            delivered_send = (
+                DeliverySend.objects.filter(
+                    order=order,
+                    file_reference__revision=delivered_revision,
+                )
+                .order_by("-id")
+                .first()
+            )
+            if delivered_send is not None:
+                entry += f"\nنسخه تحویل‌شده: {delivered_send.version}"
         lines.append(entry)
         buttons.append(
             {

@@ -395,6 +395,39 @@ def _apply_attempt_result_locked(attempt, order, result):
     if order.state == "paid_awaiting_delivery":
         order.state = "delivered"
         order.save(update_fields=["state"])
+    if attempt.file_reference_id is not None:
+        from revisions.models import Revision
+
+        archive = FileReference.objects.filter(
+            pk=attempt.file_reference_id, order=order
+        ).first()
+        if archive is not None and archive.revision_id is not None:
+            revision = (
+                Revision.objects.select_for_update()
+                .filter(
+                    pk=archive.revision_id,
+                    order=order,
+                    status="confirmed",
+                )
+                .first()
+            )
+            if revision is not None:
+                revision_archive = (
+                    FileReference.objects.filter(
+                        order=order,
+                        revision=revision,
+                        purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+                    )
+                    .order_by("-id")
+                    .first()
+                )
+                if (
+                    revision_archive is not None
+                    and revision_archive.pk == archive.pk
+                    and archive.version == attempt.version == send.version
+                ):
+                    revision.status = "delivered"
+                    revision.save(update_fields=["status"])
     return send, None
 
 

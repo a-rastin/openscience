@@ -149,6 +149,9 @@ def test_confirmed_revised_delivery_closes_only_matching_revision_records_eviden
     monkeypatch.setattr(
         "outbox.worker.require_channel_membership", lambda _telegram_id: None
     )
+    monkeypatch.setattr(
+        "access.views.require_channel_membership", lambda _telegram_id: None
+    )
     manager = get_user_model().objects.create_user(
         username="revision-complete-manager-105004",
         password="unused-password",
