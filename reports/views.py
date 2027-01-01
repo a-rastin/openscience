@@ -9,8 +9,10 @@ from outbox import clock
 from reports.queries import (
     InvalidWorkListFilter,
     outstanding_amounts,
+    overdue_orders,
     overdue_revisions,
     pending_refunds,
+    unfulfilled_orders,
 )
 
 
@@ -36,6 +38,10 @@ def work_lists_view(request):
     deadline = request.GET.get("deadline", "").strip() or None
     now = clock.now()
     try:
+        unfulfilled = unfulfilled_orders(
+            now=now, state=state, deadline=deadline
+        )
+        overdue = overdue_orders(now=now, state=state, deadline=deadline)
         revisions = overdue_revisions(
             now=now, state=state, deadline=deadline
         )
@@ -98,6 +104,26 @@ def work_lists_view(request):
                 ),
             }
         )
+    def order_rows(orders):
+        return [
+            {
+                "order": order,
+                "customer": order.customer,
+                "deadline": (
+                    format_tehran_datetime(order.due_at)
+                    if order.due_at is not None
+                    else "—"
+                ),
+                "order_url": reverse(
+                    "admin:orders_order_change", args=[order.pk]
+                ),
+                "customer_url": reverse(
+                    "admin:access_customer_change", args=[order.customer_id]
+                ),
+            }
+            for order in orders
+        ]
+
     revision_rows = [
         {
             "revision": revision,
@@ -127,6 +153,8 @@ def work_lists_view(request):
             "filters": {"state": state or "", "deadline": deadline or ""},
             "amount_rows": amount_rows,
             "refund_rows": refund_rows,
+            "unfulfilled_rows": order_rows(unfulfilled),
+            "overdue_order_rows": order_rows(overdue),
             "revision_rows": revision_rows,
         },
     )

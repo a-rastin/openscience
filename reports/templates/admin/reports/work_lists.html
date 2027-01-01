@@ -84,6 +84,62 @@
     {% endif %}
   </section>
 
+  <section id="unfulfilled-orders">
+    <h2>Unfulfilled Orders</h2>
+    {% if unfulfilled_rows %}
+    <table>
+      <thead>
+        <tr>
+          <th>Order</th>
+          <th>Customer</th>
+          <th>State</th>
+          <th>Deadline (Tehran Solar Hijri)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in unfulfilled_rows %}
+        <tr>
+          <td><a href="{{ row.order_url }}">{{ row.order.reference }}</a></td>
+          <td><a href="{{ row.customer_url }}">{{ row.customer.telegram_id }} - {{ row.customer.display_name }}</a></td>
+          <td>{{ row.order.state }}</td>
+          <td>{{ row.deadline }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No unfulfilled Orders.</p>
+    {% endif %}
+  </section>
+
+  <section id="overdue-orders">
+    <h2>Overdue Orders</h2>
+    {% if overdue_order_rows %}
+    <table>
+      <thead>
+        <tr>
+          <th>Order</th>
+          <th>Customer</th>
+          <th>State</th>
+          <th>Deadline (Tehran Solar Hijri)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in overdue_order_rows %}
+        <tr>
+          <td><a href="{{ row.order_url }}">{{ row.order.reference }}</a></td>
+          <td><a href="{{ row.customer_url }}">{{ row.customer.telegram_id }} - {{ row.customer.display_name }}</a></td>
+          <td>{{ row.order.state }}</td>
+          <td>{{ row.deadline }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No overdue Orders.</p>
+    {% endif %}
+  </section>
+
   <section id="overdue-revisions">
     <h2>Overdue Revisions</h2>
     {% if revision_rows %}

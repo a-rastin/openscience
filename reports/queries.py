@@ -211,6 +211,37 @@ def pending_refunds():
     return rows
 
 
+INACTIVE_ORDER_STATES = ("declined", "delivered")
+
+
+def _active_orders():
+    return Order.objects.exclude(state__in=INACTIVE_ORDER_STATES).select_related(
+        "customer"
+    )
+
+
+def unfulfilled_orders(*, now=None, state=None, deadline=None):
+    now = now or clock.now()
+    queryset = _active_orders().filter(
+        Q(due_at__isnull=True) | Q(due_at__gte=now)
+    )
+    if state:
+        queryset = queryset.filter(state=state)
+    queryset = _deadline_filter(queryset, "due_at", now, deadline)
+    return list(queryset.order_by("due_at", "id"))
+
+
+def overdue_orders(*, now=None, state=None, deadline=None):
+    now = now or clock.now()
+    queryset = _active_orders().filter(
+        due_at__isnull=False, due_at__lt=now
+    )
+    if state:
+        queryset = queryset.filter(state=state)
+    queryset = _deadline_filter(queryset, "due_at", now, deadline)
+    return list(queryset.order_by("due_at", "id"))
+
+
 def overdue_revisions(*, now=None, state=None, deadline=None):
     now = now or clock.now()
     queryset = (
