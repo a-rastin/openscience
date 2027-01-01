@@ -43,6 +43,11 @@ def notification_retry_conflict_reason(work, *, now=None):
         "skipped",
     }:
         return "notification_completed"
+    if (
+        isinstance(work.outcome, dict)
+        and work.outcome.get("state") == "succeeded"
+    ):
+        return "notification_completed"
     if not (
         work.status == "exhausted"
         or (
