@@ -46,6 +46,7 @@ export function databaseDump() {
 
 export function encryptedSet(fixture: ReturnType<typeof recoveryFixture>, cutoff: string, options: {
   invalidChecksum?: boolean;
+  missingCaddyfile?: boolean;
 } = {}) {
   const dump = join(fixture.directory, "database.dump");
   const path = join(fixture.directory, "set.zip");
@@ -53,8 +54,12 @@ export function encryptedSet(fixture: ReturnType<typeof recoveryFixture>, cutoff
   succeeded(command(".venv/bin/python", ["-c", `
 import hashlib, json, sys, zipfile
 from pathlib import Path
-path, dump, cutoff, invalid = sys.argv[1:]
-files = {"database.dump": Path(dump).read_bytes(), "config/deployment.env": b"synthetic config"}
+path, dump, cutoff, invalid, missing = sys.argv[1:]
+files = {"database.dump": Path(dump).read_bytes(), "config/deployment.env": b"synthetic config",
+    "config/compose.yaml": b"services: {}", "config/compose.resolved.json": b"{}",
+    "config/Dockerfile": b"FROM scratch"}
+if missing != "true":
+    files["config/Caddyfile"] = b"synthetic proxy config"
 with zipfile.ZipFile(path, "w") as archive:
     for name, data in files.items():
         archive.writestr(name, data)
@@ -62,7 +67,7 @@ with zipfile.ZipFile(path, "w") as archive:
     if invalid == "true":
         digests["config/deployment.env"] = "0" * 64
     archive.writestr("manifest.json", json.dumps({"cutoff": cutoff, "release": "test-release", "files": digests}))
-`, path, dump, cutoff, String(options.invalidChecksum ?? false)]));
+`, path, dump, cutoff, String(options.invalidChecksum ?? false), String(options.missingCaddyfile ?? false)]));
   return fixture.encrypt(path);
 }
 

@@ -473,3 +473,4 @@
 | `spec12-ticket06-test02` | A missed run warns before 24 hours and only successful verification clears the warning |
 | `spec12-ticket06-test03` | Coordinated capture rejects a changed file and the verified encrypted set agrees with PostgreSQL |
 | `spec12-ticket06-test04` | A deletion after capture is encrypted and independently recoverable without the original database |
+| `spec12-ticket06-test05` | Isolated verification rejects missing, corrupted and undecryptable recovery sets and falls back to the previous point |
