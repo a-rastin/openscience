@@ -12,6 +12,7 @@ import { harnessStatePath, type HarnessState } from "./state";
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
 const python = join(root, ".venv/bin/python");
+const containerRuntime = process.env.OPENSCIENCE_TEST_OCI ?? "docker";
 
 async function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -82,7 +83,7 @@ function stopServer(server: ChildProcess | undefined): Promise<void> {
 
 function removeContainer(name: string | undefined): void {
   if (!name) return;
-  spawnSync("docker", ["rm", "-f", name], { stdio: "ignore" });
+  spawnSync(containerRuntime, ["rm", "-f", name], { stdio: "ignore" });
 }
 
 async function readRawBody(request: IncomingMessage): Promise<Buffer> {
@@ -291,7 +292,7 @@ export default async function setup(): Promise<() => Promise<void>> {
 
   try {
     const run = spawnSync(
-      "docker",
+      containerRuntime,
       [
         "run",
         "--rm",
