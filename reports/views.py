@@ -10,6 +10,7 @@ from reports.queries import (
     InvalidWorkListFilter,
     outstanding_amounts,
     overdue_revisions,
+    pending_refunds,
 )
 
 
@@ -72,6 +73,31 @@ def work_lists_view(request):
                 "origin_label": origin_label,
             }
         )
+    refund_rows = []
+    for row in pending_refunds():
+        refund_rows.append(
+            {
+                **row,
+                "work_url": reverse(
+                    "admin:outbox_outboxwork_change", args=[row["work"].pk]
+                ),
+                "order_url": (
+                    reverse(
+                        "admin:orders_order_change", args=[row["order"].pk]
+                    )
+                    if row["order"] is not None
+                    else None
+                ),
+                "deposit_url": (
+                    reverse(
+                        "admin:payments_paymentobligation_change",
+                        args=[row["deposit_obligation"].pk],
+                    )
+                    if row["deposit_obligation"] is not None
+                    else None
+                ),
+            }
+        )
     revision_rows = [
         {
             "revision": revision,
@@ -100,6 +126,7 @@ def work_lists_view(request):
             "title": "Outstanding and overdue work",
             "filters": {"state": state or "", "deadline": deadline or ""},
             "amount_rows": amount_rows,
+            "refund_rows": refund_rows,
             "revision_rows": revision_rows,
         },
     )

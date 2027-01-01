@@ -50,6 +50,40 @@
     {% endif %}
   </section>
 
+  <section id="pending-refunds">
+    <h2>Pending refunds</h2>
+    {% if refund_rows %}
+    <table>
+      <thead>
+        <tr>
+          <th>Refund</th>
+          <th>Order</th>
+          <th>Original Deposit</th>
+          <th>Unresolved portions</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for row in refund_rows %}
+        <tr>
+          <td><a href="{{ row.work_url }}">{{ row.work.effect_key }}</a> · {{ row.work.status }}</td>
+          <td>{% if row.order %}<a href="{{ row.order_url }}">{{ row.order.reference }}</a>{% else %}—{% endif %}</td>
+          <td>{% if row.deposit_url %}<a href="{{ row.deposit_url }}">Original Deposit #{{ row.deposit_obligation.pk }}</a>{% else %}—{% endif %}</td>
+          <td>
+            <ul>
+              {% for portion in row.portions %}
+              <li>{{ portion.portion_key }} · {{ portion.amount }} Stars · {{ portion.status }}</li>
+              {% endfor %}
+            </ul>
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+    {% else %}
+    <p>No pending refunds.</p>
+    {% endif %}
+  </section>
+
   <section id="overdue-revisions">
     <h2>Overdue Revisions</h2>
     {% if revision_rows %}

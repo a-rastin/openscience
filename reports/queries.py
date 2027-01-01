@@ -1,6 +1,8 @@
 from django.db.models import Q
 
+from orders.models import Order
 from outbox import clock
+from outbox.models import OutboxWork, RefundPortion
 from payments.models import PaymentAttempt, PaymentObligation
 from revisions.models import Revision
 
@@ -117,6 +119,95 @@ def outstanding_amounts():
             row["purpose"],
         )
     )
+    return rows
+
+
+def pending_refunds():
+    portions = list(
+        RefundPortion.objects.filter(
+            work__work_type="refund",
+            work__completed_at__isnull=True,
+        )
+        .exclude(work__status="completed")
+        .exclude(status="completed")
+        .select_related("work")
+        .order_by("work_id", "id")
+    )
+    grouped = {}
+    for portion in portions:
+        grouped.setdefault(portion.work_id, []).append(portion)
+    if not grouped:
+        return []
+    works = {
+        work.pk: work
+        for work in OutboxWork.objects.filter(pk__in=grouped).order_by("id")
+    }
+    references = set()
+    deposit_ids = set()
+    for work in works.values():
+        payload = work.payload if isinstance(work.payload, dict) else {}
+        reference = payload.get("order_reference") or payload.get("reference")
+        if isinstance(reference, str) and reference:
+            references.add(reference)
+        obligation_id = payload.get("deposit_obligation_id")
+        if (
+            isinstance(obligation_id, int)
+            and not isinstance(obligation_id, bool)
+            and obligation_id > 0
+        ):
+            deposit_ids.add(obligation_id)
+    orders = {
+        order.reference: order
+        for order in Order.objects.filter(reference__in=references).select_related(
+            "customer"
+        )
+    }
+    deposits = {
+        obligation.pk: obligation
+        for obligation in PaymentObligation.objects.filter(
+            pk__in=deposit_ids
+        )
+    }
+    missing_orders = [
+        order.pk
+        for order in orders.values()
+        if not any(
+            obligation.quote.order_id == order.pk
+            for obligation in deposits.values()
+        )
+    ]
+    if missing_orders:
+        for obligation in PaymentObligation.objects.filter(
+            quote__order_id__in=missing_orders, kind="deposit"
+        ):
+            deposits.setdefault(obligation.pk, obligation)
+    deposit_by_order = {
+        obligation.quote.order_id: obligation
+        for obligation in deposits.values()
+    }
+    rows = []
+    for work_id in sorted(grouped):
+        work = works[work_id]
+        payload = work.payload if isinstance(work.payload, dict) else {}
+        reference = payload.get("order_reference") or payload.get("reference")
+        order = orders.get(reference) if isinstance(reference, str) else None
+        deposit = None
+        obligation_id = payload.get("deposit_obligation_id")
+        if (
+            isinstance(obligation_id, int)
+            and not isinstance(obligation_id, bool)
+        ):
+            deposit = deposits.get(obligation_id)
+        if order is not None:
+            deposit = deposit or deposit_by_order.get(order.pk)
+        rows.append(
+            {
+                "work": work,
+                "order": order,
+                "deposit_obligation": deposit,
+                "portions": grouped[work_id],
+            }
+        )
     return rows
 
 
