@@ -2,11 +2,13 @@
 
 import argparse
 from datetime import datetime, timezone
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,6 +38,90 @@ def decrypt(ciphertext, plaintext, keyring):
         check=True,
     )
 
+
+
+def send(plaintext, client, command, *, timeout=None):
+    with tempfile.TemporaryDirectory(prefix="backup-client-") as temporary:
+        ciphertext = Path(temporary) / "upload.gpg"
+        subprocess.run(
+            ["gpg", "--no-options", "--homedir", temporary, "--batch", "--no-tty",
+             "--compress-algo", "none", "--recipient-file", client / "recipient.gpg",
+             "--output", ciphertext, "--encrypt"],
+            stdin=plaintext, stderr=subprocess.DEVNULL, check=True, timeout=timeout,
+        )
+        with ciphertext.open("rb") as stream:
+            result = subprocess.run(
+                ["ssh", "-F", client / "ssh_config", "-oBatchMode=yes", "-oStrictHostKeyChecking=yes",
+                 "-oServerAliveInterval=15", "-oServerAliveCountMax=3",
+                 "-oConnectTimeout=10", "openscience-recovery", command],
+                stdin=stream, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                check=True, timeout=timeout,
+            )
+    if json.loads(result.stdout).get("state") != "verified":
+        raise BackupError("receiver did not verify the upload")
+    return result.stdout
+
+
+def capture(env_file, client):
+    project = Path(__file__).resolve().parent.parent
+    compose = ["docker", "compose", "--env-file", env_file.resolve(), "-f", "compose.yaml"]
+    override = project / "deploy/compose.backup.yaml"
+    if override.is_file():
+        compose.extend(["-f", str(override)])
+
+    def run(*args, stdout=subprocess.PIPE):
+        return subprocess.run(
+            [*compose, *args], cwd=project, stdin=subprocess.DEVNULL, stdout=stdout,
+            stderr=subprocess.DEVNULL, check=True,
+        ).stdout
+
+    with env_file.open("rb") as environment, tempfile.TemporaryDirectory(prefix="backup-capture-") as staging:
+        fcntl.flock(environment, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        staging = Path(staging)
+        archive_path, database = staging / "set.zip", staging / "database.dump"
+        resolved = run("config", "--format", "json")
+        release = json.loads(resolved)["services"]["django"]["environment"]["DEPLOYMENT_VERSION"]
+        runtime_release = run("exec", "-T", "django", "printenv", "DEPLOYMENT_VERSION").decode().strip()
+        if release != runtime_release or release in {"", "unknown", "replace-with-release-version"}:
+            raise BackupError("set the compatible release on the running deployment")
+        config = {name: (project / name).read_bytes() for name in ("compose.yaml", "Caddyfile", "Dockerfile")}
+        if override.is_file():
+            config["deploy/compose.backup.yaml"] = override.read_bytes()
+        config.update({"deployment.env": environment.read(), "compose.resolved.json": resolved})
+
+        running = run("ps", "--services", "--filter", "status=running").decode().splitlines()
+        writers = sorted(set(running) & {"django", "poller", "dispatcher", "worker"})
+        if "django" not in writers or "postgres" not in running:
+            raise BackupError("deployment is not running")
+        try:
+            run("stop", "--timeout", "60", *writers)
+            cutoff = datetime.now(timezone.utc)
+            with database.open("wb") as dump:
+                run("exec", "-T", "postgres", "sh", "-ec",
+                    'PGPASSWORD="$POSTGRES_PASSWORD" exec pg_dump -Fc -U "$POSTGRES_USER" "$POSTGRES_DB"', stdout=dump)
+            with archive_path.open("wb") as documents:
+                run("run", "--rm", "--no-deps", "-T", "django", "python", "manage.py", "backup_documents",
+                    stdout=documents)
+        finally:
+            run("start", *writers)
+
+        with zipfile.ZipFile(archive_path, "a") as archive:
+            archive.write(database, "database.dump")
+            for name, data in config.items():
+                archive.writestr(f"config/{name}", data)
+            members = {}
+            for name in archive.namelist():
+                with archive.open(name) as stream:
+                    members[name] = file_digest(stream)
+            archive.writestr("manifest.json", json.dumps({
+                "cutoff": cutoff.isoformat(), "release": release, "files": members,
+            }))
+        with archive_path.open("rb") as archive:
+            sys.stdout.buffer.write(send(archive, client, "receive"))
+
+
+def terminate(signum, frame):
+    raise BackupError("capture interrupted")
 
 def verify(ciphertext, keyring):
     with tempfile.TemporaryFile() as plaintext:
@@ -113,12 +199,25 @@ def status(store, keyring, now):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--store", type=Path, required=True)
-    parser.add_argument("--keyring", type=Path, required=True)
+    parser.add_argument("--store", type=Path)
+    parser.add_argument("--keyring", type=Path)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("receive")
     commands.add_parser("status").add_argument("--now", type=parse_time)
+    capture_command = commands.add_parser("capture")
+    capture_command.add_argument("--env-file", type=Path, required=True)
+    capture_command.add_argument("--client", type=Path, required=True)
     args = parser.parse_args()
+    if args.command == "capture":
+        signal.signal(signal.SIGTERM, terminate)
+        try:
+            capture(args.env_file, args.client)
+        except INVALID_SET:
+            print("Backup capture failed", file=sys.stderr)
+            return 1
+        return 0
+    if args.store is None or args.keyring is None:
+        parser.error("--store and --keyring are required on the recovery host")
     try:
         if args.command == "receive":
             receive(args.store, args.keyring, sys.stdin.buffer)
