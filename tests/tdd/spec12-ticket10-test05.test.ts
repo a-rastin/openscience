@@ -33,7 +33,7 @@ test("An incompatible rollback pauses the deployment, restores and reconciles be
     expect(drill.appImages()).toEqual([]);
     expect(drill.sql("SELECT count(*) FROM information_schema.columns WHERE table_name='catalog_rate' AND column_name='base_price_v2'")).toBe("1");
 
-    const resumed = drill.restoreAndResume(recovery.cutoff);
+    const resumed = await drill.restoreAndResume(recovery.cutoff);
     expect(resumed.reconciled).toMatchObject({ history_complete: true });
     expect(resumed.replayed).toMatchObject({ inbox_remaining: 0 });
     expect(drill.sql("SELECT count(*) FROM information_schema.columns WHERE table_name='catalog_rate' AND column_name='base_price'")).toBe("1");
@@ -42,6 +42,9 @@ test("An incompatible rollback pauses the deployment, restores and reconciles be
     expect(drill.running("poller")).not.toBe("");
     expect(drill.appImages()).toEqual(Array(4).fill(upgrade.report.current.image));
     expect(await drill.orderDetail()).toMatchObject({ status: 200, body: { order: { reference: "release-order" } } });
+    await expect.poll(() => {
+      try { return drill.manage("deployment_health"); } catch { return ""; }
+    }, { timeout: 30_000 }).toContain("Deployment health: healthy");
     const health = drill.manage("deployment_health");
     for (const check of ["postgres", "poller", "dispatch", "worker", "storage_temporary", "storage_persistent"]) {
       expect(health).toMatch(new RegExp(`PASS ${check} (?:ok|idle)`));

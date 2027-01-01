@@ -128,6 +128,32 @@ def main():
         else "rollback_compatibility"
     )
     if compatibility != "compatible":
+        if args.action == "upgrade":
+            return finish("blocked", compatibility_check)
+        phase = "release_plan"
+        try:
+            with args.env_file.open("rb") as environment:
+                fcntl.flock(environment, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                current = report["current"] = image_info(args.current)
+                candidate = report["candidate"] = image_info(args.candidate)
+                if current == candidate or current["release"] == candidate["release"]:
+                    raise ReleaseError("distinct_releases")
+                age = datetime.now(timezone.utc) - datetime.fromisoformat(point["cutoff"])
+                if point["release"] != current["release"] or not timedelta(0) <= age < timedelta(days=1):
+                    raise ReleaseError("current_release_recovery_point")
+                compose = compose_for(args.env_file, current)
+                isolated_configuration(compose)
+                running_application(compose, candidate)
+                compose("stop", "--timeout", "10", "poller")
+                compose("stop", "--timeout", "10", "dispatcher", "worker")
+                compose("stop", "--timeout", "10", "django")
+                if any(running(compose, service) for service in APPLICATIONS):
+                    raise ReleaseError("paused_application")
+                report["paused"] = True
+        except ReleaseError as error:
+            return finish("blocked", str(error))
+        except (INVALID_SET, OSError, subprocess.SubprocessError):
+            return finish("blocked", phase)
         return finish("blocked", compatibility_check)
     report[compatibility_check] = compatibility
 

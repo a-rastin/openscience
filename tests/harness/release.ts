@@ -346,13 +346,13 @@ with transaction.atomic():
     }
 
     function appImages() {
-      const ids = services.flatMap((service) => running(service));
+      const ids = services.flatMap((service) => running(service).split(/\s+/)).filter(Boolean);
       if (ids.length === 0) return [];
       return JSON.parse(String(succeeded(command("kiri", ["inspect", ...ids]))))
         .map((container: { Image: string }) => container.Image);
     }
 
-    function restoreAndResume(cutoff: string) {
+    async function restoreAndResume(cutoff: string) {
       if (services.some((service) => running(service))) {
         throw new Error("application services must be paused before restore");
       }
@@ -391,10 +391,13 @@ if target.exists():
 target.mkdir(parents=True, exist_ok=True)
 shutil.copytree(source, target, dirs_exist_ok=True)
 `], { env: processEnv, timeout: 30_000 }));
-      const runManage = (extra: string[], environment: string[] = []) => String(succeeded(command("kiri",
-        [...args, "run", "--rm", "--no-deps", "-T", ...environment, "django", "python", "manage.py", ...extra],
-      { env: processEnv, timeout: 60_000 }))).trim();
-      runManage(["shell", "-c", `
+      const runManage = async (extra: string[], environment: string[] = []) => {
+        const { stdout } = await promisify(execFile)("kiri",
+          [...args, "run", "--rm", "--no-deps", "-T", ...environment, "django", "python", "manage.py", ...extra],
+          { env: processEnv, timeout: 60_000, maxBuffer: 16 * 1024 * 1024 });
+        return stdout.trim();
+      };
+      await runManage(["shell", "-c", `
 from audit.models import ManagerAction
 from django.contrib.auth import get_user_model
 ManagerAction.objects.create(manager=get_user_model().objects.get(username="release-manager"),
@@ -402,10 +405,10 @@ ManagerAction.objects.create(manager=get_user_model().objects.get(username="rele
     correlation_key="release-rollback-validation")
 `]);
       succeeded(compose("exec", "-T", "valkey", "valkey-cli", "-n", "1", "FLUSHDB"));
-      const reconciled = JSON.parse(runManage(["reconcile_recovery", "--actor", "release-manager",
-        "--cutoff", cutoff], ["-e", "OPENSCIENCE_ENV=restore"]).split("\n").at(-1)!);
-      const replayed = JSON.parse(runManage(["replay_recovery", "--actor", "release-manager",
-        "--cutoff", cutoff]).split("\n").at(-1)!);
+      const reconciled = JSON.parse((await runManage(["reconcile_recovery", "--actor", "release-manager",
+        "--cutoff", cutoff], ["-e", "OPENSCIENCE_ENV=restore"])).split("\n").at(-1)!);
+      const replayed = JSON.parse((await runManage(["replay_recovery", "--actor", "release-manager",
+        "--cutoff", cutoff])).split("\n").at(-1)!);
       succeeded(compose("up", "-d", "--wait", "--no-build", "django", "dispatcher", "worker"));
       succeeded(compose("up", "-d", "--no-build", "poller"));
       return { reconciled, replayed };
