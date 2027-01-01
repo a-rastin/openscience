@@ -17,6 +17,8 @@ from access.customers import (
     update_customer_profile,
 )
 from access.models import Configuration, Customer
+from orders.services import customer_order_history
+from referrals.services import customer_referral_history
 from wallet.services import (
     AdjustmentConflict,
     AdjustmentStale,
@@ -107,6 +109,7 @@ class CustomerAdmin(ModelAdmin):
         self, request, context, add=False, change=False, form_url="", obj=None
     ):
         if obj is not None:
+            referral_history = customer_referral_history(obj)
             context = {
                 **context,
                 "wallet_balance": wallet_balance(obj),
@@ -118,6 +121,10 @@ class CustomerAdmin(ModelAdmin):
                     "admin:access_customer_edit_profile",
                     args=[obj.pk],
                 ),
+                "orders": list(customer_order_history(obj)),
+                "inviter": referral_history["inviter"],
+                "invited_customers": referral_history["invited_customers"],
+                "referral_rewards": referral_history["rewards"],
             }
         return super().render_change_form(
             request, context, add, change, form_url, obj

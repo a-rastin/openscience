@@ -162,6 +162,12 @@ def title_is_editable(order):
     ).exists()
 
 
+def customer_order_history(customer):
+    return Order.objects.filter(customer=customer).order_by(
+        "-created_at", "-id"
+    )
+
+
 def order_detail(customer, reference):
     order = Order.objects.filter(customer=customer, reference=reference).first()
     if order is None:

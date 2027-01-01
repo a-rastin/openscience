@@ -137,11 +137,7 @@ class OrderReviewAdmin(ModelAdmin):
         queryset = super().get_queryset(request)
         resolver = request.resolver_match
         if resolver is not None and resolver.url_name == "orders_order_change":
-            return queryset.filter(
-                Q(state="awaiting_review")
-                | Q(state="accepted")
-                | Q(state="declined")
-            )
+            return queryset
         return queryset.filter(state="awaiting_review")
 
     def get_urls(self):
