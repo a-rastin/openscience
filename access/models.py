@@ -27,6 +27,7 @@ class Configuration(models.Model):
     )
     synthetic_data_terms_version = models.PositiveIntegerField(default=1)
     optional_notifications_enabled = models.BooleanField(default=True)
+    version = models.PositiveIntegerField(default=1, db_default=1)
 
 
 class OrderHistoryCursor(models.Model):

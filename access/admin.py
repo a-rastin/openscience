@@ -10,6 +10,15 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import path, reverse
 from unfold.admin import ModelAdmin
 
+from access.configuration import (
+    ConfigurationConflict,
+    InvalidConfiguration,
+    normalize_support_email,
+    normalize_support_telegram,
+    normalize_synthetic_data_terms,
+    normalize_terms,
+    update_configuration,
+)
 from access.customers import (
     CustomerProfileConflict,
     CustomerProfileRetryConflict,
@@ -32,22 +41,85 @@ logger = logging.getLogger(__name__)
 
 
 class ConfigurationAdminForm(forms.ModelForm):
+    terms = forms.CharField(required=True, widget=forms.Textarea)
+    support_telegram = forms.CharField(required=False, max_length=255)
+    support_email = forms.EmailField(required=False, max_length=254)
+    synthetic_data_terms = forms.CharField(
+        required=True, widget=forms.Textarea
+    )
+    version = forms.IntegerField(min_value=1, label="Last seen version")
+    correlation_key = forms.CharField(
+        required=False, max_length=64, label="Correlation key"
+    )
+    reason = forms.CharField(required=False, label="Reason")
+
     class Meta:
         model = Configuration
-        fields = ["synthetic_data_terms"]
+        fields = [
+            "terms",
+            "support_telegram",
+            "support_email",
+            "synthetic_data_terms",
+            "version",
+            "correlation_key",
+            "reason",
+        ]
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        if self.is_bound and self.instance and self.instance.pk:
+            data = self.data.copy()
+            for field in (
+                "terms",
+                "support_telegram",
+                "support_email",
+                "synthetic_data_terms",
+            ):
+                if field not in data:
+                    data[field] = getattr(self.instance, field)
+            if "version" not in data:
+                data["version"] = str(self.instance.version)
+            self.data = data
+        elif not self.is_bound and self.instance and self.instance.pk:
+            self.initial.setdefault("version", self.instance.version)
+        if not self.is_bound:
+            self.initial.setdefault("correlation_key", uuid.uuid4().hex)
+
+    def _clean(self, normalizer, field):
+        try:
+            return normalizer(self.cleaned_data[field])
+        except InvalidConfiguration as exc:
+            raise forms.ValidationError(str(exc)) from exc
+
+    def clean_terms(self):
+        return self._clean(normalize_terms, "terms")
+
+    def clean_support_telegram(self):
+        return self._clean(normalize_support_telegram, "support_telegram")
+
+    def clean_support_email(self):
+        return self._clean(normalize_support_email, "support_email")
 
     def clean_synthetic_data_terms(self):
-        value = self.cleaned_data["synthetic_data_terms"]
-        if not value.strip():
-            raise forms.ValidationError("Synthetic Data terms cannot be empty.")
-        return value
+        return self._clean(
+            normalize_synthetic_data_terms, "synthetic_data_terms"
+        )
 
 
 @admin.register(Configuration)
 class ConfigurationAdmin(ModelAdmin):
     form = ConfigurationAdminForm
     actions = None
-    fields = ("synthetic_data_terms", "synthetic_data_terms_version")
+    fields = (
+        "terms",
+        "support_telegram",
+        "support_email",
+        "synthetic_data_terms",
+        "synthetic_data_terms_version",
+        "version",
+        "correlation_key",
+        "reason",
+    )
     readonly_fields = ("synthetic_data_terms_version",)
 
     def has_add_permission(self, request):
@@ -56,16 +128,63 @@ class ConfigurationAdmin(ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
+    def changeform_view(
+        self, request, object_id=None, form_url="", extra_context=None
+    ):
+        if request.method == "POST" and object_id:
+            status = None
+            try:
+                return super().changeform_view(
+                    request, object_id, form_url, extra_context
+                )
+            except ConfigurationConflict as exc:
+                latest = exc.latest
+                messages.error(
+                    request,
+                    "Configuration changed since it was last read. "
+                    f"Latest version is {latest.version}.",
+                )
+                status = 409
+            except InvalidConfiguration as exc:
+                messages.error(request, str(exc))
+                status = 400
+            except DatabaseError:
+                logger.error(
+                    "manager_action_failed operation=update_configuration "
+                    "reason=database_error"
+                )
+                messages.error(
+                    request,
+                    "The configuration could not be saved with its audit "
+                    "entry. Retry the same change.",
+                )
+                status = 503
+            method = request.method
+            request.method = "GET"
+            try:
+                response = super().changeform_view(
+                    request, object_id, form_url, extra_context
+                )
+            finally:
+                request.method = method
+            response.status_code = status
+            return response
+        return super().changeform_view(
+            request, object_id, form_url, extra_context
+        )
+
     def save_model(self, request, obj, form, change):
-        if change:
-            previous = (
-                Configuration.objects.filter(pk=obj.pk)
-                .values_list("synthetic_data_terms", flat=True)
-                .first()
-            )
-            if previous != obj.synthetic_data_terms:
-                obj.synthetic_data_terms_version += 1
-        super().save_model(request, obj, form, change)
+        cleaned = form.cleaned_data
+        update_configuration(
+            expected_version=cleaned["version"],
+            terms=cleaned["terms"],
+            support_telegram=cleaned["support_telegram"],
+            support_email=cleaned["support_email"],
+            synthetic_data_terms=cleaned["synthetic_data_terms"],
+            actor=request.user,
+            correlation_key=cleaned.get("correlation_key") or None,
+            reason=cleaned.get("reason", ""),
+        )
 
 
 @admin.register(Customer)
