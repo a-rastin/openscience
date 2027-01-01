@@ -1,0 +1,302 @@
+from datetime import datetime, timedelta, timezone as datetime_timezone
+import secrets
+
+from django.db import IntegrityError, transaction
+
+from access.models import MutationRetry
+from orders.delivery import first_confirmed_original_delivery
+from orders.models import Order
+from orders.services import format_tehran_datetime
+from outbox import clock
+from revisions.models import (
+    OPEN_REVISION_STATUSES,
+    Revision,
+    RevisionPrompt,
+)
+
+REVISION_FEES = {
+    "thesis_proposal": 100,
+    "research_proposal": 100,
+    "proposal_editing": 100,
+    "thesis": 350,
+    "thesis_editing": 350,
+    "paper": 350,
+}
+REVISION_PROMPT_MESSAGE = "متن اصلاحیه یا فایل Word خود را ارسال کنید"
+
+
+class RevisionError(Exception):
+    pass
+
+
+class RevisionNotFound(RevisionError):
+    pass
+
+
+class RevisionIneligible(RevisionError):
+    def __init__(self, reason="revision_ineligible"):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class RevisionAlreadyOpen(RevisionError):
+    pass
+
+
+class RevisionInvalid(RevisionError):
+    def __init__(self, reason="invalid_revision_content"):
+        super().__init__(reason)
+        self.reason = reason
+
+
+class RevisionRetryConflict(RevisionError):
+    pass
+
+
+def add_solar_hijri_month(instant):
+    # Interim month window until the Solar Hijri calendar scenario is added.
+    return instant.astimezone(datetime_timezone.utc) + timedelta(days=31)
+
+
+def _prompt_view(order):
+    return {
+        "view": "revision_prompt",
+        "message": REVISION_PROMPT_MESSAGE,
+        "order": {"reference": order.reference},
+        "buttons": [
+            {
+                "text": "بازگشت به سفارش",
+                "action": f"order:{order.reference}",
+            }
+        ],
+    }
+
+
+def begin_revision_prompt(customer, order_reference):
+    with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .filter(customer=customer, reference=order_reference)
+            .first()
+        )
+        if order is None:
+            raise RevisionNotFound()
+        if order.state != "delivered" or first_confirmed_original_delivery(
+            order
+        ) is None:
+            raise RevisionIneligible()
+        if Revision.objects.filter(
+            order=order, status__in=OPEN_REVISION_STATUSES
+        ).exists():
+            raise RevisionAlreadyOpen()
+        RevisionPrompt.objects.update_or_create(
+            customer=customer, defaults={"order": order}
+        )
+    return _prompt_view(order)
+
+
+def _revision_result(revision, order):
+    submitted_at = revision.submitted_at.astimezone(
+        datetime_timezone.utc
+    ).isoformat()
+    if revision.eligibility == "free":
+        next_action = "await_confirmation"
+        status_text = "در انتظار تأیید مدیر"
+    else:
+        next_action = f"pay:revision_fee:{revision.reference}"
+        status_text = "در انتظار پرداخت هزینه"
+    message = "\n".join(
+        [
+            "درخواست اصلاحیه ثبت شد.",
+            f"کد اصلاحیه: {revision.reference}",
+            f"نسخه: {revision.version}",
+            f"زمان ثبت: {format_tehran_datetime(revision.submitted_at)}",
+            f"هزینه: {revision.fee} استار",
+            f"وضعیت: {status_text}",
+        ]
+    )
+    view = {
+        "reference": revision.reference,
+        "order_reference": order.reference,
+        "version": revision.version,
+        "submitted_at": submitted_at,
+        "eligibility": revision.eligibility,
+        "fee": revision.fee,
+        "status": revision.status,
+        "next_action": next_action,
+    }
+    result = {
+        "view": "revision_submitted",
+        "message": message,
+        "revision": view,
+        "buttons": [
+            {
+                "text": "بازگشت به سفارش",
+                "action": f"order:{order.reference}",
+            }
+        ],
+        **{key: value for key, value in view.items() if key != "order_reference"},
+    }
+    if revision.eligibility == "paid":
+        result["buttons"].insert(
+            0,
+            {
+                "text": "پرداخت هزینه اصلاحیه",
+                "action": f"pay:revision_fee:{revision.reference}",
+            },
+        )
+    return result
+
+
+def submit_revision(
+    customer,
+    order_reference,
+    *,
+    text="",
+    file_reference=None,
+    telegram_document=None,
+    retry_key,
+    now=None,
+):
+    raw_text = text if isinstance(text, str) else ""
+    normalized_text = raw_text.strip()
+    mutation_input = {
+        "order_reference": order_reference,
+        "text": normalized_text,
+        "file_reference": file_reference,
+        "telegram_document": telegram_document,
+    }
+    try:
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .filter(customer=customer, reference=order_reference)
+                .first()
+            )
+            if order is None:
+                raise RevisionNotFound()
+            existing = MutationRetry.objects.filter(
+                customer=customer,
+                action="revision_submit",
+                retry_key=retry_key,
+            ).first()
+            if existing is not None:
+                if existing.input != mutation_input:
+                    raise RevisionRetryConflict()
+                RevisionPrompt.objects.filter(customer=customer).delete()
+                return existing.result
+            if telegram_document is not None or file_reference:
+                raise RevisionInvalid("invalid_document")
+            if not normalized_text:
+                raise RevisionInvalid("invalid_revision_content")
+            if order.state != "delivered":
+                raise RevisionIneligible()
+            first_send = first_confirmed_original_delivery(order)
+            if first_send is None:
+                raise RevisionIneligible()
+            if Revision.objects.filter(
+                order=order, status__in=OPEN_REVISION_STATUSES
+            ).exists():
+                raise RevisionAlreadyOpen()
+            if order.offering not in REVISION_FEES:
+                raise RevisionInvalid("invalid_offering")
+            submitted_at = (now or clock.now()).astimezone(datetime_timezone.utc)
+            cutoff = add_solar_hijri_month(first_send.sent_at)
+            free_claimed = Revision.objects.filter(
+                order=order, eligibility="free"
+            ).exists()
+            if submitted_at <= cutoff and not free_claimed:
+                eligibility = "free"
+                fee = 0
+                status = "awaiting_confirmation"
+            else:
+                eligibility = "paid"
+                fee = REVISION_FEES[order.offering]
+                status = "awaiting_fee"
+            revision = Revision.objects.create(
+                order=order,
+                reference=secrets.token_urlsafe(12),
+                fee=fee,
+                status=status,
+                eligibility=eligibility,
+                version=1,
+                submitted_at=submitted_at,
+                request_text=normalized_text,
+                created_at=submitted_at,
+            )
+            result = _revision_result(revision, order)
+            MutationRetry.objects.create(
+                customer=customer,
+                action="revision_submit",
+                retry_key=retry_key,
+                input=mutation_input,
+                result=result,
+                result_status=200,
+                pending_work_ids=[],
+            )
+            RevisionPrompt.objects.filter(customer=customer).delete()
+            return result
+    except IntegrityError:
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="revision_submit",
+            retry_key=retry_key,
+        ).first()
+        if existing is not None:
+            if existing.input != mutation_input:
+                raise RevisionRetryConflict()
+            return existing.result
+        order = Order.objects.filter(
+            customer=customer, reference=order_reference
+        ).first()
+        if order is not None and Revision.objects.filter(
+            order=order, status__in=OPEN_REVISION_STATUSES
+        ).exists():
+            raise RevisionAlreadyOpen()
+        raise
+
+
+def has_prompt(customer):
+    return RevisionPrompt.objects.filter(customer=customer).exists()
+
+
+def submit_revision_prompt(
+    customer,
+    text,
+    *,
+    retry_key,
+    file_reference=None,
+    telegram_document=None,
+):
+    prompt = (
+        RevisionPrompt.objects.select_related("order")
+        .filter(customer=customer)
+        .first()
+    )
+    if prompt is None:
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="revision_submit",
+            retry_key=retry_key,
+        ).first()
+        if existing is None:
+            return None
+        order_reference = existing.input.get("order_reference")
+        if not isinstance(order_reference, str):
+            raise RevisionRetryConflict()
+        return submit_revision(
+            customer,
+            order_reference,
+            text=text,
+            file_reference=file_reference,
+            telegram_document=telegram_document,
+            retry_key=retry_key,
+        )
+    return submit_revision(
+        customer,
+        prompt.order.reference,
+        text=text,
+        file_reference=file_reference,
+        telegram_document=telegram_document,
+        retry_key=retry_key,
+    )

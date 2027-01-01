@@ -52,6 +52,7 @@ from orders.services import (
 from payments import services as payments
 from quotes import services as quotes
 from referrals import services as referrals
+from revisions import services as revisions
 from wallet.redemptions import (
     WalletRetryConflict,
     begin_wallet_redemption,
@@ -130,6 +131,8 @@ def _order_history_response(customer, cursor):
         )
     lines = ["سفارش‌های من"]
     buttons = []
+    from revisions.models import OPEN_REVISION_STATUSES, Revision
+
     for order in page:
         entry = (
             f"عنوان: {order.title}\nکد سفارش: {order.reference}\n"
@@ -152,6 +155,24 @@ def _order_history_response(customer, cursor):
                 )
             else:
                 entry += "\nبازپرداخت: در انتظار"
+        open_revision = (
+            Revision.objects.filter(
+                order=order, status__in=OPEN_REVISION_STATUSES
+            )
+            .order_by("-id")
+            .first()
+        )
+        if open_revision is not None:
+            revision_labels = {
+                "awaiting_fee": "در انتظار پرداخت هزینه",
+                "awaiting_confirmation": "در انتظار تأیید مدیر",
+                "confirmed": "در حال انجام",
+            }
+            entry += (
+                "\nاصلاحیه: "
+                f"{revision_labels.get(open_revision.status, open_revision.status)}"
+                f"\nکد اصلاحیه: {open_revision.reference}"
+            )
         lines.append(entry)
         buttons.append(
             {
@@ -159,6 +180,20 @@ def _order_history_response(customer, cursor):
                 "action": f"order:{order.reference}",
             }
         )
+        if open_revision is not None and open_revision.status == "awaiting_fee":
+            buttons.append(
+                {
+                    "text": "پرداخت هزینه اصلاحیه",
+                    "action": f"pay:revision_fee:{open_revision.reference}",
+                }
+            )
+        elif order.state == "delivered" and open_revision is None:
+            buttons.append(
+                {
+                    "text": "درخواست اصلاحیه",
+                    "action": f"revision:start:{order.reference}",
+                }
+            )
     if has_next:
         buttons.append(
             {
@@ -557,6 +592,120 @@ def _top_up_response(operation):
         )
 
 
+def _revision_response(operation):
+    from orders.documents import DocumentError
+
+    try:
+        return Response(operation())
+    except revisions.RevisionNotFound:
+        raise OrderNotFound()
+    except revisions.RevisionRetryConflict:
+        raise RetryKeyConflict()
+    except revisions.RevisionIneligible:
+        return Response(
+            {
+                "reason": "revision_ineligible",
+                "action": "open_order_detail",
+                "message": "امکان ثبت اصلاحیه برای این سفارش وجود ندارد.",
+            },
+            status=409,
+        )
+    except revisions.RevisionAlreadyOpen:
+        return Response(
+            {
+                "reason": "revision_already_open",
+                "action": "open_order_detail",
+                "message": "برای این سفارش یک اصلاحیه باز وجود دارد.",
+            },
+            status=409,
+        )
+    except revisions.RevisionInvalid as exc:
+        reason = exc.reason
+        messages = {
+            "invalid_revision_content": "متن اصلاحیه نمی‌تواند خالی باشد.",
+            "invalid_offering": "امکان ثبت اصلاحیه برای این خدمت وجود ندارد.",
+            "invalid_document": DOCUMENT_ERROR_MESSAGES["invalid_document"],
+        }
+        return Response(
+            {
+                "reason": reason,
+                "action": "open_order_detail",
+                "message": messages.get(
+                    reason, "درخواست اصلاحیه معتبر نیست."
+                ),
+            },
+            status=400,
+        )
+    except DocumentError as exc:
+        reason = str(exc)
+        return Response(
+            {
+                "reason": reason,
+                "action": "open_order_detail",
+                "message": DOCUMENT_ERROR_MESSAGES.get(
+                    reason, "فایل اصلاحیه معتبر نیست."
+                ),
+            },
+            status=400,
+        )
+
+
+def _revision_content_from(data):
+    text = data.get("revision_text")
+    if text is None:
+        text = data.get("content")
+    if text is None:
+        text = data.get("request_text")
+    return {
+        "text": text if isinstance(text, str) else "",
+        "file_reference": data.get("file_reference")
+        or data.get("document_reference"),
+        "telegram_document": data.get("telegram_document"),
+    }
+
+
+def _revision_callback(customer, action, referenced, data):
+    if action == "request_revision":
+        mode = "start"
+        order_reference = referenced
+    else:
+        mode, separator, remainder = referenced.partition(":")
+        if not separator:
+            mode = "start"
+            order_reference = referenced
+        elif mode in {"start", "submit"}:
+            order_reference = remainder
+        else:
+            mode = "start"
+            order_reference = referenced
+    if mode == "submit" or any(
+        key in data
+        for key in (
+            "revision_text",
+            "content",
+            "request_text",
+            "telegram_document",
+            "file_reference",
+            "document_reference",
+        )
+    ):
+        content = _revision_content_from(data)
+        retry_key = _require_retry_key(data)
+        return _revision_response(
+            lambda: revisions.submit_revision(
+                customer,
+                order_reference,
+                text=content["text"],
+                file_reference=content["file_reference"],
+                telegram_document=content["telegram_document"],
+                retry_key=retry_key,
+            )
+        )
+    return _revision_response(
+        lambda: revisions.begin_revision_prompt(customer, order_reference)
+    )
+
+
 def _dispatch_update(data, sender_id, customer):
     require_private_chat(data.get("chat_type"))
     kind = data.get("kind")
@@ -593,6 +742,8 @@ def _dispatch_update(data, sender_id, customer):
                         lambda: payments.start_top_up(customer, amount_text)
                     )
                 raise OrderNotFound()
+            if action == "revision" or action == "request_revision":
+                return _revision_callback(customer, action, referenced, data)
             if action == "view":
                 if referenced == "invitations":
                     return Response(referrals.personal_invitations(customer))
@@ -1055,6 +1206,29 @@ def _dispatch_update(data, sender_id, customer):
                 return result
 
             return _title_edit_response(title_prompt_operation)
+        if (
+            (
+                revisions.has_prompt(customer)
+                or retries.filter(action="revision_submit").exists()
+            )
+            and (
+                telegram_document is not None
+                or file_reference
+                or (text and not text.startswith("/"))
+            )
+        ):
+            retry_key = _require_retry_key(data)
+            response = _revision_response(
+                lambda: revisions.submit_revision_prompt(
+                    customer,
+                    text,
+                    retry_key=retry_key,
+                    file_reference=file_reference,
+                    telegram_document=telegram_document,
+                )
+            )
+            if response is not None:
+                return response
         has_active_intake = IntakeDraft.objects.filter(
             customer=customer, status="active"
         ).exists()
