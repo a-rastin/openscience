@@ -160,10 +160,18 @@ def wallet_credit(start, stop):
         grant = entry.grant
         data = grants_by_id.get(grant.pk)
         if data is None:
+            offering_scope = list(grant.offering_scope or [])
             data = {
                 "id": grant.pk,
                 "source_reference": grant.source_reference,
                 "amount": grant.amount,
+                "offering_scope": offering_scope,
+                "scope_key": (
+                    ",".join(offering_scope) if offering_scope else "shop-wide"
+                ),
+                "scope_display": (
+                    ", ".join(offering_scope) if offering_scope else "Shop-wide"
+                ),
                 "outstanding": 0,
                 "entries": [],
             }
