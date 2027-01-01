@@ -35,6 +35,28 @@ version, outcome and redacted evidence.
       Deliver the revised files under the same Order without another Final
       Payment.
 
+## Load scenarios
+
+Before enabling production traffic, run the repeatable load scenarios on the
+isolated test deployment and retain redacted evidence:
+
+- [ ] `python manage.py deployment_load --version <deployment version>` passes
+      `slow_upload_checkout`, `transfer_capacity`, `transfer_limits`,
+      `throttled_delivery` and `backlog_drainage`.
+- [ ] Verify transfer limits of 20 MB for Customer uploads and 50 MB for
+      outgoing ZIPs, temporary disk and memory admission bounds, cleanup after
+      interruption and no partial file marked available.
+- [ ] Run concurrent uploads and payments; confirm valid attempts are approved,
+      unfinished validation rejects within ten seconds and approval alone
+      settles nothing.
+- [ ] Inject Telegram throttling and confirm no retry before the requested
+      delay, failed releases stay pending, transient failures back off and
+      exhausted sends surface to a Manager.
+- [ ] Record workload, resource limits, `peak_update_rate`,
+      `checkout_response_latency`, `oldest_pending_job_age`, `queued_file_bytes`
+      and `failed_sends`; add workers under backlog and demonstrate queue
+      drainage with checkout still responsive and exactly one poller.
+
 ## Failures and evidence
 
 - [ ] Record every failed check and its corrective action, fix the cause, and

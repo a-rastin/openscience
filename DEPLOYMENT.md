@@ -169,6 +169,33 @@ docker compose --env-file deploy/test.env exec django \
 
 See [LAUNCH_CHECKLIST.md](LAUNCH_CHECKLIST.md) for the full checklist.
 
+## Load scenarios, capacity and worker scaling
+
+Run repeatable load scenarios against the isolated test deployment and retain
+redacted evidence:
+
+```sh
+docker compose --env-file deploy/test.env exec django \
+  python manage.py deployment_load --scenario backlog_drainage --workers 3 \
+  --version <deployment version> --evidence load-evidence.txt
+```
+
+`deployment_load` refuses production resources. It runs `slow_upload_checkout`,
+`transfer_capacity`, `transfer_limits`, `throttled_delivery` and
+`backlog_drainage` (or select one with `--scenario`). Transfer admission checks
+temporary disk space and bounds concurrency and in-flight bytes using
+`TRANSFER_MAX_CONCURRENCY`, `TRANSFER_MAX_IN_FLIGHT_BYTES`,
+`TRANSFER_MIN_FREE_BYTES` and `TRANSFER_TEMP_ROOT`.
+
+When queues grow under backlog, scale worker concurrency or worker replicas
+with `docker compose --env-file deploy/test.env up -d --scale worker=3 worker`,
+demonstrate queue drainage while checkout stays responsive, and keep exactly
+one poller. Record `peak_update_rate`, `checkout_response_latency`,
+`oldest_pending_job_age`, `queued_file_bytes` and `failed_sends`. Throttled
+Telegram sends honor `retry_after`, failed releases stay pending, and exhausted
+sends remain visible to a Manager. See [OPERATIONS.md](OPERATIONS.md) for the
+scenario list, limits and measurement windows.
+
 ## Health checks, metrics and troubleshooting
 
 Run the private health check from the Django service or open
