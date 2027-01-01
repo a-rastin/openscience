@@ -215,6 +215,25 @@ def _check_eligibility(work):
 
         if not optional_notifications_enabled():
             raise WorkSkipped("optional_notifications_disabled")
+        policy_version = payload.get("policy_version")
+        if policy_version is None and work.effect_key.startswith(
+            "notification:policy:"
+        ):
+            policy_version = work.target_version
+        if policy_version is not None:
+            from outbox.models import NotificationPolicy
+
+            current_version = (
+                NotificationPolicy.objects.filter(pk=1)
+                .values_list("version", flat=True)
+                .first()
+            )
+            if (
+                isinstance(policy_version, bool)
+                or not isinstance(policy_version, int)
+                or current_version != policy_version
+            ):
+                raise WorkSkipped("notification_policy_superseded")
     reference = payload.get("order_reference") or payload.get("reference")
     if work.work_type == "document_mirror":
         if not isinstance(reference, str) or not reference:

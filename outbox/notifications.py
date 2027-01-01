@@ -43,6 +43,11 @@ def notification_retry_conflict_reason(work, *, now=None):
         "skipped",
     }:
         return "notification_completed"
+    if (
+        isinstance(work.outcome, dict)
+        and work.outcome.get("state") == "succeeded"
+    ):
+        return "notification_completed"
     if not (
         work.status == "exhausted"
         or (
@@ -311,6 +316,54 @@ def _retry_matches(
     )
 
 
+def _supersede_pending_policy_notifications(policy):
+    from outbox import clock
+    from outbox.models import OutboxWork
+    from outbox.worker import _record_notification_attempt
+
+    now = clock.now()
+    pending = list(
+        OutboxWork.objects.select_for_update()
+        .filter(
+            work_type="notification",
+            status="pending",
+            completed_at__isnull=True,
+            effect_key__startswith="notification:policy:",
+            target_version__lt=policy.version,
+        )
+        .order_by("id")
+    )
+    for work in pending:
+        if (
+            isinstance(work.outcome, dict)
+            and work.outcome.get("state") == "succeeded"
+        ):
+            continue
+        reason = "notification_policy_superseded"
+        work.status = "skipped"
+        work.outcome = {"state": "skipped", "reason": reason}
+        work.attempt_count += 1
+        work.completed_at = now
+        work.lease_expires_at = None
+        work.claim_token = None
+        work.save(
+            update_fields=[
+                "status",
+                "outcome",
+                "attempt_count",
+                "completed_at",
+                "lease_expires_at",
+                "claim_token",
+            ]
+        )
+        _record_notification_attempt(
+            work,
+            outcome="skipped",
+            attempted_at=now,
+            failure_reason=reason,
+        )
+
+
 def _state_for_audit(policy, configuration, recipient_ids):
     from audit.redaction import redact_audit_details
 
@@ -395,6 +448,7 @@ def update_notification_policy(
             optional_notifications_enabled
         )
         configuration.save(update_fields=["optional_notifications_enabled"])
+        _supersede_pending_policy_notifications(policy)
         recipient_ids = [customer.pk for customer in recipients]
         if optional_notifications_enabled and scheduled_at is not None:
             for customer in recipients:
