@@ -397,3 +397,4 @@
 | `spec11-ticket03-test02` | Saving a valid display name reloads the record with redacted audit while overlong input makes no change |
 | `spec11-ticket03-test03` | Profile edits reject forged identity, Deposit, Wallet and invitation attribution changes while keeping links intact |
 | `spec11-ticket03-test04` | Customer records follow each owned Order and distinguish inviter, invited Customers, Referral Rewards and empty history |
+| `spec11-ticket05-test01` | A Manager reprices one Degree from the dashboard while a selected Quote stays fixed and a stale Price Offer requires reselection |
