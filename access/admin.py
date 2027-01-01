@@ -78,7 +78,9 @@ class ConfigurationAdminForm(forms.ModelForm):
                 if field not in data:
                     data[field] = getattr(self.instance, field)
             if "version" not in data:
-                data["version"] = str(self.instance.version)
+                data["version"] = str(
+                    data.get("expected_version") or self.instance.version
+                )
             self.data = data
         elif not self.is_bound and self.instance and self.instance.pk:
             self.initial.setdefault("version", self.instance.version)
