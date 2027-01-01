@@ -119,3 +119,110 @@ are redacted: they never include Customer data, payment payloads, document names
 document contents, storage paths, credentials, bot tokens or channel IDs. Only
 check names, statuses, counts, sizes, ages, units and corrective actions are
 shown. Do not paste raw logs or tokens into incident notes.
+
+## Coordinated recovery points
+
+The capture timer runs at 00:00 and 12:00 UTC. Capture stops the running poller,
+Django, dispatcher and workers while PostgreSQL is dumped and private documents
+are copied. Plan for a brief interruption and keep deployment changes and other
+writes to PostgreSQL or the private volume outside that window. Capture checks
+stored size and SHA-256 against each available database File Reference. It
+resumes the stopped services before encryption and transfer. The recovery set
+contains the PostgreSQL dump, private documents referenced by available records,
+Compose and Caddy inputs, resolved deployment configuration and the deployment
+release. Keep that release available for recovery. The environment file and
+resolved configuration contain credentials, so use a restricted temporary disk
+with enough space for plaintext staging on both hosts.
+
+### Provision the recovery host and keys
+
+1. Use an independent host with Python 3, GnuPG, OpenSSH and a `pg_restore`
+   version that can read the deployment's PostgreSQL 17 dump. Create the
+   `openscience-recovery` account and give only that account access to the
+   encrypted store at `/var/lib/openscience-recovery/store`, including an empty
+   `deletions` subdirectory. Install `deploy/backup.py` as a root-owned file at
+   `/usr/local/lib/openscience/backup.py`.
+2. Have the designated recovery key custodian generate the OpenPGP key and
+   record its fingerprint in the restricted operations vault. Escrow the
+   private recovery key and any passphrase there, separate from the store and
+   repository. Provision only the unattended decryption subkey in
+   `/etc/openscience/recovery-keyring` on the recovery host. Restrict that
+   keyring to the verifier account and verify that GnuPG can decrypt in batch
+   mode after a reboot. Keep the vault copy outside both hosts so recovery can
+   proceed if either host is lost.
+3. Create `/etc/openscience/backup-client` on the VPS with restrictive
+   permissions. Put the exported public recipient key there as `recipient.gpg`
+   and create a dedicated SSH upload key. Pin the recovery host key in a local
+   `known_hosts` file after checking its fingerprint through an authenticated
+   channel. Configure `ssh_config` with the `openscience-recovery` host alias,
+   the remote username and absolute paths to `IdentityFile` and
+   `UserKnownHostsFile` in the client directory. Install the upload public key
+   on the recovery host with this forced-command restriction in the recovery
+   account's `authorized_keys` file.
+
+   ```text
+   restrict,command="/usr/bin/python3 /usr/local/lib/openscience/backup.py --store /var/lib/openscience-recovery/store --keyring /etc/openscience/recovery-keyring ssh-receive" ssh-ed25519 <upload-public-key>
+   ```
+
+4. Start the VPS deployment with the backup overlay and set `DEPLOYMENT_VERSION`
+   to the running release in the environment file. Keep both Compose files in
+   the flags for subsequent deployment changes. The overlay allows Django to
+   record deletion evidence using the upload key and public recipient key.
+   The decryption key is kept on the recovery side.
+
+   ```sh
+   docker compose --env-file deploy/production.env -f compose.yaml -f deploy/compose.backup.yaml up -d --build
+   ```
+
+5. Install `openscience-backup-capture.{service,timer}` and
+   `openscience-backup-alert@.service` from `deploy/systemd/` on the VPS. Place
+   the checkout at `/opt/openscience` or adapt the installed unit paths. On the
+   recovery host install `openscience-backup-freshness.{service,timer}` and the
+   alert unit. Reload systemd and enable each host's timer. Start the capture
+   service once and confirm a successful check on the recovery host. Route
+   journal events tagged `openscience-backup` at `daemon.alert` to the operator
+   alert destination and verify delivery from both hosts.
+
+   ```sh
+   # VPS
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now openscience-backup-capture.timer
+   sudo systemctl start openscience-backup-capture.service
+
+   # Recovery host
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now openscience-backup-freshness.timer
+   sudo systemctl start openscience-backup-freshness.service
+   ```
+
+### Verify and retrieve in isolation
+
+On the recovery host, `status` checks the newest usable point every 30 minutes.
+`warning` begins at 20 hours, `stale` begins at 24 hours and `no_usable_point`
+means there is no verifiable set. The check exits nonzero in each case. A recovery
+point advances only after successful off-host decryption, a file membership and
+hash check and a PostgreSQL archive read. If a run fails, check staging space,
+service state, network reachability and decryption access, then rerun capture
+and confirm `healthy`. Keep the previous verified archives when investigating
+missing or corrupt uploads.
+
+For isolated verification, an authorized recovery operator requests the
+escrowed private key and passphrase from the operations vault, checks the
+fingerprint and imports the key into a new restricted GnuPG home on the
+isolated host. Fetch the encrypted set and the independent `deletions`
+directory over the authenticated recovery channel. Work on protected scratch
+storage with application writes, polling and dispatch disabled.
+
+```sh
+umask 077
+python3 backup.py --keyring "$ISOLATED_KEYRING" verify "$ENCRYPTED_SET"
+python3 backup.py --keyring "$ISOLATED_KEYRING" --store "$RECOVERY_STORE" deletions > deletion-records.json
+```
+
+`verify` reports the cutoff and compatible release. The deletion export uses
+only the encrypted journal and keyring. Reapply the recovered records before
+opening reads or dispatch, including authorized deletion intents recorded
+before a database commit whose outcome was uncertain. A journal upload failure
+rolls back the live deletion. If receipt of the upload was uncertain, retry the
+same action and keep the off-host record for isolated recovery. Retain the
+journal for as long as any archived recovery point can contain a deleted file.

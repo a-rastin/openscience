@@ -1,0 +1,6 @@
+[Unit]
+Description=Report failure of %I
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/logger -p daemon.alert -t openscience-backup "Inspect %I.service. Recovery point freshness or capture failed."

@@ -1,0 +1,16 @@
+[Unit]
+Description=Capture and upload an OpenScience recovery point
+After=docker.service network-online.target
+Wants=network-online.target
+Requires=docker.service
+OnFailure=openscience-backup-alert@%p.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/openscience
+ExecStart=/usr/bin/python3 /opt/openscience/deploy/backup.py capture --env-file /opt/openscience/deploy/production.env --client /etc/openscience/backup-client
+UMask=0077
+PrivateTmp=true
+TimeoutStartSec=3h
+TimeoutStopSec=3min
+KillMode=mixed
