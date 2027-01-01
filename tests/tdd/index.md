@@ -474,3 +474,4 @@
 | `spec12-ticket06-test03` | Coordinated capture rejects a changed file and the verified encrypted set agrees with PostgreSQL |
 | `spec12-ticket06-test04` | A deletion after capture is encrypted and independently recoverable without the original database |
 | `spec12-ticket06-test05` | Isolated verification rejects missing, corrupted and undecryptable recovery sets and falls back to the previous point |
+| `spec12-ticket06-test06` | Twice-daily capture and independent half-hourly off-host freshness checks are scheduled with failure alerts |
