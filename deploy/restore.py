@@ -61,8 +61,8 @@ def start_database(name, data, socket):
 
 
 def restore(args):
+    args.workspace.mkdir(mode=0o700)
     workspace = args.workspace.resolve()
-    workspace.mkdir(mode=0o700)
     with verified_archive(args.archive, args.keyring) as (archive, point):
         source_root = extract(archive, workspace)
     (workspace / "documents").mkdir(exist_ok=True)
@@ -78,26 +78,37 @@ def restore(args):
     }))
     start_database(database, data, socket)
 
-    with (workspace / "database.dump").open("rb") as dump:
-        kiri(
-            "exec", "-i", database, "pg_restore", "--exit-on-error", "--single-transaction",
-            "--no-owner", "--no-privileges", "--dbname=restore", "--username=restore", stdin=dump,
-        )
+    dump_path = workspace / "database.dump"
+    try:
+        with dump_path.open("rb") as dump:
+            kiri(
+                "exec", "-i", database, "pg_restore", "--exit-on-error", "--single-transaction",
+                "--no-owner", "--no-privileges", "--dbname=restore", "--username=restore", stdin=dump,
+            )
 
-    return kiri(
-        "run", "--rm", "-i", "--pull=never", "--network=none", "--no-healthcheck",
-        "--user", f"{os.getuid()}:{os.getgid()}",
-        "--mount", f"type=volume,source={socket},target={SOCKET}",
-        "--mount", f"type=bind,source={workspace / 'documents'},target={DOCUMENT_ROOT}",
-        "--entrypoint", "/usr/bin/env", image["Id"], "-i",
-        "HOME=/tmp", "PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin", "OPENSCIENCE_ENV=restore",
-        "SECRET_KEY=isolated-recovery", "TELEGRAM_BOT_USERNAME=isolated_restore_bot",
-        "TELEGRAM_API_BASE_URL=http://127.0.0.1:1", "CELERY_BROKER_URL=memory://",
-        "DB_NAME=restore", "DB_USER=restore", "DB_PASSWORD=", f"DB_HOST={SOCKET}", "DB_PORT=5432",
-        f"PRIVATE_DOCUMENT_ROOT={DOCUMENT_ROOT}",
-        "python", "/app/manage.py", "restore_records", "--actor", args.actor, "--source-root", str(source_root),
-        input=json.dumps(records).encode(),
-    )
+        return kiri(
+            "run", "--rm", "-i", "--pull=never", "--network=none", "--no-healthcheck",
+            "--user", f"{os.getuid()}:{os.getgid()}",
+            "--mount", f"type=volume,source={socket},target={SOCKET}",
+            "--mount", f"type=bind,source={workspace / 'documents'},target={DOCUMENT_ROOT}",
+            "--entrypoint", "/usr/bin/env", image["Id"], "-i",
+            "HOME=/tmp", "PATH=/app/.venv/bin:/usr/local/bin:/usr/bin:/bin", "OPENSCIENCE_ENV=restore",
+            "SECRET_KEY=isolated-recovery", "TELEGRAM_BOT_USERNAME=isolated_restore_bot",
+            "TELEGRAM_API_BASE_URL=http://127.0.0.1:1", "CELERY_BROKER_URL=memory://",
+            "DB_NAME=restore", "DB_USER=restore", "DB_PASSWORD=", f"DB_HOST={SOCKET}", "DB_PORT=5432",
+            f"PRIVATE_DOCUMENT_ROOT={DOCUMENT_ROOT}",
+            "python", "/app/manage.py", "restore_records", "--actor", args.actor, "--source-root", str(source_root),
+            input=json.dumps(records).encode(),
+        )
+    finally:
+        try:
+            kiri("exec", database, "psql", "-X", "-v", "ON_ERROR_STOP=1", "-U", "restore",
+                 "-d", "postgres", "-c", "ALTER DATABASE restore SET default_transaction_read_only = on")
+        except (OSError, subprocess.SubprocessError):
+            kiri("stop", database)
+            raise
+        finally:
+            dump_path.unlink(missing_ok=True)
 
 
 def main():
