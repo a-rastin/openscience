@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
+from access.conversation import clear_conversation_prompts
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
 from access.membership import (
@@ -35,7 +36,13 @@ from orders.intake import (
     start_intake,
 )
 from orders import delivery as deliveries
-from orders.models import FileReference, IntakeDraft, Order, TitleEditPrompt
+from orders.models import (
+    DeliverySend,
+    FileReference,
+    IntakeDraft,
+    Order,
+    TitleEditPrompt,
+)
 from orders.services import (
     STATE_LABELS,
     TitleEditConflict,
@@ -52,10 +59,10 @@ from orders.services import (
 from payments import services as payments
 from quotes import services as quotes
 from referrals import services as referrals
+from revisions import services as revisions
 from wallet.redemptions import (
     WalletRetryConflict,
     begin_wallet_redemption,
-    clear_wallet_redemption_prompt,
     has_wallet_redemption_prompt,
     redeem_wallet_code,
 )
@@ -130,6 +137,8 @@ def _order_history_response(customer, cursor):
         )
     lines = ["سفارش‌های من"]
     buttons = []
+    from revisions.models import OPEN_REVISION_STATUSES, Revision
+
     for order in page:
         entry = (
             f"عنوان: {order.title}\nکد سفارش: {order.reference}\n"
@@ -152,6 +161,54 @@ def _order_history_response(customer, cursor):
                 )
             else:
                 entry += "\nبازپرداخت: در انتظار"
+        open_revision = (
+            Revision.objects.filter(
+                order=order, status__in=OPEN_REVISION_STATUSES
+            )
+            .order_by("-id")
+            .first()
+        )
+        if open_revision is not None:
+            revision_labels = {
+                "awaiting_fee": "در انتظار پرداخت هزینه",
+                "awaiting_confirmation": "در انتظار تأیید مدیر",
+                "confirmed": "در حال انجام",
+            }
+            entry += (
+                "\nاصلاحیه: "
+                f"{revision_labels.get(open_revision.status, open_revision.status)}"
+                f"\nکد اصلاحیه: {open_revision.reference}"
+            )
+            if open_revision.request_text:
+                entry += (
+                    "\nدرخواست: "
+                    f"{revisions.revision_text_preview(open_revision.request_text)}"
+                )
+            elif open_revision.document_reference:
+                entry += "\nدرخواست: فایل Word"
+            if open_revision.status == "confirmed":
+                deadline = open_revision.due_at or order.revision_due_at
+                if deadline is not None:
+                    entry += (
+                        "\nمهلت اصلاحیه: "
+                        f"{format_tehran_datetime(deadline)}"
+                    )
+        delivered_revision = (
+            Revision.objects.filter(order=order, status="delivered")
+            .order_by("-id")
+            .first()
+        )
+        if delivered_revision is not None:
+            delivered_send = (
+                DeliverySend.objects.filter(
+                    order=order,
+                    file_reference__revision=delivered_revision,
+                )
+                .order_by("-id")
+                .first()
+            )
+            if delivered_send is not None:
+                entry += f"\nنسخه تحویل‌شده: {delivered_send.version}"
         lines.append(entry)
         buttons.append(
             {
@@ -159,6 +216,45 @@ def _order_history_response(customer, cursor):
                 "action": f"order:{order.reference}",
             }
         )
+        if open_revision is not None and open_revision.request_text:
+            buttons.append(
+                {
+                    "text": "مشاهده متن کامل درخواست",
+                    "action": f"revision:view:{open_revision.reference}",
+                }
+            )
+        if open_revision is not None and open_revision.status in {
+            "awaiting_fee",
+            "awaiting_confirmation",
+        }:
+            buttons.append(
+                {
+                    "text": "ویرایش درخواست اصلاحیه",
+                    "action": (
+                        f"revision:amend:{order.reference}:"
+                        f"{open_revision.reference}:"
+                        f"{open_revision.version}"
+                    ),
+                }
+            )
+        if open_revision is not None and open_revision.status == "awaiting_fee":
+            buttons.append(
+                {
+                    "text": "پرداخت هزینه اصلاحیه",
+                    "action": f"pay:revision_fee:{open_revision.reference}",
+                }
+            )
+        elif (
+            order.state == "delivered"
+            and open_revision is None
+            and deliveries.first_confirmed_original_delivery(order) is not None
+        ):
+            buttons.append(
+                {
+                    "text": "درخواست اصلاحیه",
+                    "action": f"revision:start:{order.reference}",
+                }
+            )
     if has_next:
         buttons.append(
             {
@@ -189,13 +285,12 @@ def _menu_response():
 
 
 def view_response(destination, customer, cursor=None):
+    clear_conversation_prompts(customer)
     if destination == "order_history":
         return _order_history_response(customer, cursor)
     if destination == "prices":
         return Response(prices_view())
     if destination == "wallet":
-        clear_wallet_redemption_prompt(customer)
-        payments.clear_wallet_top_up_prompt(customer)
         return Response(wallet_view(customer))
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
@@ -557,6 +652,212 @@ def _top_up_response(operation):
         )
 
 
+def _revision_response(operation):
+    from orders.documents import DocumentError
+
+    try:
+        return Response(operation())
+    except revisions.RevisionNotFound:
+        raise OrderNotFound()
+    except revisions.RevisionRetryConflict:
+        raise RetryKeyConflict()
+    except revisions.RevisionIneligible:
+        return Response(
+            {
+                "reason": "revision_ineligible",
+                "action": "open_order_detail",
+                "message": "امکان ثبت اصلاحیه برای این سفارش وجود ندارد.",
+            },
+            status=409,
+        )
+    except revisions.RevisionAlreadyOpen:
+        return Response(
+            {
+                "reason": "revision_already_open",
+                "action": "open_order_detail",
+                "message": "برای این سفارش یک اصلاحیه باز وجود دارد.",
+            },
+            status=409,
+        )
+    except revisions.RevisionVersionConflict as exc:
+        return Response(
+            {
+                "reason": "revision_version_conflict",
+                "action": "open_order_detail",
+                "order": {"reference": exc.order.reference},
+                "revision": revisions.revision_latest_view(exc.revision, exc.order),
+                "message": "درخواست اصلاحیه به‌روز شده است. لطفاً نسخه جدید را باز کنید.",
+            },
+            status=409,
+        )
+    except revisions.RevisionLocked as exc:
+        return Response(
+            {
+                "reason": "revision_locked",
+                "action": "open_order_detail",
+                "order": {"reference": exc.order.reference},
+                "revision": revisions.revision_latest_view(exc.revision, exc.order),
+                "message": "این اصلاحیه تأیید یا تحویل شده و قابل ویرایش نیست.",
+            },
+            status=409,
+        )
+    except revisions.RevisionInvalid as exc:
+        reason = exc.reason
+        messages = {
+            "invalid_revision_content": "متن اصلاحیه نمی‌تواند خالی باشد.",
+            "invalid_offering": "امکان ثبت اصلاحیه برای این خدمت وجود ندارد.",
+            "invalid_document": DOCUMENT_ERROR_MESSAGES["invalid_document"],
+        }
+        return Response(
+            {
+                "reason": reason,
+                "action": "open_order_detail",
+                "message": messages.get(
+                    reason, "درخواست اصلاحیه معتبر نیست."
+                ),
+            },
+            status=400,
+        )
+    except DocumentError as exc:
+        reason = str(exc)
+        return Response(
+            {
+                "reason": reason,
+                "action": "open_order_detail",
+                "message": DOCUMENT_ERROR_MESSAGES.get(
+                    reason, "فایل اصلاحیه معتبر نیست."
+                ),
+            },
+            status=400,
+        )
+
+
+def _revision_content_from(data):
+    text = data.get("revision_text")
+    if text is None:
+        text = data.get("content")
+    if text is None:
+        text = data.get("request_text")
+    return {
+        "text": text if isinstance(text, str) else "",
+        "file_reference": data.get("file_reference")
+        or data.get("document_reference"),
+        "telegram_document": data.get("telegram_document"),
+    }
+
+
+def _revision_callback(customer, action, referenced, data):
+    revision_reference = None
+    if action == "request_revision":
+        mode = "start"
+        order_reference = referenced
+    else:
+        mode, separator, remainder = referenced.partition(":")
+        if not separator:
+            mode = "start"
+            order_reference = referenced
+        elif mode == "amend":
+            version_prefix, version_separator, version_text = (
+                remainder.rpartition(":")
+            )
+            if (
+                not version_separator
+                or not version_text.isascii()
+                or not version_text.isdigit()
+                or int(version_text) < 1
+            ):
+                raise OrderNotFound()
+            expected_version = int(version_text)
+            order_reference, revision_separator, revision_reference = (
+                version_prefix.rpartition(":")
+            )
+            if not revision_separator:
+                order_reference = version_prefix
+                revision_reference = None
+            elif not order_reference or not revision_reference:
+                raise OrderNotFound()
+        elif mode in {
+            "start",
+            "request",
+            "new",
+            "open",
+            "begin",
+            "submit",
+        }:
+            order_reference = remainder
+        elif mode == "view":
+            pass
+        else:
+            mode = "start"
+            order_reference = referenced
+    if mode == "view":
+        if not remainder:
+            raise OrderNotFound()
+        return _revision_response(
+            lambda: revisions.revision_content_view(customer, remainder)
+        )
+    if mode == "amend":
+        content = _revision_content_from(data)
+        retry_key = _require_retry_key(data)
+        if any(
+            key in data
+            for key in (
+                "revision_text",
+                "content",
+                "request_text",
+                "telegram_document",
+                "file_reference",
+                "document_reference",
+            )
+        ):
+            return _revision_response(
+                lambda: revisions.amend_revision(
+                    customer,
+                    order_reference,
+                    expected_version,
+                    revision_reference=revision_reference,
+                    text=content["text"],
+                    file_reference=content["file_reference"],
+                    telegram_document=content["telegram_document"],
+                    retry_key=retry_key,
+                )
+            )
+        return _revision_response(
+            lambda: revisions.begin_revision_prompt(
+                customer,
+                order_reference,
+                expected_version,
+                revision_reference=revision_reference,
+            )
+        )
+    if mode == "submit" or any(
+        key in data
+        for key in (
+            "revision_text",
+            "content",
+            "request_text",
+            "telegram_document",
+            "file_reference",
+            "document_reference",
+        )
+    ):
+        content = _revision_content_from(data)
+        retry_key = _require_retry_key(data)
+        return _revision_response(
+            lambda: revisions.submit_revision(
+                customer,
+                order_reference,
+                text=content["text"],
+                file_reference=content["file_reference"],
+                telegram_document=content["telegram_document"],
+                retry_key=retry_key,
+            )
+        )
+    return _revision_response(
+        lambda: revisions.begin_revision_prompt(customer, order_reference)
+    )
+
+
 def _dispatch_update(data, sender_id, customer):
     require_private_chat(data.get("chat_type"))
     kind = data.get("kind")
@@ -576,6 +877,7 @@ def _dispatch_update(data, sender_id, customer):
     if kind == "callback":
         text = data.get("text", "")
         if text == "return_to_main_menu":
+            clear_conversation_prompts(customer)
             return _menu_response()
         action, separator, referenced = text.partition(":")
         if separator:
@@ -583,7 +885,6 @@ def _dispatch_update(data, sender_id, customer):
                 return _intake_action(customer, referenced, data)
             if action == "wallet":
                 if referenced == "redeem":
-                    payments.clear_wallet_top_up_prompt(customer)
                     return Response(begin_wallet_redemption(customer))
                 if referenced == "top_up":
                     return Response(payments.begin_wallet_top_up(customer))
@@ -593,7 +894,10 @@ def _dispatch_update(data, sender_id, customer):
                         lambda: payments.start_top_up(customer, amount_text)
                     )
                 raise OrderNotFound()
+            if action in {"revision", "request_revision", "revision_request"}:
+                return _revision_callback(customer, action, referenced, data)
             if action == "view":
+                clear_conversation_prompts(customer)
                 if referenced == "invitations":
                     return Response(referrals.personal_invitations(customer))
                 if referenced == "statistics":
@@ -684,6 +988,7 @@ def _dispatch_update(data, sender_id, customer):
                 detail = order_detail(customer, referenced)
                 if detail is None:
                     raise OrderNotFound()
+                clear_conversation_prompts(customer)
                 return Response(detail)
             if action == "price_offer":
                 try:
@@ -1030,6 +1335,7 @@ def _dispatch_update(data, sender_id, customer):
             token = text[len("/start "):].strip() if text.startswith("/start ") else ""
             if token:
                 referrals.attribute_invitation(token, customer)
+            clear_conversation_prompts(customer)
             return _menu_response()
         if telegram_document is None and text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
@@ -1055,6 +1361,30 @@ def _dispatch_update(data, sender_id, customer):
                 return result
 
             return _title_edit_response(title_prompt_operation)
+        if (
+            (
+                revisions.has_prompt(customer)
+                or retries.filter(action="revision_submit").exists()
+                or retries.filter(action="revision_amend").exists()
+            )
+            and (
+                telegram_document is not None
+                or file_reference
+                or not text.startswith("/")
+            )
+        ):
+            retry_key = _require_retry_key(data)
+            response = _revision_response(
+                lambda: revisions.submit_revision_prompt(
+                    customer,
+                    text,
+                    retry_key=retry_key,
+                    file_reference=file_reference,
+                    telegram_document=telegram_document,
+                )
+            )
+            if response is not None:
+                return response
         has_active_intake = IntakeDraft.objects.filter(
             customer=customer, status="active"
         ).exists()

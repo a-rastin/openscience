@@ -8,6 +8,41 @@ import uuid
 from django.conf import settings
 
 
+TELEGRAM_MESSAGE_LIMIT = 4096
+
+
+def _telegram_length(text):
+    return len(text.encode("utf-16-le")) // 2
+
+
+def split_telegram_message(text, limit=TELEGRAM_MESSAGE_LIMIT):
+    if not text:
+        return [text]
+    chunks = []
+    remaining = text
+    while remaining:
+        if _telegram_length(remaining) <= limit:
+            chunks.append(remaining)
+            break
+        low, high = 1, min(len(remaining), limit)
+        while low < high:
+            mid = (low + high + 1) // 2
+            if _telegram_length(remaining[:mid]) <= limit:
+                low = mid
+            else:
+                high = mid - 1
+        size = low
+        window = remaining[:size]
+        cut = window.rfind("\n")
+        if cut <= 0:
+            cut = window.rfind(" ")
+        if cut > 0:
+            size = cut + 1
+        chunks.append(remaining[:size])
+        remaining = remaining[size:]
+    return chunks
+
+
 class TelegramError(Exception):
     def __init__(
         self,
@@ -31,7 +66,12 @@ class TelegramAdapter:
         self.token = token or settings.TELEGRAM_BOT_TOKEN
 
     def send_message(self, chat_id, text):
-        return self._post("sendMessage", {"chat_id": chat_id, "text": text})
+        response = None
+        for chunk in split_telegram_message(text):
+            response = self._post(
+                "sendMessage", {"chat_id": chat_id, "text": chunk}
+            )
+        return response
 
     def send_document(self, chat_id, document):
         return self._post(

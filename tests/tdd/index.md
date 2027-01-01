@@ -347,3 +347,33 @@
 | `spec09-ticket07-test04` | Deletion removes private bytes and requests channel copy removal while unresolved Telegram outcomes stay visible and retry without claimed success |
 | `spec09-ticket07-test05` | Restored pre-deletion snapshot bytes and stale jobs stay blocked after reapplying deletion records while an unrelated retained archive is retrievable |
 | `spec09-ticket07-test06` | Retention review, deletion authorization and audit, cleanup failures, deletion races and restore reapply work at the Django seam |
+| `spec10-ticket01-test01` | A Customer submits nonblank revision text from delivered Order history and receives the eligibility result |
+| `spec10-ticket01-test02` | Revision accepts a validated Word document and rejects empty disguised oversized and foreign-Order submissions without side effects |
+| `spec10-ticket01-test03` | Revision denies foreign Customers lapsed or uncertain membership and Orders without a confirmed original send |
+| `spec10-ticket01-test04` | Revision adds one Solar Hijri month at the Tehran wall time and keeps redelivery from moving the cutoff |
+| `spec10-ticket01-test05` | Revision charges the offering fee for late or previously claimed requests while leaving Orders and Quotes intact |
+| `spec10-ticket01-test06` | Racing revision submissions commits one open request and at most one free claim while replay is idempotent and changed input conflicts |
+| `spec10-ticket02-test01` | Late and timely additional Revision requests require the offering fee through checkout with zero applied credit |
+| `spec10-ticket02-test02` | Revision checkout refuses free settled foreign and tampered requests while resuming or sharing the active attempt guard |
+| `spec10-ticket02-test03` | Revision fee stays due through pre-checkout approval and settles after membership lapses without starting a deadline |
+| `spec10-ticket02-test04` | Revision fee replay records one receipt and settlement while a conflicting charge enters reconciliation without other effects |
+| `spec10-ticket02-test05` | Bot renders Revision fee checkout invoice and history confirmation views |
+| `spec10-ticket03-test01` | A Customer replaces Revision text with a Word document then text while retaining every version |
+| `spec10-ticket03-test02` | Paid Revision amendments preserve fee, payment reference and settlement before and after payment |
+| `spec10-ticket03-test03` | Revision amendments recheck access and reject invalid content without advancing the version |
+| `spec10-ticket03-test04` | Concurrent Revision amendments choose one version, conflict with the latest, and keep retries idempotent |
+| `spec10-ticket03-test05` | Confirmed and delivered Revisions reject amendments including stale bot actions while preserving content and deadline |
+| `spec10-ticket04-test01` | Manager inspects current request and version history and opening a document is audited without contents |
+| `spec10-ticket04-test02` | Confirmation requires a free Revision or settled fee and keeps a timely free Amendment after the cutoff |
+| `spec10-ticket04-test03` | Racing a Revision amendment against confirmation preserves reviewed content or requires fresh review |
+| `spec10-ticket04-test04` | Confirmation commits the reviewed version and exact 96-hour deadline shown in Tehran Solar Hijri time on dashboard and history |
+| `spec10-ticket04-test05` | Replaying confirmation and racing two Managers records one transition and preserves deadlines |
+| `spec10-ticket05-test01` | Manager registers a revised ZIP for a confirmed Revision, rejects invalid uploads and preserves earlier versions |
+| `spec10-ticket05-test02` | Marking revised files ready queues release once, keeps the Revision open and retries a failed mirror |
+| `spec10-ticket05-test03` | Revised release rechecks membership, checksum, deletion and Revision state before every send and controlled resend recovers an unknown outcome |
+| `spec10-ticket05-test04` | Confirmed revised delivery closes only the matching Revision, records Telegram evidence, replays once and shows the delivered version in Order history |
+| `spec10-ticket05-test05` | Free and paid Revisions preserve Order, Quote, installments, reward and evidence history and never start another free month |
+| `spec10-bug01-test01` | Stale Revision amendment actions and prompts reject a delivered Revision without modifying a newer same-version Revision |
+| `spec10-bug02-test01` | Returning from a Revision prompt routes the next answer exclusively to a newly started intake |
+| `spec10-bug03-test01` | A settled paid Revision amendment hides the payment button while an unpaid Revision keeps it |
+| `spec10-bug04-test01` | Long Revision text shows a bounded preview in Order history and detail, opens separately, and sends valid split Telegram messages |

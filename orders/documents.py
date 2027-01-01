@@ -293,7 +293,14 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
 
 
 def register_telegram_document(
-    order, purpose, document, *, retry_key, version=1, revision=None
+    order,
+    purpose,
+    document,
+    *,
+    retry_key,
+    version=1,
+    revision=None,
+    word_only=False,
 ):
     if not isinstance(document, dict):
         raise DocumentError("invalid_document")
@@ -325,6 +332,9 @@ def register_telegram_document(
     kind = _document_kind(content)
     expected = _expected_kind(document)
     if kind is None or (expected is not None and expected != kind):
+        _quarantine(content)
+        raise DocumentError("invalid_document")
+    if word_only and not _is_editable_docx(content):
         _quarantine(content)
         raise DocumentError("invalid_document")
 
@@ -572,6 +582,15 @@ def register_delivery_archive(
             order = Order.objects.select_for_update().filter(pk=order_id).first()
             if order is None:
                 raise DeliveryArchiveError("order_not_found")
+            revision_record = None
+            if revision is not None:
+                from revisions.models import Revision
+
+                revision_record = (
+                    Revision.objects.select_for_update()
+                    .filter(pk=revision_id)
+                    .first()
+                )
             existing_action = ManagerAction.objects.filter(
                 correlation_key=correlation_key
             ).first()
@@ -593,7 +612,7 @@ def register_delivery_archive(
                         order=order,
                         purpose__in=DELIVERY_ARCHIVE_PURPOSES,
                         version=existing_action.after.get("version"),
-                        revision=revision,
+                        revision=revision_record,
                     )
                     .first()
                 )
@@ -602,9 +621,9 @@ def register_delivery_archive(
                 return archive
             if revision is not None:
                 if (
-                    revision_id is None
-                    or revision.order_id != order.pk
-                    or revision.status != "confirmed"
+                    revision_record is None
+                    or revision_record.order_id != order.pk
+                    or revision_record.status != "confirmed"
                 ):
                     raise DeliveryArchiveError("revision_not_confirmed", order=order)
                 if order.state not in {
@@ -621,7 +640,7 @@ def register_delivery_archive(
             existing_archive = FileReference.objects.filter(
                 order=order,
                 purpose__in=DELIVERY_ARCHIVE_PURPOSES,
-                revision=revision,
+                revision=revision_record,
             ).exists()
             if existing_archive:
                 raise DeliveryArchiveError("archive_exists", order=order)
@@ -650,7 +669,7 @@ def register_delivery_archive(
                 size=len(raw_content),
                 checksum=checksum,
                 version=new_version,
-                revision=revision,
+                revision=revision_record,
             )
             work = commit_obligation(
                 work_type="document_mirror",
