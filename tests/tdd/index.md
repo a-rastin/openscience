@@ -451,3 +451,4 @@
 | `spec12-ticket02-test06` | Preflight verifies six offerings and the initial master's thesis proposal Base Price of 700 Stars |
 | `spec12-ticket02-test07` | Redeploy after a dashboard rate edit preserves 710 Stars, fresh Price Offer, catalog rows and one receiver |
 | `spec12-ticket02-test08` | Deployment guide covers preflight, Manager setup, catalog initialization and redeployment procedure |
+| `spec12-ticket03-test01` | Paid Customer leaving the public channel before ZIP release blocks access and records redacted launch workflow evidence |
