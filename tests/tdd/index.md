@@ -376,4 +376,4 @@
 | `spec10-bug01-test01` | Stale Revision amendment actions and prompts reject a delivered Revision without modifying a newer same-version Revision |
 | `spec10-bug02-test01` | Returning from a Revision prompt routes the next answer exclusively to a newly started intake |
 | `spec10-bug03-test01` | A settled paid Revision amendment hides the payment button while an unpaid Revision keeps it |
-| `spec10-bug04-test01` | Long Revision text shows a bounded preview in Order history and detail while a separate action opens the complete Revision |
+| `spec10-bug04-test01` | Long Revision text shows a bounded preview in Order history and detail, opens separately, and sends valid split Telegram messages |
