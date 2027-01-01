@@ -3,10 +3,16 @@ from django.urls import path
 
 from access.dashboard import manager_login_view, manager_mfa_view
 from access.views import UpdateView
+from payments.report_views import external_stars_report
 
 urlpatterns = [
     path("admin/mfa/", manager_mfa_view, name="manager_mfa"),
     path("admin/login/", manager_login_view),
+    path(
+        "admin/reports/external-stars/",
+        admin.site.admin_view(external_stars_report),
+        name="external_stars_report",
+    ),
     path("admin/", admin.site.urls),
     path("private/v1/updates/", UpdateView.as_view()),
 ]

@@ -1,0 +1,17 @@
+{% extends "admin/base_site.html" %}
+{% load l10n %}
+
+{% block content %}
+<form method="get">
+  <p>Enter Tehran dates in YYYY/MM/DD format.</p>
+  {{ form.as_p }}
+  <button type="submit">Show receipts</button>
+</form>
+
+{% if net_stars is not None %}
+<dl>
+  <dt>Net external receipts (Stars)</dt>
+  <dd id="net-stars">{{ net_stars|unlocalize }}</dd>
+</dl>
+{% endif %}
+{% endblock %}
