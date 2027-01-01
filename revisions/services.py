@@ -7,6 +7,7 @@ from django.conf import settings
 from django.db import IntegrityError, transaction
 from django.db.models import Q
 
+from access.conversation import clear_conversation_prompts
 from access.models import MutationRetry
 from audit.models import ManagerAction
 from orders.delivery import first_confirmed_original_delivery
@@ -258,6 +259,7 @@ def begin_revision_prompt(
                 "awaiting_confirmation",
             }:
                 raise RevisionLocked(revision, order)
+        clear_conversation_prompts(customer)
         RevisionPrompt.objects.update_or_create(
             customer=customer,
             defaults={
@@ -493,7 +495,7 @@ def submit_revision(
                 result_status=200,
                 pending_work_ids=[],
             )
-            RevisionPrompt.objects.filter(customer=customer).delete()
+            clear_conversation_prompts(customer)
             return result
     except IntegrityError:
         existing = MutationRetry.objects.filter(
@@ -658,7 +660,7 @@ def amend_revision(
                 result_status=200,
                 pending_work_ids=[],
             )
-            RevisionPrompt.objects.filter(customer=customer).delete()
+            clear_conversation_prompts(customer)
             return result
     except IntegrityError:
         existing = MutationRetry.objects.filter(

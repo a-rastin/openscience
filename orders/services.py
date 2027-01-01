@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from django.db import IntegrityError, transaction
 
+from access.conversation import clear_conversation_prompts
 from access.models import MutationRetry
 from audit.models import ManagerAction
 from orders.intake import intake_missing_step, intake_view
@@ -349,6 +350,7 @@ def begin_title_edit_prompt(customer, reference, version):
             raise TitleEditLocked(order)
         if order.version != version:
             raise TitleEditConflict(order)
+        clear_conversation_prompts(customer)
         TitleEditPrompt.objects.update_or_create(
             customer=customer,
             defaults={"order": order, "version": version},
@@ -454,7 +456,7 @@ def edit_order_title(
                 result_status=200,
                 pending_work_ids=pending_work_ids,
             )
-            TitleEditPrompt.objects.filter(customer=customer).delete()
+            clear_conversation_prompts(customer)
             return result
     except IntegrityError:
         existing = MutationRetry.objects.filter(

@@ -10,6 +10,7 @@ from rest_framework.views import APIView
 
 from access.authentication import BotCredentialsAuthentication
 from access.chat import require_private_chat
+from access.conversation import clear_conversation_prompts
 from access.customers import parse_telegram_sender_id, resolve_customer
 from access.inbox import receive_and_process
 from access.membership import (
@@ -62,7 +63,6 @@ from revisions import services as revisions
 from wallet.redemptions import (
     WalletRetryConflict,
     begin_wallet_redemption,
-    clear_wallet_redemption_prompt,
     has_wallet_redemption_prompt,
     redeem_wallet_code,
 )
@@ -275,13 +275,12 @@ def _menu_response():
 
 
 def view_response(destination, customer, cursor=None):
+    clear_conversation_prompts(customer)
     if destination == "order_history":
         return _order_history_response(customer, cursor)
     if destination == "prices":
         return Response(prices_view())
     if destination == "wallet":
-        clear_wallet_redemption_prompt(customer)
-        payments.clear_wallet_top_up_prompt(customer)
         return Response(wallet_view(customer))
     if destination == "terms":
         configuration = Configuration.objects.filter(pk=1).first()
@@ -860,6 +859,7 @@ def _dispatch_update(data, sender_id, customer):
     if kind == "callback":
         text = data.get("text", "")
         if text == "return_to_main_menu":
+            clear_conversation_prompts(customer)
             return _menu_response()
         action, separator, referenced = text.partition(":")
         if separator:
@@ -867,7 +867,6 @@ def _dispatch_update(data, sender_id, customer):
                 return _intake_action(customer, referenced, data)
             if action == "wallet":
                 if referenced == "redeem":
-                    payments.clear_wallet_top_up_prompt(customer)
                     return Response(begin_wallet_redemption(customer))
                 if referenced == "top_up":
                     return Response(payments.begin_wallet_top_up(customer))
@@ -880,6 +879,7 @@ def _dispatch_update(data, sender_id, customer):
             if action in {"revision", "request_revision", "revision_request"}:
                 return _revision_callback(customer, action, referenced, data)
             if action == "view":
+                clear_conversation_prompts(customer)
                 if referenced == "invitations":
                     return Response(referrals.personal_invitations(customer))
                 if referenced == "statistics":
@@ -970,6 +970,7 @@ def _dispatch_update(data, sender_id, customer):
                 detail = order_detail(customer, referenced)
                 if detail is None:
                     raise OrderNotFound()
+                clear_conversation_prompts(customer)
                 return Response(detail)
             if action == "price_offer":
                 try:
@@ -1316,6 +1317,7 @@ def _dispatch_update(data, sender_id, customer):
             token = text[len("/start "):].strip() if text.startswith("/start ") else ""
             if token:
                 referrals.attribute_invitation(token, customer)
+            clear_conversation_prompts(customer)
             return _menu_response()
         if telegram_document is None and text in COMMAND_VIEWS:
             return view_response(COMMAND_VIEWS[text], customer)
