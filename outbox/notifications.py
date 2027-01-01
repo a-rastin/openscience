@@ -181,7 +181,7 @@ def _retry_matches(
     current_ids = list(
         policy.recipients.order_by("pk").values_list("pk", flat=True)
     )
-    _, redacted_after = _state_for_audit(policy, configuration, current_ids)
+    redacted_after = _state_for_audit(policy, configuration, current_ids)
     return (
         existing.manager_id == getattr(actor, "pk", None)
         and existing.target_type == "notification_policy"
@@ -201,7 +201,7 @@ def _state_for_audit(policy, configuration, recipient_ids):
     from audit.redaction import redact_audit_details
 
     state = _state(policy, configuration, recipient_ids)
-    return redact_audit_details({}, state)
+    return redact_audit_details({}, state)[1]
 
 
 def update_notification_policy(
@@ -255,7 +255,7 @@ def update_notification_policy(
             raise NotificationPolicyConflict(policy)
         if policy.version != expected_version:
             raise NotificationPolicyConflict(policy)
-        before, _ = _state_for_audit(
+        before = _state_for_audit(
             policy,
             configuration,
             list(
@@ -301,7 +301,7 @@ def update_notification_policy(
                     },
                     next_retry_at=scheduled_at,
                 )
-        _, after = _state_for_audit(policy, configuration, recipient_ids)
+        after = _state_for_audit(policy, configuration, recipient_ids)
         ManagerAction.objects.create(
             manager=actor,
             target_type="notification_policy",

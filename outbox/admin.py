@@ -129,20 +129,27 @@ class NotificationPolicyAdmin(ModelAdmin):
     def has_delete_permission(self, request, obj=None):
         return False
 
-    def form_invalid(self, form):
-        response = super().form_invalid(form)
-        response.status_code = 400
-        return response
-
     def changeform_view(
         self, request, object_id=None, form_url="", extra_context=None
     ):
         if request.method == "POST" and object_id:
             status = None
             try:
-                return super().changeform_view(
+                response = super().changeform_view(
                     request, object_id, form_url, extra_context
                 )
+                adminform = (
+                    response.context_data.get("adminform")
+                    if getattr(response, "context_data", None)
+                    else None
+                )
+                if (
+                    status is None
+                    and adminform is not None
+                    and adminform.form.errors
+                ):
+                    response.status_code = 400
+                return response
             except NotificationPolicyConflict as exc:
                 latest = exc.latest
                 messages.error(
