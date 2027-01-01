@@ -420,3 +420,8 @@
 | `spec11-ticket09-test03` | Pending refunds show only unresolved portions and link the original Deposit until complete |
 | `spec11-ticket09-test04` | Unfulfilled Orders, overdue Orders and overdue Revisions follow deadlines around the controlled clock |
 | `spec11-ticket09-test05` | Work lists filter mixed records by state and deadline and are backed by indexes |
+| `spec11-ticket09-test01` | Overdue Revision links to its exact Revision version with a Tehran Solar Hijri deadline |
+| `spec11-ticket09-test02` | Outstanding amounts separate purposes, show applied credit and remaining Stars, and omit settled amounts |
+| `spec11-ticket09-test03` | Pending refunds show only unresolved portions and link the original Deposit until complete |
+| `spec11-ticket09-test04` | Unfulfilled Orders, overdue Orders and overdue Revisions follow deadlines around the controlled clock |
+| `spec11-ticket09-test05` | Work lists filter mixed records by state and deadline and are backed by indexes |

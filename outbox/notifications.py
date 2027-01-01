@@ -57,6 +57,7 @@ def notification_retry_conflict_reason(work, *, now=None):
 
 def _retry_state(work):
     return {
+        "effect_key": work.effect_key,
         "status": work.status,
         "attempt_count": work.attempt_count,
         "failure_reason": work.failure_reason,
