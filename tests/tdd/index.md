@@ -410,3 +410,4 @@
 | `spec11-ticket07-test03` | Disabling optional notifications suppresses optional sends while an Order readiness notice remains queued for its owner |
 | `spec11-ticket07-test04` | Notification policy rejects invalid schedules and empty messages and stale edits while accepted changes commit redacted audit with idempotent retries |
 | `spec11-ticket07-test05` | Editing notification policy preserves prior send outcomes and rolled-back readiness replays without duplicate work |
+| `spec11-ticket10-test01` | Adjacent Tehran dates count each external Stars receipt once across midnight |
