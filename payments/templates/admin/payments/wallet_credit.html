@@ -13,9 +13,32 @@
 
   {% if outstanding_credit is not None %}
   <dl class="space-y-1">
-    <dt>Outstanding Wallet credit at period end (Stars)</dt>
+    <dt><a href="#wallet-credit-detail" class="underline">Outstanding Wallet credit at period end (Stars)</a></dt>
     <dd id="outstanding-credit">{{ outstanding_credit|unlocalize }}</dd>
   </dl>
+
+  <div id="wallet-credit-detail" class="space-y-6">
+    {% for grant in grants %}
+    <section id="grant-{{ grant.id }}" data-grant="{{ grant.id }}" data-outstanding="{{ grant.outstanding|unlocalize }}">
+      <h2 class="font-semibold">Wallet grant #{{ grant.id|unlocalize }}</h2>
+      <p>
+        <a href="{% url 'admin:wallet_walletgrant_change' grant.id %}" class="underline">Wallet grant #{{ grant.id|unlocalize }}</a>
+        <span dir="ltr">{{ grant.source_reference }}</span>
+      </p>
+      <p>Grant amount: <span dir="ltr">{{ grant.amount|unlocalize }} Stars</span>; outstanding at period end: <span id="grant-{{ grant.id }}-outstanding">{{ grant.outstanding|unlocalize }}</span></p>
+      <ul>
+        {% for entry in grant.entries %}
+        <li data-entry="{{ entry.id }}" data-grant="{{ grant.id }}" data-kind="{{ entry.kind }}" data-period="{{ entry.period }}" data-amount="{{ entry.amount|unlocalize }}">
+          <a href="{% url 'admin:wallet_walletledgerentry_change' entry.id %}" class="underline">Wallet ledger entry #{{ entry.id|unlocalize }}</a>
+          <span dir="ltr">{{ entry.amount|unlocalize }} Stars</span>
+        </li>
+        {% endfor %}
+      </ul>
+    </section>
+    {% empty %}
+    <p>No Wallet credit entries through this cutoff.</p>
+    {% endfor %}
+  </div>
   {% endif %}
 </div>
 {% endblock %}

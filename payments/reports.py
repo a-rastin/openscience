@@ -141,16 +141,47 @@ def settled_value(start, stop):
     return {"purposes": purposes, "net_settled": net_settled}
 
 
+def _ledger_kind(entry):
+    if entry.allocation_id is None:
+        return "grant" if entry.amount > 0 else "debit"
+    return "spend" if entry.amount < 0 else "reversal"
+
+
 def wallet_credit(start, stop):
-    outstanding_credit = (
-        sum(
-            WalletLedgerEntry.objects.filter(
-                created_at__lt=stop
-            ).values_list("amount", flat=True)
-        )
-        or 0
+    entries = (
+        WalletLedgerEntry.objects.filter(created_at__lt=stop)
+        .select_related("grant")
+        .order_by("created_at", "id")
     )
-    return {"outstanding_credit": outstanding_credit}
+    outstanding_credit = 0
+    grants_by_id = {}
+    for entry in entries:
+        outstanding_credit += entry.amount
+        grant = entry.grant
+        data = grants_by_id.get(grant.pk)
+        if data is None:
+            data = {
+                "id": grant.pk,
+                "source_reference": grant.source_reference,
+                "amount": grant.amount,
+                "outstanding": 0,
+                "entries": [],
+            }
+            grants_by_id[grant.pk] = data
+        data["entries"].append(
+            {
+                "id": entry.pk,
+                "amount": entry.amount,
+                "kind": _ledger_kind(entry),
+                "period": "opening" if entry.created_at < start else "range",
+            }
+        )
+        data["outstanding"] += entry.amount
+    grants = sorted(grants_by_id.values(), key=lambda grant: grant["id"])
+    return {
+        "outstanding_credit": outstanding_credit,
+        "grants": grants,
+    }
 
 
 def external_stars(start, stop):
