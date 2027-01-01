@@ -370,3 +370,4 @@
 | `spec10-ticket04-test05` | Replaying confirmation and racing two Managers records one transition and preserves deadlines |
 | `spec10-ticket05-test01` | Manager registers a revised ZIP for a confirmed Revision, rejects invalid uploads and preserves earlier versions |
 | `spec10-ticket05-test02` | Marking revised files ready queues release once, keeps the Revision open and retries a failed mirror |
+| `spec10-ticket05-test03` | Revised release rechecks membership, checksum, deletion and Revision state before every send and controlled resend recovers an unknown outcome |
