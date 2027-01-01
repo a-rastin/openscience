@@ -451,6 +451,15 @@ def _scenario_paid_delivery_membership(ctx):
         actor=manager,
         correlation_key=ctx.next_token("ready"),
     )
+    notice = OutboxWork.objects.get(
+        work_type="notification",
+        payload__order_reference=reference,
+    )
+    notified = process_outbox_work(
+        notice.id, telegram=ctx.telegram, now=timezone.now()
+    )
+    if notified.status != "completed":
+        raise RuntimeError("readiness_notification_failed")
     order.refresh_from_db()
     readiness_release_works = OutboxWork.objects.filter(
         work_type="file_release", payload__order_reference=reference

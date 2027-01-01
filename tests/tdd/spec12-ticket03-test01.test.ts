@@ -2,8 +2,13 @@ import { expect, test } from "vitest";
 import { runLaunchWorkflows } from "../harness/launch_workflows";
 import { readHarnessState } from "../harness/state";
 
-test("Paid Customer leaving the public channel before ZIP release blocks access and records redacted launch workflow evidence", () => {
+test("Paid Customer leaving the public channel before ZIP release blocks access and records redacted launch workflow evidence", async () => {
   const state = readHarnessState();
+  await fetch(`${state.telegramApiBaseUrl}/__control`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
   const result = runLaunchWorkflows(state, [
     "--check",
     "paid_delivery_membership",

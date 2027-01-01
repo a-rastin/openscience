@@ -2,8 +2,13 @@ import { expect, test } from "vitest";
 import { runLaunchWorkflows } from "../harness/launch_workflows";
 import { readHarnessState } from "../harness/state";
 
-test("A timely free Revision is confirmed with a 96-hour deadline and revised files deliver under the same Order without another Final Payment", () => {
+test("A timely free Revision is confirmed with a 96-hour deadline and revised files deliver under the same Order without another Final Payment", async () => {
   const state = readHarnessState();
+  await fetch(`${state.telegramApiBaseUrl}/__control`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
   const result = runLaunchWorkflows(state, [
     "--check",
     "free_revision_delivery",

@@ -4,6 +4,11 @@ import { readHarnessState } from "../harness/state";
 
 test("Declining a mixed 425-Star Deposit restores 100 restricted Wallet credits and completes one 325-Star refund in launch evidence", async () => {
   const state = readHarnessState();
+  await fetch(`${state.telegramApiBaseUrl}/__control`, {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  });
   const controlBefore = (await (
     await fetch(`${state.telegramApiBaseUrl}/__control`)
   ).json()) as { refunds: unknown[] };
