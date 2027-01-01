@@ -470,3 +470,4 @@
 | \spec12-ticket05-test05\ | Backlog scenario records workload, resource limits and metrics, adds workers to drain queues while checkout stays responsive and one poller remains |
 | \spec12-ticket05-test06\ | Load scenarios refuse production resources, write redacted evidence and deployment guides document limits, scenarios, worker scaling and one poller |
 | `spec12-ticket06-test01` | Interrupted upload preserves the cutoff and age of the last usable recovery point |
+| `spec12-ticket06-test02` | A missed run warns before 24 hours and only successful verification clears the warning |
