@@ -121,6 +121,7 @@ def _source_documents(order):
 
 @admin.register(Order)
 class OrderReviewAdmin(ModelAdmin):
+    actions = None
     list_display = ("reference", "title", "customer", "offering", "version")
     fields = (
         *list_display,
@@ -993,6 +994,7 @@ class OrderReviewAdmin(ModelAdmin):
 
 @admin.register(DeliveryAttempt)
 class DeliveryAttemptAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "id",
         "order_reference",
@@ -1213,6 +1215,7 @@ class DeliveryAttemptAdmin(ModelAdmin):
 
 @admin.register(DocumentMirror)
 class DocumentMirrorAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "id",
         "order_reference",
@@ -1396,6 +1399,7 @@ class DocumentMirrorAdmin(ModelAdmin):
 
 @admin.register(RetentionReview)
 class RetentionReviewAdmin(ModelAdmin):
+    actions = None
     list_display = ("reviewed_at", "period_start", "period_end")
     readonly_fields = ("reviewed_at", "period_start", "period_end", "items")
     fields = readonly_fields
@@ -1696,6 +1700,7 @@ class RetentionReviewAdmin(ModelAdmin):
 
 @admin.register(SyntheticDataConsent)
 class SyntheticDataConsentAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "order_reference",
         "customer_identity",

@@ -38,6 +38,7 @@ class ConfigurationAdminForm(forms.ModelForm):
 @admin.register(Configuration)
 class ConfigurationAdmin(ModelAdmin):
     form = ConfigurationAdminForm
+    actions = None
     fields = ("synthetic_data_terms", "synthetic_data_terms_version")
     readonly_fields = ("synthetic_data_terms_version",)
 
@@ -61,6 +62,7 @@ class ConfigurationAdmin(ModelAdmin):
 
 @admin.register(Customer)
 class CustomerAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "telegram_id",
         "display_name",
@@ -72,6 +74,9 @@ class CustomerAdmin(ModelAdmin):
     search_fields = ("telegram_id", "display_name")
 
     def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
         return False
 
     def has_delete_permission(self, request, obj=None):

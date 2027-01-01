@@ -27,6 +27,7 @@ logger = logging.getLogger(__name__)
 
 @admin.register(Revision)
 class RevisionAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "reference",
         "order_reference",

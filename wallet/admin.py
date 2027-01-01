@@ -137,6 +137,7 @@ class DiscountCodeAdminForm(forms.ModelForm):
 @admin.register(DiscountCode)
 class DiscountCodeAdmin(ModelAdmin):
     form = DiscountCodeAdminForm
+    actions = None
     list_display = (
         "code",
         "amount",
@@ -246,8 +247,13 @@ class DiscountCodeAdmin(ModelAdmin):
     def save_related(self, request, form, formsets, change):
         pass
 
+    def has_delete_permission(self, request, obj=None):
+        return False
+
 
 class ReadOnlyWalletAdmin(ModelAdmin):
+    actions = None
+
     def get_readonly_fields(self, request, obj=None):
         return tuple(field.name for field in self.model._meta.fields)
 

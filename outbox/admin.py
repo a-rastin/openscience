@@ -60,6 +60,7 @@ def _refund_progress_lines(obj):
 
 @admin.register(OutboxWork)
 class OutboxWorkAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "effect_key",
         "work_type",
@@ -117,6 +118,7 @@ class OutboxWorkAdmin(ModelAdmin):
 
 @admin.register(RefundPortion)
 class RefundPortionAdmin(ModelAdmin):
+    actions = None
     list_display = (
         "portion_key",
         "source",
