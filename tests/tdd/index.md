@@ -384,3 +384,4 @@
 | `spec11-ticket01-test05` | Successful sign-in is audited to the Manager with time, target, operation and correlation key without secrets or tokens |
 | `spec11-ticket01-test06` | Caddy exposes only the dashboard over public HTTPS and blocks the private bot interface and files |
 | `spec11-ticket01-test07` | Manager MFA provisioning configures a named Manager while an unconfigured Manager cannot sign in |
+| `spec11-ticket02-test01` | A failed audit write rolls back a dashboard rate change and retrying the same change commits both |
