@@ -315,3 +315,18 @@ The aiogram error renderer ignores any backend-supplied `message` text and rende
 **Reason:** backend error payloads can carry exception details if a handler or dependency includes them, so the bot must not treat arbitrary response text as Customer-safe. Whitelisting reasons, actions and the stale-edit Order fields keeps every failure prompt stable and Persian while still giving the Customer the latest title and version to review; `use_new_retry_key` has no direct Customer gesture, so it becomes a main-menu return.
 
 **Rejected alternative:** render the backend `message` field when present, or display raw reason and action strings. Rendering backend text could expose injected tokens, payment secrets, private paths or tracebacks in Telegram; displaying internal codes would not be a safe Persian prompt or an actionable control.
+
+## Versioned Customer profile edits match retries through a redacted audit digest
+
+**Id:** 67df12be-32cf-42af-87dd-8551876b9922
+**Type:** decision
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-11 implementation decisions; ticket-03 acceptance criteria; commits 1da0708, 29e0790, c6e8419, 7fea173
+**Revisit when:** profile audit redaction changes, or retry idempotency for Customer edits moves to a dedicated retry record
+
+Customer display-name edits go through a dedicated versioned `edit-profile` action instead of the standard admin form, which stays read-only. The action locks the `Customer` row, requires the last-seen `version`, rejects blank or overlong names, increments the version, and commits a redacted `update_customer_profile` `ManagerAction` in the same transaction. Because audit `before` and `after` display names are redacted, the audit entry stores a SHA-256 digest of the submitted display name so an identical replay (same actor, target, reason, expected version and name) can be recognised and returned without a second change, while changed input under the same correlation key conflicts. Only the profile fields are read from the request, so forged Telegram identity, first-Deposit, Wallet and invitation fields are ignored.
+
+**Reason:** spec-11 excludes names from audit history while ticket-03 requires both a redacted audit entry and replay of a successful request creating no second change. Keeping a digest in the redacted audit record lets retries be verified without retaining the display name or adding another persistence surface, and the version check plus row lock keeps competing edits to one winner whose latest record is shown for reviewed resubmission. Reading only allowlisted form fields keeps the profile action from becoming a back door to immutable evidence or financial and attribution records.
+
+**Rejected alternative:** store the plaintext display name in the audit payload to compare retries, or reject every repeated correlation key as a conflict. Plaintext would violate audit redaction, while rejecting identical retries would break the required idempotent replay; a separate retry table was not present and the audit correlation key already scopes the operation. Whether a dedicated `MutationRetry` record was weighed at implementation time is unknown.
