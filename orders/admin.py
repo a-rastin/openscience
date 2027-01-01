@@ -203,8 +203,16 @@ class OrderReviewAdmin(ModelAdmin):
                 status = "pending verification"
             else:
                 status = portion.status
+            if portion.wallet_allocation_id:
+                source = f"Wallet allocation #{portion.wallet_allocation_id}"
+            elif portion.payment_receipt_id:
+                source = f"Telegram receipt #{portion.payment_receipt_id}"
+                if portion.telegram_payment_charge_id:
+                    source += f" ({portion.telegram_payment_charge_id})"
+            else:
+                source = portion.portion_key
             evidence = get_refund_evidence_summary(portion.evidence)
-            line = f"{portion.portion_key}: {portion.amount} Stars {status}"
+            line = f"{source}: {portion.amount} Stars {status}"
             if evidence:
                 line += f" {evidence}"
             lines.append(line)
