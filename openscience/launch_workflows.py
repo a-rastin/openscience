@@ -9,6 +9,8 @@ from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
+from django.test import Client
+from django.urls import reverse
 from django.utils import timezone
 
 from access.membership import ChannelMembershipRequired
@@ -21,9 +23,14 @@ from orders.documents import register_delivery_archive
 from orders.models import DeliverySend, FileReference, Order
 from orders.services import mark_order_ready, order_detail
 from outbox.models import OutboxWork
+from outbox.refunds import refund_progress
 from outbox.services import reactivate_waiting_releases
 from outbox.worker import process_outbox_work
-from payments.models import PaymentObligation
+from payments.models import (
+    PaymentAttempt,
+    PaymentObligation,
+    PaymentReceipt,
+)
 from payments.services import (
     handle_precheckout,
     handle_successful_payment,
@@ -31,6 +38,12 @@ from payments.services import (
 )
 from quotes.models import Quote
 from revisions.services import submit_revision
+from wallet.models import (
+    WalletAllocation,
+    WalletGrant,
+    WalletLedgerEntry,
+)
+from wallet.services import wallet_view
 
 
 @dataclass(frozen=True)
@@ -174,6 +187,175 @@ class _RunContext:
         )
         self.sensitive.update({display_name, str(telegram_id)})
         return customer
+
+
+def _dashboard_post(ctx, url_name, args, data):
+    client = Client()
+    client.force_login(ctx.get_manager())
+    host = next(
+        (
+            value
+            for value in getattr(settings, "ALLOWED_HOSTS", ()) or ()
+            if value not in {"", "*"}
+        ),
+        "localhost",
+    )
+    return client.post(
+        reverse(url_name, args=args),
+        data,
+        HTTP_HOST=host,
+    )
+
+
+def _scenario_mixed_decline_refund(ctx):
+    customer = ctx.new_customer("Decline")
+    reference = ctx.next_token("launch-mixed")
+    title = f"Launch mixed decline order {ctx.suffix}"
+    researcher = f"Launch researcher {ctx.suffix}"
+    ctx.sensitive.update({reference, title, researcher})
+    order = Order.objects.create(
+        customer=customer,
+        reference=reference,
+        title=title,
+        researcher_name=researcher,
+        offering="thesis",
+        state="awaiting_review",
+        intake_completed=True,
+        version=1,
+    )
+    quote = Quote.objects.create(
+        order=order, option="standard", total=850, duration=21
+    )
+    deposit = PaymentObligation.objects.create(
+        quote=quote, kind="deposit", amount=425, status="paid"
+    )
+    PaymentObligation.objects.create(
+        quote=quote, kind="final_payment", amount=425, status="unpaid"
+    )
+    attempt_reference = ctx.next_token("launch-attempt")
+    attempt = PaymentAttempt.objects.create(
+        customer=customer,
+        purpose="deposit",
+        obligation=deposit,
+        reference=attempt_reference,
+        amount_due=425,
+        credit_applied=100,
+        external_amount=325,
+        currency="XTR",
+        status="settled",
+        expires_at=timezone.now() + timedelta(minutes=30),
+    )
+    charge_id = ctx.next_token("launch-charge")
+    invoice_payload = ctx.next_token("launch-payload")
+    ctx.sensitive.update(
+        {attempt.reference, charge_id, invoice_payload}
+    )
+    PaymentReceipt.objects.create(
+        customer=customer,
+        obligation=deposit,
+        attempt=attempt,
+        purpose="deposit",
+        currency="XTR",
+        amount=325,
+        credit_applied=100,
+        invoice_payload=invoice_payload,
+        telegram_payment_charge_id=charge_id,
+        evidence={"synthetic": True},
+    )
+    grant = WalletGrant.objects.create(
+        customer=customer,
+        source_reference=ctx.next_token("launch-discount"),
+        amount=100,
+        offering_scope=["thesis"],
+    )
+    WalletLedgerEntry.objects.create(
+        customer=customer, grant=grant, amount=100
+    )
+    allocation = WalletAllocation.objects.create(
+        grant=grant,
+        attempt_reference=attempt.reference,
+        amount=100,
+        status="spent",
+    )
+    WalletLedgerEntry.objects.create(
+        customer=customer,
+        grant=grant,
+        allocation=allocation,
+        amount=-100,
+    )
+
+    response = _dashboard_post(
+        ctx,
+        "admin:orders_order_decline",
+        [order.pk],
+        {
+            "expected_version": "1",
+            "correlation_key": ctx.next_token("decline"),
+            "reason": "",
+        },
+    )
+    if response.status_code != 302:
+        raise RuntimeError("decline_dashboard_failed")
+    order.refresh_from_db()
+    if order.state != "declined":
+        raise RuntimeError("decline_not_saved")
+    work = OutboxWork.objects.get(
+        work_type="refund", payload__order_reference=reference
+    )
+    completed = process_outbox_work(
+        work.id, telegram=ctx.telegram, now=timezone.now()
+    )
+    if completed.status != "completed":
+        raise RuntimeError(f"refund_{completed.status}")
+    external_refund_calls = len(ctx.telegram.refund_calls)
+    if external_refund_calls != 1:
+        raise RuntimeError("unexpected_external_refund_calls")
+    deposit.refresh_from_db()
+    grant.refresh_from_db()
+    reversals = WalletLedgerEntry.objects.filter(
+        customer=customer,
+        allocation=allocation,
+        amount__gt=0,
+    ).count()
+    balance = wallet_view(customer)["balance"]
+    if not (
+        reversals == 1
+        and balance["available"] == 100
+        and balance["allocated"] == 0
+        and grant.offering_scope == ["thesis"]
+    ):
+        raise RuntimeError("wallet_scope_not_restored")
+    portions = list(work.refund_portions.order_by("id"))
+    external = [
+        portion
+        for portion in portions
+        if portion.payment_receipt_id is not None
+    ]
+    if len(external) != 1 or external[0].status != "completed":
+        raise RuntimeError("external_refund_not_completed")
+    progress = refund_progress(reference)
+    if not progress["complete"] or progress["completed"] != 425:
+        raise RuntimeError("refund_total_incomplete")
+    no_fulfillment = not OutboxWork.objects.filter(
+        work_type="file_release", payload__order_reference=reference
+    ).exists()
+    detail = order_detail(customer, reference)
+    bot_refund_message = "425" in detail["message"]
+    if not (no_fulfillment and bot_refund_message):
+        raise RuntimeError("declined_order_fulfilled_or_missing_bot_view")
+
+    return {
+        "dashboard_decline": True,
+        "order_state": order.state,
+        "wallet_restored": balance["available"],
+        "wallet_restored_scope_preserved": grant.offering_scope == ["thesis"],
+        "external_refund_completed": external[0].amount,
+        "external_refund_calls": external_refund_calls,
+        "refund_total": progress["completed"],
+        "deposit_status": deposit.status,
+        "no_fulfillment": no_fulfillment,
+        "bot_refund_message": bot_refund_message,
+    }
 
 
 def _paper_archive(label):
@@ -407,10 +589,15 @@ def _scenario_paid_delivery_membership(ctx):
 
 
 SCENARIOS = {
+    "mixed_decline_refund": _scenario_mixed_decline_refund,
     "paid_delivery_membership": _scenario_paid_delivery_membership,
 }
-SCENARIO_ORDER = ("paid_delivery_membership",)
+SCENARIO_ORDER = ("mixed_decline_refund", "paid_delivery_membership")
 ACTIONS = {
+    "mixed_decline_refund": (
+        "Check the declined Order mixed refund work, restore the original "
+        "Wallet credit scope and rerun --check mixed_decline_refund."
+    ),
     "paid_delivery_membership": (
         "Check membership gating, Final Payment settlement and file release, "
         "then rerun --check paid_delivery_membership."
