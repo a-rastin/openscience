@@ -131,7 +131,8 @@ def capture(env_file, client):
 def terminate(signum, frame):
     raise BackupError("capture interrupted")
 
-def verify(ciphertext, keyring):
+@contextmanager
+def verified_archive(ciphertext, keyring):
     with tempfile.TemporaryFile() as plaintext:
         decrypt(ciphertext, plaintext, keyring)
         with zipfile.ZipFile(plaintext) as archive:
@@ -169,7 +170,12 @@ def verify(ciphertext, keyring):
                     stderr=subprocess.DEVNULL,
                     check=True,
                 )
-    return {"state": "verified", "cutoff": cutoff.isoformat(), "release": release}
+            yield archive, {"state": "verified", "cutoff": cutoff.isoformat(), "release": release}
+
+
+def verify(ciphertext, keyring):
+    with verified_archive(ciphertext, keyring) as (_, evidence):
+        return evidence
 
 
 INVALID_SET = (BackupError, OSError, subprocess.SubprocessError, zipfile.BadZipFile,
@@ -239,10 +245,13 @@ def publish_deletion(evidence, client):
         send(plaintext, client, "receive-deletion", timeout=15)
 
 
-def retrieve_deletions(store, keyring):
+def deletion_records(store, keyring):
     journal = store / "deletions"
-    records = [read_deletion(path, keyring) for path in sorted(journal.iterdir()) if path.name.endswith(".json.gpg")]
-    print(json.dumps(records))
+    return [read_deletion(path, keyring) for path in sorted(journal.iterdir()) if path.name.endswith(".json.gpg")]
+
+
+def retrieve_deletions(store, keyring):
+    print(json.dumps(deletion_records(store, keyring)))
 
 
 def status(store, keyring, now):
