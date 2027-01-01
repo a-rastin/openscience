@@ -18,6 +18,7 @@ from orders.models import (
     TitleEditPrompt,
 )
 from outbox import clock
+from outbox.notifications import commit_optional_notification
 from outbox.services import commit_obligation
 
 TEHRAN_TZ = ZoneInfo("Asia/Tehran")
@@ -432,8 +433,7 @@ def edit_order_title(
                     field="title",
                     defaults={"value": title},
                 )
-            work = commit_obligation(
-                work_type="notification",
+            work = commit_optional_notification(
                 effect_key=(
                     f"notification:title_edit:"
                     f"{order.reference}:v{order.version}"
@@ -449,7 +449,7 @@ def edit_order_title(
                     ),
                 },
             )
-            pending_work_ids = [work.id]
+            pending_work_ids = [work.id] if work is not None else []
             if (
                 return_to_intake
                 and draft is not None
