@@ -47,3 +47,19 @@
 **Reason:** the Manager must confirm the latest version, and every accepted version must remain reviewable under the same Revision, while entitlement and payment belong to the original submission and must not be duplicated by editing content. Requiring the expected version and row locks keeps a losing writer from overwriting content the Manager has never seen.
 
 **Rejected alternative:** overwrite the current request in place, create a replacement Revision per amendment, or accept the latest write without a version check. Overwriting loses the version history the Manager needs for review; a replacement Revision would collide with the single open Revision constraint and create a second entitlement or fee; last-write-wins races can lock content the Manager never reviewed.
+
+## Revised readiness and confirmed delivery close only the matching Revision without another Final Payment
+
+**Id:** 6256d873-7225-477d-b65f-4e74f715e1fa
+**Type:** decision
+**Type:** constraint
+**Status:** active
+**Evidence:** confirmed
+**Source:** spec-10 implementation decisions; ticket-05 acceptance criteria; commits 7cd540c, 45f6c75, 4b509f7, 9179f0c
+**Revisit when:** revised files gain separate payment or a new Order lifecycle, or one Order can have multiple delivered Revisions unlocked
+
+`mark_revision_ready` authorizes a Manager, locks the Order and Revision, requires the reviewed Order version and the latest available revised archive matching the Order version, and commits one `file_release` work keyed `release:<order_reference>:v<version>` and one redacted `mark_revision_ready` audit entry without requiring a new Final Payment. Release checks accept a revised archive only while its Revision is confirmed, or delivered for historical redelivery, and a confirmed send closes only the Revision whose newest delivery archive and version match the sent archive while recording one `DeliverySend` with Telegram message ID, UTC timestamp, recipient and version. Original or earlier-version redelivery, replay and duplicate work cannot close a later Revision or duplicate evidence, and Order history and the Revision dashboard show the delivered revision version and evidence.
+
+**Reason:** revised work is already paid for under the original Order, so reopening Final Payment or original readiness would duplicate settlement, readiness notices and Referral Rewards and could let a revised archive alter the original paid path. Binding closure to the Revision and archive version that actually confirmed avoids closing a Revision whose files were never delivered when an original archive or earlier version is redelivered, while keeping prior Order, Quote, installment, reward and entitlement records intact and leaving a failed staff mirror independently retryable without blocking release.
+
+**Rejected alternative:** require another Final Payment or reopen Order readiness for revised archives, close the latest open Revision on any confirmed send, or reuse the original release effect key. Another payment would charge twice for one Order and repeat reward or notice effects; closing on any send or original redelivery would mark a Revision delivered without sending its files; reusing the original effect key would replay the completed original release instead of sending the revised version.
