@@ -464,3 +464,4 @@
 | `spec12-ticket04-test06` | Poller heartbeat and dispatcher progress are recorded and the operations guide documents metrics, failures, capacity and worker scaling |
 | `spec12-ticket04-test07` | Pre-checkout requests record checkout response latency samples used by operational measurements |
 | spec12-ticket05-test01 | Slow upload does not delay synchronous pre-checkout answer and unfinished validation is rejected within ten seconds |
+| \spec12-ticket05-test02\ | Streaming transfer admission rejects low disk and memory limits, bounds concurrency, cleans interrupted partials and registers intact files |
