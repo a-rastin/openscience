@@ -627,6 +627,28 @@ def _revision_response(operation):
             },
             status=409,
         )
+    except revisions.RevisionVersionConflict as exc:
+        return Response(
+            {
+                "reason": "revision_version_conflict",
+                "action": "open_order_detail",
+                "order": {"reference": exc.order.reference},
+                "revision": revisions.revision_latest_view(exc.revision, exc.order),
+                "message": "درخواست اصلاحیه به‌روز شده است. لطفاً نسخه جدید را باز کنید.",
+            },
+            status=409,
+        )
+    except revisions.RevisionLocked as exc:
+        return Response(
+            {
+                "reason": "revision_locked",
+                "action": "open_order_detail",
+                "order": {"reference": exc.order.reference},
+                "revision": revisions.revision_latest_view(exc.revision, exc.order),
+                "message": "این اصلاحیه تأیید یا تحویل شده و قابل ویرایش نیست.",
+            },
+            status=409,
+        )
     except revisions.RevisionInvalid as exc:
         reason = exc.reason
         messages = {
@@ -1267,6 +1289,7 @@ def _dispatch_update(data, sender_id, customer):
             (
                 revisions.has_prompt(customer)
                 or retries.filter(action="revision_submit").exists()
+                or retries.filter(action="revision_amend").exists()
             )
             and (
                 telegram_document is not None

@@ -68,6 +68,20 @@ class RevisionRetryConflict(RevisionError):
     pass
 
 
+class RevisionVersionConflict(RevisionError):
+    def __init__(self, revision, order):
+        super().__init__("revision_version_conflict")
+        self.revision = revision
+        self.order = order
+
+
+class RevisionLocked(RevisionError):
+    def __init__(self, revision, order):
+        super().__init__("revision_locked")
+        self.revision = revision
+        self.order = order
+
+
 def _solar_month_length(jy, jm):
     if jm <= 6:
         return 31
@@ -406,6 +420,13 @@ def submit_revision(
         raise
 
 
+def revision_latest_view(revision, order):
+    view = _revision_result(revision, order)["revision"]
+    view["request_text"] = revision.request_text
+    view["document_reference"] = revision.document_reference
+    return view
+
+
 def _revision_amended_result(revision, order, submitted_at):
     result = _revision_result(revision, order)
     result["view"] = "revision_amended"
@@ -446,69 +467,129 @@ def amend_revision(
 ):
     raw_text = text if isinstance(text, str) else ""
     normalized_text = raw_text.strip()
-    with transaction.atomic():
-        order = (
-            Order.objects.select_for_update()
-            .filter(customer=customer, reference=order_reference)
-            .first()
-        )
-        if order is None:
-            raise RevisionNotFound()
-        revision = (
-            Revision.objects.select_for_update()
-            .filter(order=order)
-            .order_by("-id")
-            .first()
-        )
-        if revision is None:
-            raise RevisionIneligible()
-        if telegram_document is not None and file_reference:
-            raise DocumentError("invalid_document")
-        if (
-            telegram_document is None
-            and not file_reference
-            and not normalized_text
-        ):
-            raise RevisionInvalid("invalid_revision_content")
-        raw_submitted = now or clock.now()
-        if raw_submitted.tzinfo is None:
-            submitted_at = raw_submitted.replace(tzinfo=datetime_timezone.utc)
-        else:
-            submitted_at = raw_submitted.astimezone(datetime_timezone.utc)
-        target_version = revision.version + 1
-        if telegram_document is not None:
-            document_reference = register_telegram_document(
-                order,
-                "revision",
-                telegram_document,
+    mutation_input = {
+        "order_reference": order_reference,
+        "expected_version": expected_version,
+        "text": normalized_text,
+        "file_reference": file_reference,
+        "telegram_document": telegram_document,
+    }
+    try:
+        with transaction.atomic():
+            order = (
+                Order.objects.select_for_update()
+                .filter(customer=customer, reference=order_reference)
+                .first()
+            )
+            if order is None:
+                raise RevisionNotFound()
+            revision = (
+                Revision.objects.select_for_update()
+                .filter(order=order)
+                .order_by("-id")
+                .first()
+            )
+            if revision is None:
+                raise RevisionIneligible()
+            existing = MutationRetry.objects.filter(
+                customer=customer,
+                action="revision_amend",
                 retry_key=retry_key,
-                version=target_version,
+            ).first()
+            if existing is not None:
+                if existing.input != mutation_input:
+                    raise RevisionRetryConflict()
+                RevisionPrompt.objects.filter(customer=customer).delete()
+                return existing.result
+            if telegram_document is not None and file_reference:
+                raise DocumentError("invalid_document")
+            if (
+                telegram_document is None
+                and not file_reference
+                and not normalized_text
+            ):
+                raise RevisionInvalid("invalid_revision_content")
+            if expected_version != revision.version:
+                raise RevisionVersionConflict(revision, order)
+            if revision.status not in {
+                "awaiting_fee",
+                "awaiting_confirmation",
+            }:
+                raise RevisionLocked(revision, order)
+            raw_submitted = now or clock.now()
+            if raw_submitted.tzinfo is None:
+                submitted_at = raw_submitted.replace(tzinfo=datetime_timezone.utc)
+            else:
+                submitted_at = raw_submitted.astimezone(datetime_timezone.utc)
+            target_version = revision.version + 1
+            if telegram_document is not None:
+                document_reference = register_telegram_document(
+                    order,
+                    "revision",
+                    telegram_document,
+                    retry_key=retry_key,
+                    version=target_version,
+                    revision=revision,
+                    word_only=True,
+                )
+            elif file_reference is not None:
+                document_reference = _validate_revision_file_reference(
+                    order, revision, file_reference, version=target_version
+                )
+            else:
+                document_reference = ""
+            revision.version = target_version
+            revision.request_text = (
+                normalized_text
+                if telegram_document is None and not file_reference
+                else ""
+            )
+            revision.document_reference = document_reference
+            revision.save(
+                update_fields=["version", "request_text", "document_reference"]
+            )
+            RevisionVersion.objects.create(
                 revision=revision,
-                word_only=True,
+                version=target_version,
+                request_text=revision.request_text,
+                document_reference=revision.document_reference,
+                submitted_at=submitted_at,
             )
-        elif file_reference is not None:
-            document_reference = _validate_revision_file_reference(
-                order, revision, file_reference, version=target_version
+            result = _revision_amended_result(revision, order, submitted_at)
+            MutationRetry.objects.create(
+                customer=customer,
+                action="revision_amend",
+                retry_key=retry_key,
+                input=mutation_input,
+                result=result,
+                result_status=200,
+                pending_work_ids=[],
             )
-        else:
-            document_reference = ""
-        revision.version = target_version
-        revision.request_text = (
-            normalized_text if telegram_document is None and not file_reference else ""
+            RevisionPrompt.objects.filter(customer=customer).delete()
+            return result
+    except IntegrityError:
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="revision_amend",
+            retry_key=retry_key,
+        ).first()
+        if existing is not None:
+            if existing.input != mutation_input:
+                raise RevisionRetryConflict()
+            return existing.result
+        order = (
+            Order.objects.filter(
+                customer=customer, reference=order_reference
+            )
+            .first()
         )
-        revision.document_reference = document_reference
-        revision.save(
-            update_fields=["version", "request_text", "document_reference"]
-        )
-        RevisionVersion.objects.create(
-            revision=revision,
-            version=target_version,
-            request_text=revision.request_text,
-            document_reference=revision.document_reference,
-            submitted_at=submitted_at,
-        )
-        RevisionPrompt.objects.filter(customer=customer).delete()
-        return _revision_amended_result(revision, order, submitted_at)
+        if order is not None:
+            revision = (
+                Revision.objects.filter(order=order).order_by("-id").first()
+            )
+            if revision is not None and expected_version != revision.version:
+                raise RevisionVersionConflict(revision, order)
+        raise
 
 
 def has_prompt(customer):
@@ -529,6 +610,21 @@ def submit_revision_prompt(
         .first()
     )
     if prompt is None:
+        existing = MutationRetry.objects.filter(
+            customer=customer,
+            action="revision_amend",
+            retry_key=retry_key,
+        ).first()
+        if existing is not None:
+            return amend_revision(
+                customer,
+                existing.input.get("order_reference"),
+                existing.input.get("expected_version"),
+                text=text,
+                file_reference=file_reference,
+                telegram_document=telegram_document,
+                retry_key=retry_key,
+            )
         existing = MutationRetry.objects.filter(
             customer=customer,
             action="revision_submit",
