@@ -81,7 +81,7 @@ with zipfile.ZipFile(zip_path, "w") as archive:
 
   const dropSource = () => command("dropdb", ["--if-exists", ...connection, source], { env });
   return { root, workspace, manager, archive, seed, capture, journal, restore, query, isolation,
-    recovery, sourceEnvironment: env, dropSource,
+    recovery, sourceEnvironment: env, dropSource, image,
     cleanup() {
       try {
         const { database, volumes } = isolation();

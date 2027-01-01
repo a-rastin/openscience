@@ -3,6 +3,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync,
 import { join } from "node:path";
 import { expect } from "vitest";
 import { command, offHostClient, succeeded } from "./backup";
+import { drillCutover } from "./drill-cutover";
 import { restoreFixture } from "./restore";
 
 const digest = (path: string) => createHash("sha256").update(readFileSync(path)).digest("hex");
@@ -125,7 +126,8 @@ delete_retained_document(FileReference.objects.get(reference="deleted").pk,
       const splits = fixture.query(`
 SELECT string_agg(split, ';' ORDER BY id) FROM (
   SELECT q.id, string_agg(p.amount::text, ',' ORDER BY p.kind) AS split
-  FROM quotes_quote q JOIN payments_paymentobligation p ON p.quote_id=q.id GROUP BY q.id
+  FROM quotes_quote q JOIN payments_paymentobligation p ON p.quote_id=q.id
+  JOIN orders_order o ON o.id=q.order_id WHERE o.reference IN ('intact', 'deleted', 'gap') GROUP BY q.id
 ) AS splits`);
       return {
         incident, recoveryStart,
@@ -145,7 +147,7 @@ WHERE f.reference='deleted' AND NOT f.available`) === "1" && !existsSync(join(wo
       };
     }
 
-    return { ...fixture, capture, deleteDocument, loseSourceAndRestore };
+    return { ...fixture, capture, deleteDocument, loseSourceAndRestore, ...drillCutover(fixture, baseline) };
   } catch (error) {
     fixture.cleanup();
     throw error;

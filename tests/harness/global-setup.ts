@@ -223,8 +223,8 @@ export default async function setup(): Promise<() => Promise<void>> {
     password: randomBytes(16).toString("hex"),
   };
   const botApiToken = randomBytes(24).toString("hex");
-  const telegramBotToken = randomBytes(24).toString("hex");
   const telegramBotId = 9900001;
+  const telegramBotToken = `${telegramBotId}:${randomBytes(24).toString("hex")}`;
   const telegramBotUsername = "openscience_harness_bot";
   let telegramWebhookUrl = "";
   const publicChannelId = "-1001234567890";
@@ -248,6 +248,7 @@ export default async function setup(): Promise<() => Promise<void>> {
     telegramPaymentChargeId: string;
   }> = [];
   const telegramStarTransactions: Array<Record<string, unknown>> = [];
+  let telegramUpdates: Array<{ update_id: number }> = [];
   let telegramStarTransactionCalls = 0;
   const telegramDeletedMessages: Array<{
     chatId: string;
@@ -363,6 +364,7 @@ export default async function setup(): Promise<() => Promise<void>> {
             }
             telegramRefunds.length = 0;
             telegramStarTransactions.length = 0;
+            telegramUpdates = [];
             telegramStarTransactionCalls = 0;
             telegramDeletedMessages.length = 0;
             telegramDeleteMode = "success";
@@ -461,6 +463,9 @@ export default async function setup(): Promise<() => Promise<void>> {
                 );
               }
             }
+          }
+          if (Array.isArray(payload.updates)) {
+            telegramUpdates = payload.updates;
           }
           if (Array.isArray(payload.starTransactionDelaysMs)) {
             telegramStarTransactionDelaysMs = payload.starTransactionDelaysMs.map(
@@ -675,6 +680,16 @@ export default async function setup(): Promise<() => Promise<void>> {
           const chatId = String(body.chat_id ?? "");
           const messageId = Number(body.message_id ?? 0);
           telegramDeletedMessages.push({ chatId, messageId });
+          send(200, { ok: true, result: true });
+          return;
+        }
+        if (url.pathname === `/bot${telegramBotToken}/getUpdates`) {
+          const body = await readRequestBody(request);
+          const offset = Number(body.offset ?? 0);
+          send(200, { ok: true, result: telegramUpdates.filter((update) => update.update_id >= offset) });
+          return;
+        }
+        if (url.pathname === `/bot${telegramBotToken}/answerCallbackQuery`) {
           send(200, { ok: true, result: true });
           return;
         }
