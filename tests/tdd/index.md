@@ -411,3 +411,4 @@
 | `spec11-ticket07-test04` | Notification policy rejects invalid schedules and empty messages and stale edits while accepted changes commit redacted audit with idempotent retries |
 | `spec11-ticket07-test05` | Editing notification policy preserves prior send outcomes and rolled-back readiness replays without duplicate work |
 | `spec11-ticket10-test01` | Adjacent Tehran dates count each external Stars receipt once across midnight |
+| `spec11-ticket10-test02` | External Stars receipts reject reversed and invalid Solar Hijri ranges |
