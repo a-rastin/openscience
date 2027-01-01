@@ -33,6 +33,7 @@ class Order(models.Model):
     class Meta:
         indexes = [
             models.Index(fields=["customer", "created_at"]),
+            models.Index(fields=["state", "due_at"], name="orders_state_due_idx"),
         ]
 
 
