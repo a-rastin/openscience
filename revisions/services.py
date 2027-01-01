@@ -216,7 +216,9 @@ def _revision_result(revision, order):
     return result
 
 
-def _validate_revision_file_reference(order, revision, file_reference):
+def _validate_revision_file_reference(
+    order, revision, file_reference, *, version=None
+):
     if not isinstance(file_reference, str) or not file_reference.strip():
         raise DocumentError("invalid_document")
     document = (
@@ -254,7 +256,7 @@ def _validate_revision_file_reference(order, revision, file_reference):
     ):
         raise DocumentError("invalid_document")
     document.revision = revision
-    document.version = revision.version
+    document.version = version if version is not None else revision.version
     document.save(update_fields=["revision", "version"])
     return document.reference
 
@@ -361,7 +363,7 @@ def submit_revision(
                 revision.save(update_fields=["document_reference"])
             elif file_reference is not None:
                 document_reference = _validate_revision_file_reference(
-                    order, revision, file_reference
+                    order, revision, file_reference, version=1
                 )
                 revision.document_reference = document_reference
                 revision.save(update_fields=["document_reference"])
@@ -486,7 +488,7 @@ def amend_revision(
             )
         elif file_reference is not None:
             document_reference = _validate_revision_file_reference(
-                order, revision, file_reference
+                order, revision, file_reference, version=target_version
             )
         else:
             document_reference = ""
