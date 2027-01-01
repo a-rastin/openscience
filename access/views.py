@@ -617,14 +617,15 @@ def _dispatch_update(data, sender_id, customer):
                     return view_response(referenced, customer)
                 raise OrderNotFound()
             if action == "file":
-                order_reference, file_separator, file_reference = (
-                    referenced.partition(":")
-                )
-                if not file_separator:
+                if (
+                    not referenced.isascii()
+                    or not referenced.isdigit()
+                    or int(referenced) < 1
+                ):
                     raise OrderNotFound()
                 try:
-                    result = deliveries.retrieve_order_archive(
-                        customer, order_reference, file_reference
+                    result = deliveries.retrieve_order_archive_by_id(
+                        customer, int(referenced)
                     )
                 except deliveries.OrderFileNotFound:
                     raise OrderNotFound()

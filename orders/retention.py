@@ -42,6 +42,13 @@ def _manager_can_manage(actor):
     )
 
 
+def _is_uncertain_mirror_work(work):
+    return work.status == "uncertain" or (
+        isinstance(work.outcome, dict)
+        and work.outcome.get("state") == "uncertain"
+    )
+
+
 def channel_copy_status(document):
     deletion = (
         DocumentDeletion.objects.filter(file_reference=document)
@@ -60,14 +67,26 @@ def channel_copy_status(document):
             if all(task.status == "completed" for task in channel_tasks):
                 return "removed"
             return "pending removal"
-        mirror = DocumentMirror.objects.filter(file_reference=document).first()
+        mirror = (
+            DocumentMirror.objects.select_related("work")
+            .filter(file_reference=document)
+            .first()
+        )
         if mirror is not None and mirror.message_id is None:
+            if _is_uncertain_mirror_work(mirror.work):
+                return "unresolved removal"
             return "deleted before copy"
         return "no known copy"
-    mirror = DocumentMirror.objects.filter(file_reference=document).first()
+    mirror = (
+        DocumentMirror.objects.select_related("work")
+        .filter(file_reference=document)
+        .first()
+    )
     if mirror is not None and mirror.message_id is not None:
         return "mirrored"
     if mirror is not None:
+        if _is_uncertain_mirror_work(mirror.work):
+            return "unresolved copy"
         return "pending"
     return "not copied"
 
@@ -171,6 +190,8 @@ def _cancel_document_work(document, *, now):
         .exclude(status__in=("completed", "skipped"))
     )
     for work in works:
+        if work.work_type == "document_mirror" and work.status == "uncertain":
+            continue
         work.status = "skipped"
         work.outcome = {
             "state": "skipped",
@@ -215,6 +236,97 @@ def _ensure_cleanup_task(
     return task
 
 
+def _channel_id_for_mirror(mirror=None):
+    return (
+        (mirror.channel_id if mirror is not None and mirror.channel_id else "")
+        or getattr(settings, "STAFF_CHANNEL_ID", "")
+        or getattr(settings, "PRIVATE_CHANNEL_ID", "")
+    )
+
+
+def _unresolved_channel_key(document):
+    return f"channel_uncertain:{document.pk}"
+
+
+def _preserve_unresolved_channel_copy(
+    deletion,
+    document,
+    *,
+    channel_id,
+    reason,
+    outcome,
+    work_id=None,
+    key=None,
+):
+    reason = reason or "telegram_outcome_uncertain"
+    key = key or _unresolved_channel_key(document)
+    evidence = {
+        "state": "unverified",
+        "reason": reason,
+        "source": "uncertain_mirror",
+        "work_id": work_id,
+        "outcome": outcome,
+    }
+    task, created = DeletionCleanupTask.objects.get_or_create(
+        deletion=deletion,
+        key=key,
+        defaults={
+            "target_type": "channel_copy",
+            "channel_id": channel_id,
+            "message_id": None,
+            "status": "unresolved",
+            "failure_reason": reason,
+            "evidence": evidence,
+        },
+    )
+    if not created and task.status != "completed" and task.message_id is None:
+        task.target_type = "channel_copy"
+        task.channel_id = channel_id
+        task.status = "unresolved"
+        task.failure_reason = reason
+        task.evidence = evidence
+        task.save(
+            update_fields=[
+                "target_type",
+                "channel_id",
+                "status",
+                "failure_reason",
+                "evidence",
+                "updated_at",
+            ]
+        )
+    return task
+
+
+def preserve_uncertain_mirror_copy(
+    work, *, reason="telegram_outcome_uncertain", outcome=None
+):
+    mirror = (
+        DocumentMirror.objects.select_related("file_reference")
+        .filter(work=work)
+        .first()
+    )
+    if mirror is None:
+        return None
+    deletion = DocumentDeletion.objects.filter(
+        file_reference=mirror.file_reference
+    ).first()
+    if deletion is None:
+        return None
+    return _preserve_unresolved_channel_copy(
+        deletion,
+        mirror.file_reference,
+        channel_id=_channel_id_for_mirror(mirror),
+        reason=reason or work.failure_reason,
+        outcome=(
+            outcome
+            if outcome is not None
+            else (work.outcome or {"state": "uncertain"})
+        ),
+        work_id=work.pk,
+    )
+
+
 def track_channel_copy_for_removal(
     deletion_id, *, channel_id, message_id, now=None
 ):
@@ -234,6 +346,41 @@ def track_channel_copy_for_removal(
         )
         if deletion is None:
             return None
+        channel_tasks = list(
+            DeletionCleanupTask.objects.filter(
+                deletion=deletion, target_type="channel_copy"
+            ).order_by("id")
+        )
+        for task in channel_tasks:
+            if (
+                task.message_id == message_id
+                and task.channel_id == channel_id
+            ):
+                return task
+        for task in channel_tasks:
+            if task.message_id is None and task.status != "completed":
+                previous = task.evidence
+                task.channel_id = channel_id
+                task.message_id = message_id
+                task.status = "pending"
+                task.failure_reason = ""
+                task.evidence = {
+                    "state": "reconciled",
+                    "channel_id": channel_id,
+                    "message_id": message_id,
+                    "previous": previous,
+                }
+                task.save(
+                    update_fields=[
+                        "channel_id",
+                        "message_id",
+                        "status",
+                        "failure_reason",
+                        "evidence",
+                        "updated_at",
+                    ]
+                )
+                return task
         return _ensure_cleanup_task(
             deletion,
             target_type="channel_copy",
@@ -319,6 +466,19 @@ def process_deletion_cleanup(
             )
             continue
         if not include_channel:
+            continue
+        if task.message_id is None:
+            if task.status != "unresolved":
+                _mark_cleanup_result(
+                    task.pk,
+                    success=False,
+                    reason=task.failure_reason or "channel_copy_unresolved",
+                    evidence={
+                        "state": "unverified",
+                        "reason": task.failure_reason
+                        or "channel_copy_unresolved",
+                    },
+                )
             continue
         if adapter is None:
             adapter = TelegramAdapter()
@@ -410,28 +570,59 @@ def _register_deletion_locked(
     )
     file_reference.available = False
     file_reference.save(update_fields=["available"])
+    mirrors = list(
+        DocumentMirror.objects.select_related("work")
+        .filter(file_reference=file_reference)
+        .order_by("id")
+    )
+    known_copies = []
+    uncertain_copies = []
+    for mirror in mirrors:
+        channel_id = _channel_id_for_mirror(mirror)
+        work = mirror.work
+        if mirror.message_id is not None:
+            if channel_id:
+                known_copies.append((channel_id, mirror.message_id))
+            continue
+        in_flight = work.status == "pending" and (
+            work.claim_token or work.lease_expires_at is not None
+        )
+        if _is_uncertain_mirror_work(work) or in_flight:
+            uncertain_copies.append(
+                (
+                    channel_id,
+                    work.failure_reason or "telegram_outcome_uncertain",
+                    work.outcome
+                    or (
+                        {"state": "uncertain"}
+                        if _is_uncertain_mirror_work(work)
+                        else {"state": "in_flight"}
+                    ),
+                    work.pk,
+                )
+            )
     _cancel_document_work(file_reference, now=now)
     _ensure_cleanup_task(
         deletion,
         target_type="private_bytes",
         key="private_bytes",
     )
-    mirrors = DocumentMirror.objects.filter(
-        file_reference=file_reference, message_id__isnull=False
-    ).order_by("id")
-    for mirror in mirrors:
-        channel_id = (
-            mirror.channel_id
-            or getattr(settings, "STAFF_CHANNEL_ID", "")
-            or getattr(settings, "PRIVATE_CHANNEL_ID", "")
+    for channel_id, message_id in known_copies:
+        _ensure_cleanup_task(
+            deletion,
+            target_type="channel_copy",
+            channel_id=channel_id,
+            message_id=message_id,
         )
-        if channel_id:
-            _ensure_cleanup_task(
-                deletion,
-                target_type="channel_copy",
-                channel_id=channel_id,
-                message_id=mirror.message_id,
-            )
+    for channel_id, reason, outcome, work_id in uncertain_copies:
+        _preserve_unresolved_channel_copy(
+            deletion,
+            file_reference,
+            channel_id=channel_id,
+            reason=reason,
+            outcome=outcome,
+            work_id=work_id,
+        )
     ManagerAction.objects.create(
         manager=actor,
         target_type="file_reference",

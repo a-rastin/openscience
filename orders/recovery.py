@@ -15,6 +15,7 @@ from orders.models import (
 from orders.retention import (
     _cancel_document_work,
     _ensure_cleanup_task,
+    _preserve_unresolved_channel_copy,
     _remove_private_bytes,
 )
 from outbox import clock
@@ -53,14 +54,21 @@ def _find_file(record):
 def _channel_copies_for(deletion, file_reference=None):
     copies = {}
     for task in deletion.cleanup_tasks.all():
-        if (
-            task.target_type == "channel_copy"
-            and task.channel_id
-            and task.message_id is not None
-        ):
+        if task.target_type != "channel_copy":
+            continue
+        if task.channel_id and task.message_id is not None:
             copies[(task.channel_id, task.message_id)] = {
                 "channel_id": task.channel_id,
                 "message_id": task.message_id,
+            }
+        elif task.message_id is None and task.status != "completed":
+            copies[("unresolved", task.key)] = {
+                "channel_id": task.channel_id,
+                "message_id": None,
+                "key": task.key,
+                "status": task.status,
+                "failure_reason": task.failure_reason,
+                "evidence": task.evidence,
             }
     if file_reference is not None:
         for mirror in DocumentMirror.objects.filter(
@@ -77,6 +85,27 @@ def _channel_copies_for(deletion, file_reference=None):
                     "message_id": mirror.message_id,
                 }
     return list(copies.values())
+
+
+def _restore_unresolved_channel_copy(deletion, document, copy):
+    evidence = (
+        copy.get("evidence")
+        if isinstance(copy.get("evidence"), dict)
+        else {}
+    )
+    work_id = evidence.get("work_id")
+    if isinstance(work_id, bool) or not isinstance(work_id, int):
+        work_id = None
+    outcome = evidence.get("outcome")
+    return _preserve_unresolved_channel_copy(
+        deletion,
+        document,
+        channel_id=copy.get("channel_id") or "",
+        reason=copy.get("failure_reason") or "telegram_outcome_uncertain",
+        outcome=outcome if outcome is not None else {"state": "uncertain"},
+        work_id=work_id,
+        key=copy.get("key"),
+    )
 
 
 def export_deletion_records():
@@ -124,7 +153,7 @@ def _active_stale_work(document):
             work_type__in=("document_mirror", "file_release"),
             completed_at__isnull=True,
         )
-        .exclude(status__in=("skipped", "completed"))
+        .exclude(status__in=("skipped", "completed", "uncertain"))
         .exists()
     )
 
@@ -191,13 +220,26 @@ def reapply_deletion_records(records, *, now=None):
                         channel_id=channel_id,
                         message_id=message_id,
                     )
+                elif (
+                    isinstance(channel_id, str)
+                    and message_id is None
+                    and copy.get("key")
+                ):
+                    _restore_unresolved_channel_copy(
+                        deletion, document, copy
+                    )
             for copy in _channel_copies_for(deletion, document):
-                _ensure_cleanup_task(
-                    deletion,
-                    target_type="channel_copy",
-                    channel_id=copy["channel_id"],
-                    message_id=copy["message_id"],
-                )
+                if copy["message_id"] is None:
+                    _restore_unresolved_channel_copy(
+                        deletion, document, copy
+                    )
+                else:
+                    _ensure_cleanup_task(
+                        deletion,
+                        target_type="channel_copy",
+                        channel_id=copy["channel_id"],
+                        message_id=copy["message_id"],
+                    )
             private_task = DeletionCleanupTask.objects.select_for_update().get(
                 deletion=deletion, key="private_bytes"
             )
@@ -311,6 +353,21 @@ def deletion_recovery_issues(records=None):
                     continue
                 channel_id = copy.get("channel_id")
                 message_id = copy.get("message_id")
+                if message_id is None and isinstance(channel_id, str):
+                    if not any(
+                        task.target_type == "channel_copy"
+                        and task.channel_id == channel_id
+                        and task.message_id is None
+                        for task in tasks
+                    ):
+                        issues.append(
+                            {
+                                "issue": "channel_copy_untracked",
+                                "file_reference_id": document.pk,
+                                "order_reference": order_reference,
+                            }
+                        )
+                    continue
                 if not channel_id or message_id is None:
                     continue
                 if not any(

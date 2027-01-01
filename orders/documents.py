@@ -206,6 +206,17 @@ class MirrorRetryConflict(Exception):
     pass
 
 
+def mirror_retry_conflict_reason(work, *, now=None):
+    now = now or clock.now()
+    if work.lease_expires_at is not None and work.lease_expires_at > now:
+        return "mirror_active"
+    if work.status == "exhausted":
+        return None
+    if work.status == "pending" and work.attempt_count > 0 and work.failure_reason:
+        return None
+    return "mirror_not_retryable"
+
+
 def retry_document_mirror(mirror_id, *, actor, correlation_key):
     if (
         not isinstance(correlation_key, str)
@@ -229,8 +240,6 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
             or mirror.message_id is not None
         ):
             raise MirrorRetryConflict("mirror_completed")
-        if work.status not in {"exhausted", "pending"}:
-            raise MirrorRetryConflict("mirror_not_retryable")
         if not mirror.file_reference.available:
             raise MirrorRetryConflict("document_unavailable")
         existing = ManagerAction.objects.filter(
@@ -243,6 +252,9 @@ def retry_document_mirror(mirror_id, *, actor, correlation_key):
             ):
                 raise MirrorRetryConflict("retry_key_conflict")
             return mirror
+        conflict = mirror_retry_conflict_reason(work)
+        if conflict is not None:
+            raise MirrorRetryConflict(conflict)
         before = {
             "status": work.status,
             "attempt_count": work.attempt_count,
@@ -449,11 +461,8 @@ def _validate_delivery_archive(content, offering):
                     raise DeliveryArchiveError("invalid_archive")
                 names.add(name)
                 mode = entry.external_attr >> 16
-                if stat.S_ISLNK(mode):
-                    raise DeliveryArchiveError("invalid_archive")
-                if mode and not (
-                    stat.S_ISREG(mode) or stat.S_ISDIR(mode)
-                ):
+                file_type = stat.S_IFMT(mode)
+                if file_type not in (0, stat.S_IFREG, stat.S_IFDIR):
                     raise DeliveryArchiveError("invalid_archive")
                 if entry.flag_bits & 0x1:
                     raise DeliveryArchiveError("invalid_archive")

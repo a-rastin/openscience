@@ -184,9 +184,14 @@ def _final_payment_paid(order):
 
 
 def _validate_release_locked(
-    order, document_reference, target_version, recipient_telegram_id=None
+    order,
+    document_reference,
+    target_version,
+    recipient_telegram_id=None,
+    *,
+    historical=False,
 ):
-    if order.version != target_version:
+    if not historical and order.version != target_version:
         raise DeliveryRejected("target_version_changed")
     if order.state not in DELIVERY_ELIGIBLE_STATES:
         raise DeliveryRejected("release_ineligible")
@@ -213,7 +218,13 @@ def _validate_release_locked(
         raise DeliveryDeferred("release_archive_unavailable")
     if document.purpose not in DELIVERY_ARCHIVE_PURPOSES:
         raise DeliveryRejected("release_ineligible")
-    if document.version != target_version:
+    if historical:
+        if document.version > order.version or target_version not in {
+            document.version,
+            order.version,
+        }:
+            raise DeliveryRejected("target_version_changed")
+    elif document.version != target_version:
         raise DeliveryRejected("target_version_changed")
     try:
         content = _load_verified_bytes(document)
@@ -250,109 +261,130 @@ def _mark_attempt(attempt, *, status, reason="", outcome):
     attempt.save(update_fields=["status", "failure_reason", "outcome", "updated_at"])
 
 
-def _send_attempt(
+def _begin_attempt(
     *,
     order,
     document,
-    content,
-    work,
+    work_id,
     version,
     recipient,
     kind,
-    source_attempt,
-    telegram,
+    source_attempt_id,
 ):
-    attempt = DeliveryAttempt.objects.create(
+    return DeliveryAttempt.objects.create(
         order=order,
         file_reference=document,
-        work=work,
-        source_attempt=source_attempt,
+        work_id=work_id,
+        source_attempt_id=source_attempt_id,
         kind=kind,
         version=version,
         recipient_telegram_id=recipient,
         status="in_flight",
         outcome={"state": "in_flight"},
     )
-    failure = None
-    send = None
-    response = None
+
+
+def _send_document(telegram, *, recipient, filename, content):
     try:
         response = telegram.send_document_bytes(
-            recipient, f"{order.reference}.zip", content
+            recipient, filename, content
         )
     except TelegramError as error:
         if error.ambiguous:
             reason = error.reason or "telegram_outcome_uncertain"
-            _mark_attempt(
-                attempt,
-                status="uncertain",
-                reason=reason,
-                outcome={"state": "uncertain", "reason": reason},
-            )
-            failure = DeliveryUncertain(reason)
-        else:
-            reason = error.reason or "telegram_failure"
-            _mark_attempt(
-                attempt,
-                status="failed",
-                reason=reason,
-                outcome={"state": "failed", "reason": reason},
-            )
-            failure = error
+            return {
+                "response": None,
+                "status": "uncertain",
+                "reason": reason,
+                "failure": DeliveryUncertain(reason),
+            }
+        reason = error.reason or "telegram_failure"
+        return {
+            "response": None,
+            "status": "failed",
+            "reason": reason,
+            "failure": error,
+        }
     except Exception:
         reason = "telegram_outcome_uncertain"
+        return {
+            "response": None,
+            "status": "uncertain",
+            "reason": reason,
+            "failure": DeliveryUncertain(reason),
+        }
+    message_id = _extract_message_id(response)
+    sent_at = _extract_timestamp(response)
+    if message_id is None or sent_at is None:
+        reason = "telegram_invalid_response"
+        return {
+            "response": response,
+            "status": "uncertain",
+            "reason": reason,
+            "failure": DeliveryUncertain(reason),
+        }
+    return {
+        "response": response,
+        "status": "confirmed",
+        "message_id": message_id,
+        "sent_at": sent_at,
+        "failure": None,
+    }
+
+
+def _apply_attempt_result_locked(attempt, order, result):
+    if result["status"] == "uncertain":
+        reason = result["reason"]
         _mark_attempt(
             attempt,
             status="uncertain",
             reason=reason,
             outcome={"state": "uncertain", "reason": reason},
         )
-        failure = DeliveryUncertain(reason)
-    else:
-        message_id = _extract_message_id(response)
-        sent_at = _extract_timestamp(response)
-        if message_id is None or sent_at is None:
-            reason = "telegram_invalid_response"
-            _mark_attempt(
-                attempt,
-                status="uncertain",
-                reason=reason,
-                outcome={"state": "uncertain", "reason": reason},
-            )
-            failure = DeliveryUncertain(reason)
-        else:
-            attempt.status = "confirmed"
-            attempt.message_id = message_id
-            attempt.sent_at = sent_at
-            attempt.failure_reason = ""
-            attempt.outcome = {
-                "state": "confirmed",
-                "message_id": message_id,
-                "sent_at": sent_at.isoformat(),
-            }
-            attempt.save(
-                update_fields=[
-                    "status",
-                    "message_id",
-                    "sent_at",
-                    "failure_reason",
-                    "outcome",
-                    "updated_at",
-                ]
-            )
-            send = DeliverySend.objects.create(
-                order=order,
-                file_reference=document,
-                work=work,
-                version=document.version,
-                recipient_telegram_id=recipient,
-                message_id=message_id,
-                sent_at=sent_at,
-            )
-            if order.state == "paid_awaiting_delivery":
-                order.state = "delivered"
-                order.save(update_fields=["state"])
-    return attempt, send, response, failure
+        return None, result["failure"]
+    if result["status"] == "failed":
+        reason = result["reason"]
+        _mark_attempt(
+            attempt,
+            status="failed",
+            reason=reason,
+            outcome={"state": "failed", "reason": reason},
+        )
+        return None, result["failure"]
+    message_id = result["message_id"]
+    sent_at = result["sent_at"]
+    attempt.status = "confirmed"
+    attempt.message_id = message_id
+    attempt.sent_at = sent_at
+    attempt.failure_reason = ""
+    attempt.outcome = {
+        "state": "confirmed",
+        "message_id": message_id,
+        "sent_at": sent_at.isoformat(),
+    }
+    attempt.save(
+        update_fields=[
+            "status",
+            "message_id",
+            "sent_at",
+            "failure_reason",
+            "outcome",
+            "updated_at",
+        ]
+    )
+    send = DeliverySend.objects.create(
+        order=order,
+        file_reference_id=attempt.file_reference_id,
+        work_id=attempt.work_id,
+        version=attempt.version,
+        recipient_telegram_id=attempt.recipient_telegram_id,
+        message_id=message_id,
+        sent_at=sent_at,
+    )
+    if order.state == "paid_awaiting_delivery":
+        order.state = "delivered"
+        order.save(update_fields=["state"])
+    return send, None
 
 
 def deliver_order_archive(
@@ -370,6 +402,10 @@ def deliver_order_archive(
 ):
     error = None
     result = None
+    attempt = None
+    order_id = None
+    content = None
+    recipient = None
     with transaction.atomic():
         order = (
             Order.objects.select_for_update()
@@ -390,7 +426,11 @@ def deliver_order_archive(
                     existing, _synthetic_response(existing), True
                 )
         document, content = _validate_release_locked(
-            order, document_reference, target_version, recipient_telegram_id
+            order,
+            document_reference,
+            target_version,
+            recipient_telegram_id,
+            historical=kind in {"redelivery", "resend"},
         )
         unresolved = list(
             unresolved_attempts(
@@ -428,21 +468,57 @@ def deliver_order_archive(
                     if recipient_telegram_id is not None
                     else order.customer.telegram_id
                 )
-                attempt, send, response, failure = _send_attempt(
+                attempt = _begin_attempt(
                     order=order,
                     document=document,
-                    content=content,
-                    work=work,
+                    work_id=work.pk if work is not None else None,
                     version=document.version,
                     recipient=recipient,
                     kind=kind,
-                    source_attempt=source_attempt,
-                    telegram=telegram,
+                    source_attempt_id=(
+                        source_attempt.pk
+                        if source_attempt is not None
+                        else None
+                    ),
                 )
-                if failure is not None:
-                    error = failure
-                else:
-                    result = DeliveryResult(send, response)
+                order_id = order.pk
+                order_reference = order.reference
+    if error is not None:
+        raise error
+    if attempt is None:
+        return result
+    send_result = _send_document(
+        telegram,
+        recipient=recipient,
+        filename=f"{order_reference}.zip",
+        content=content,
+    )
+    with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .select_related("customer")
+            .filter(pk=order_id)
+            .first()
+        )
+        locked_attempt = (
+            DeliveryAttempt.objects.select_for_update()
+            .filter(pk=attempt.pk)
+            .first()
+        )
+        if (
+            order is None
+            or locked_attempt is None
+            or locked_attempt.status != "in_flight"
+        ):
+            error = DeliveryUncertain("telegram_outcome_uncertain")
+        else:
+            send, failure = _apply_attempt_result_locked(
+                locked_attempt, order, send_result
+            )
+            if failure is not None:
+                error = failure
+            else:
+                result = DeliveryResult(send, send_result["response"])
     if error is not None:
         raise error
     return result
@@ -521,24 +597,36 @@ def resend_delivery_attempt(
         raise DeliveryResendConflict("invalid_correlation_key")
     now = now or clock.now()
     telegram = telegram or TelegramAdapter()
+    order_id = (
+        DeliveryAttempt.objects.filter(pk=attempt_id)
+        .values_list("order_id", flat=True)
+        .first()
+    )
+    if order_id is None:
+        raise DeliveryResendNotFound()
     error = None
     result = None
+    new_attempt = None
+    content = None
+    recipient = None
+    order_reference = None
+    source_attempt_id = None
     with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .select_related("customer")
+            .filter(pk=order_id)
+            .first()
+        )
+        if order is None:
+            raise DeliveryResendNotFound()
         attempt = (
             DeliveryAttempt.objects.select_for_update()
-            .select_related("order", "file_reference")
+            .select_related("file_reference")
             .filter(pk=attempt_id)
             .first()
         )
         if attempt is None:
-            raise DeliveryResendNotFound()
-        order = (
-            Order.objects.select_for_update()
-            .select_related("customer")
-            .filter(pk=attempt.order_id)
-            .first()
-        )
-        if order is None:
             raise DeliveryResendNotFound()
         existing_action = ManagerAction.objects.filter(
             correlation_key=correlation_key
@@ -560,6 +648,7 @@ def resend_delivery_attempt(
             attempt.file_reference.reference,
             attempt.version,
             attempt.recipient_telegram_id,
+            historical=True,
         )
         checker = membership_check or require_channel_membership
         try:
@@ -568,109 +657,131 @@ def resend_delivery_attempt(
             raise DeliveryWaitingForMembership() from None
         except MembershipCheckUnavailable:
             raise DeliveryMembershipUnavailable() from None
-        new_attempt, send, response, failure = _send_attempt(
+        recipient = attempt.recipient_telegram_id
+        new_attempt = _begin_attempt(
             order=order,
             document=document,
-            content=content,
-            work=attempt.work,
+            work_id=attempt.work_id,
             version=document.version,
-            recipient=attempt.recipient_telegram_id,
+            recipient=recipient,
             kind="resend",
-            source_attempt=attempt,
-            telegram=telegram,
+            source_attempt_id=attempt.pk,
         )
-        if failure is not None:
-            error = failure
+        source_attempt_id = attempt.pk
+        order_reference = order.reference
+    send_result = _send_document(
+        telegram,
+        recipient=recipient,
+        filename=f"{order_reference}.zip",
+        content=content,
+    )
+    with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .select_related("customer")
+            .filter(pk=order_id)
+            .first()
+        )
+        attempt = (
+            DeliveryAttempt.objects.select_for_update()
+            .filter(pk=source_attempt_id)
+            .first()
+        )
+        locked_attempt = (
+            DeliveryAttempt.objects.select_for_update()
+            .filter(pk=new_attempt.pk)
+            .first()
+        )
+        if (
+            order is None
+            or attempt is None
+            or locked_attempt is None
+            or locked_attempt.status != "in_flight"
+        ):
+            error = DeliveryUncertain("telegram_outcome_uncertain")
         else:
-            ManagerAction.objects.create(
-                manager=actor,
-                target_type="delivery_attempt",
-                target_id=str(attempt.pk),
-                operation="resend_delivery_attempt",
-                correlation_key=correlation_key,
-                before={
-                    "order_reference": order.reference,
-                    "attempt_id": attempt.pk,
-                    "version": attempt.version,
-                    "status": attempt.status,
-                },
-                after={
-                    "order_reference": order.reference,
-                    "attempt_id": new_attempt.pk,
-                    "version": new_attempt.version,
-                    "status": new_attempt.status,
-                    "message_id": new_attempt.message_id,
-                    "sent_at": new_attempt.sent_at.isoformat(),
-                },
+            send, failure = _apply_attempt_result_locked(
+                locked_attempt, order, send_result
             )
-            if attempt.work_id is not None:
-                work = (
-                    OutboxWork.objects.select_for_update()
-                    .filter(pk=attempt.work_id)
-                    .first()
+            if failure is not None:
+                error = failure
+            else:
+                ManagerAction.objects.create(
+                    manager=actor,
+                    target_type="delivery_attempt",
+                    target_id=str(attempt.pk),
+                    operation="resend_delivery_attempt",
+                    correlation_key=correlation_key,
+                    before={
+                        "order_reference": order.reference,
+                        "attempt_id": attempt.pk,
+                        "version": attempt.version,
+                        "status": attempt.status,
+                    },
+                    after={
+                        "order_reference": order.reference,
+                        "attempt_id": locked_attempt.pk,
+                        "version": locked_attempt.version,
+                        "status": locked_attempt.status,
+                        "message_id": locked_attempt.message_id,
+                        "sent_at": locked_attempt.sent_at.isoformat(),
+                    },
                 )
-                if (
-                    work is not None
-                    and work.completed_at is None
-                    and work.status
-                    in {
-                        "uncertain",
-                        "pending",
-                        "waiting_for_membership",
-                    }
-                ):
-                    work.status = "completed"
-                    work.outcome = {
-                        "state": "succeeded",
-                        "action": "send_document",
-                        "version": new_attempt.version,
-                        "recipient_telegram_id": (
-                            new_attempt.recipient_telegram_id
-                        ),
-                        "message_id": new_attempt.message_id,
-                        "sent_at": new_attempt.sent_at.isoformat(),
-                    }
-                    work.attempt_count += 1
-                    work.failure_reason = ""
-                    work.completed_at = now
-                    work.lease_expires_at = None
-                    work.claim_token = None
-                    work.save(
-                        update_fields=[
-                            "status",
-                            "outcome",
-                            "attempt_count",
-                            "failure_reason",
-                            "completed_at",
-                            "lease_expires_at",
-                            "claim_token",
-                        ]
+                if attempt.work_id is not None:
+                    work = (
+                        OutboxWork.objects.select_for_update()
+                        .filter(pk=attempt.work_id)
+                        .first()
                     )
-            result = DeliveryResult(send, response)
+                    if (
+                        work is not None
+                        and work.completed_at is None
+                        and work.status
+                        in {
+                            "uncertain",
+                            "pending",
+                            "waiting_for_membership",
+                        }
+                    ):
+                        work.status = "completed"
+                        work.outcome = {
+                            "state": "succeeded",
+                            "action": "send_document",
+                            "version": locked_attempt.version,
+                            "recipient_telegram_id": (
+                                locked_attempt.recipient_telegram_id
+                            ),
+                            "message_id": locked_attempt.message_id,
+                            "sent_at": locked_attempt.sent_at.isoformat(),
+                        }
+                        work.attempt_count += 1
+                        work.failure_reason = ""
+                        work.completed_at = now
+                        work.lease_expires_at = None
+                        work.claim_token = None
+                        work.save(
+                            update_fields=[
+                                "status",
+                                "outcome",
+                                "attempt_count",
+                                "failure_reason",
+                                "completed_at",
+                                "lease_expires_at",
+                                "claim_token",
+                            ]
+                        )
+                result = DeliveryResult(send, send_result["response"])
     if error is not None:
         raise error
     return result
 
 
-def retrieve_order_archive(
-    customer, order_reference, file_reference, *, telegram=None, now=None
-):
+def _retrieve_archive(document, *, telegram=None, now=None):
     from outbox import clock
     from outbox import worker as outbox_worker
     from outbox.worker import process_outbox_work
 
-    order = (
-        Order.objects.select_related("customer")
-        .filter(customer=customer, reference=order_reference)
-        .first()
-    )
-    if order is None:
-        raise OrderFileNotFound()
-    document = FileReference.objects.filter(
-        order=order, reference=file_reference
-    ).first()
-    if document is None:
-        raise OrderFileNotFound()
+    order = document.order
     if document.purpose == "":
         return {"status": "ignored"}
     if DocumentDeletion.objects.filter(file_reference=document).exists():
@@ -727,7 +838,7 @@ def retrieve_order_archive(
             deliver_order_archive(
                 order_reference=order.reference,
                 document_reference=document.reference,
-                target_version=order.version,
+                target_version=document.version,
                 recipient_telegram_id=order.customer.telegram_id,
                 work=None,
                 telegram=telegram or TelegramAdapter(),
@@ -760,3 +871,33 @@ def retrieve_order_archive(
     if work.status == "skipped":
         raise OrderFileUnavailable(reason or "release_ineligible")
     raise OrderFileUnavailable("release_ineligible")
+
+
+def retrieve_order_archive(
+    customer, order_reference, file_reference, *, telegram=None, now=None
+):
+    document = (
+        FileReference.objects.select_related("order")
+        .filter(
+            order__customer=customer,
+            order__reference=order_reference,
+            reference=file_reference,
+        )
+        .first()
+    )
+    if document is None:
+        raise OrderFileNotFound()
+    return _retrieve_archive(document, telegram=telegram, now=now)
+
+
+def retrieve_order_archive_by_id(
+    customer, archive_id, *, telegram=None, now=None
+):
+    document = (
+        FileReference.objects.select_related("order")
+        .filter(pk=archive_id, order__customer=customer)
+        .first()
+    )
+    if document is None:
+        raise OrderFileNotFound()
+    return _retrieve_archive(document, telegram=telegram, now=now)

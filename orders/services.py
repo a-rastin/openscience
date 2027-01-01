@@ -229,20 +229,16 @@ def order_detail(customer, reference):
             }
         )
     if order.state in {"paid_awaiting_delivery", "delivered"}:
-        archive = (
-            FileReference.objects.filter(
-                order=order,
-                available=True,
-                purpose__in=DELIVERY_ARCHIVE_PURPOSES,
-            )
-            .order_by("-id")
-            .first()
-        )
-        if archive is not None:
+        archives = FileReference.objects.filter(
+            order=order,
+            available=True,
+            purpose__in=DELIVERY_ARCHIVE_PURPOSES,
+        ).order_by("version", "id")
+        for archive in archives:
             buttons.append(
                 {
                     "text": "دریافت فایل",
-                    "action": f"file:{order.reference}:{archive.reference}",
+                    "action": f"file:{archive.pk}",
                 }
             )
     if buttons:
