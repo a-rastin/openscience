@@ -434,3 +434,4 @@
 | `spec11-ticket12-test02` | Settled mixed Deposit shows 425 receipts and settled value with zero outstanding credit |
 | `spec11-ticket12-test03` | Refunded Deposit restores 100 credit while keeping its original grant restrictions visible |
 | `spec11-ticket12-test04` | Reopened earlier cutoffs keep original totals after refund and later spending while the credit report stays read-only |
+| `spec11-ticket12-test05` | Outstanding credit includes opening balance and linked Discount Code, Referral Reward and Manager adjustment grants |
