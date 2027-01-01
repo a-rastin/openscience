@@ -128,7 +128,8 @@ class OrderReviewAdmin(ModelAdmin):
         "researcher_name", "degree", "intake_answers", "instructions",
         "source_documents", "consent_evidence", "selected_quote",
         "deposit_funding", "final_payment_funding", "delivery_deadline",
-        "refund_progress", "delivery_attempts",
+        "revision_deadline", "latest_revision", "refund_progress",
+        "delivery_attempts",
     )
     readonly_fields = fields
     search_fields = ("reference", "title")
@@ -176,6 +177,69 @@ class OrderReviewAdmin(ModelAdmin):
         if obj.due_at is None:
             return "-"
         return format_tehran_datetime(obj.due_at)
+
+    @admin.display(description="Revision deadline")
+    def revision_deadline(self, obj):
+        due = obj.revision_due_at
+        if due is None:
+            revision = (
+                Revision.objects.filter(order=obj, due_at__isnull=False)
+                .order_by("-id")
+                .first()
+            )
+            due = revision.due_at if revision is not None else None
+        if due is None:
+            return "-"
+        return format_tehran_datetime(due)
+
+    @admin.display(description="Latest Revision")
+    def latest_revision(self, obj):
+        revision = Revision.objects.filter(order=obj).order_by("-id").first()
+        if revision is None:
+            return None
+        if revision.eligibility == "free" or revision.fee == 0:
+            fee_status = "Free · 0 Stars"
+        elif revision.fee_settled_at is not None:
+            fee_status = f"{revision.fee} Stars settled"
+        else:
+            fee_status = f"{revision.fee} Stars unpaid"
+        links = [
+            format_html(
+                '<a href="{}">Open Revision</a>',
+                reverse(
+                    "admin:revisions_revision_change", args=[revision.pk]
+                ),
+            )
+        ]
+        if revision.status in {"awaiting_fee", "awaiting_confirmation"}:
+            links.append(
+                format_html(
+                    '<a href="{}">Confirm Revision</a>',
+                    reverse(
+                        "admin:revisions_revision_confirm",
+                        args=[revision.pk],
+                    ),
+                )
+            )
+        if revision.status == "confirmed":
+            links.append(
+                format_html(
+                    '<a href="{}">Mark revised files ready</a>',
+                    reverse(
+                        "admin:revisions_revision_mark_ready",
+                        args=[revision.pk],
+                    ),
+                )
+            )
+        return format_html(
+            "<p>{} · Version {} · {} · {} · {}</p><p>{}</p>",
+            revision.reference,
+            revision.version,
+            revision.eligibility,
+            fee_status,
+            revision.status,
+            format_html_join(" | ", "{}", ((link,) for link in links)),
+        )
 
     @admin.display(description="Refund progress")
     def refund_progress(self, obj):

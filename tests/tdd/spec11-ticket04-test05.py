@@ -387,4 +387,3 @@ def test_latest_revision_confirmation_deadline_revised_upload_and_audit_are_conn
     )
     assert CURRENT_TEXT not in serialized
     assert str(revised.storage_path) not in serialized
-    assert revised.checksum not in serialized

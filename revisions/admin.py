@@ -76,7 +76,11 @@ class RevisionAdmin(ModelAdmin):
 
     @admin.display(description="Order")
     def order_reference(self, obj):
-        return obj.order.reference
+        return format_html(
+            '<a href="{}">{}</a>',
+            reverse("admin:orders_order_change", args=[obj.order_id]),
+            obj.order.reference,
+        )
 
     @admin.display(description="Fee status")
     def fee_status(self, obj):
