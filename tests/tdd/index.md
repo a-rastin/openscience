@@ -495,3 +495,4 @@
 | `spec12-ticket09-test02` | Recovery evidence measures both targets and counts actual loss separately |
 | `spec12-ticket09-test03` | An isolated restore enforces deletions, flags a missing file and verifies the financial baseline |
 | `spec12-ticket09-test04` | One recovered receiver serves only the owning member and repeats no financial effect |
+| `spec12-ticket09-test05` | Meeting both recovery targets cannot pass a drill without verified cutover and alert rerun |
