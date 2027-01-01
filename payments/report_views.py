@@ -6,7 +6,7 @@ from django.template.response import TemplateResponse
 from django.views.decorators.http import require_safe
 
 from orders.services import TEHRAN_TZ, parse_tehran_datetime
-from payments.reports import gross_external_stars
+from payments.reports import external_stars_totals
 
 
 class TehranDateField(forms.CharField):
@@ -51,10 +51,9 @@ def external_stars_report(request):
     }
     status = 200
     if form.is_valid():
-        gross = gross_external_stars(
-            form.cleaned_data["start"], form.cleaned_data["stop"]
+        context.update(
+            external_stars_totals(form.cleaned_data["start"], form.cleaned_data["stop"])
         )
-        context.update(gross_stars=gross, net_stars=gross)
     elif form.is_bound:
         status = 400
     request.current_app = admin.site.name
