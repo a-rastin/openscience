@@ -57,6 +57,11 @@ class RevisionAdmin(ModelAdmin):
                 name="revisions_revision_confirm",
             ),
             path(
+                "<int:revision_id>/ready/",
+                self.admin_site.admin_view(self.mark_ready_view),
+                name="revisions_revision_mark_ready",
+            ),
+            path(
                 "<int:revision_id>/documents/<int:document_id>/",
                 self.admin_site.admin_view(self.download_document),
                 name="revisions_revision_download_document",
@@ -147,9 +152,40 @@ class RevisionAdmin(ModelAdmin):
                 "confirm_url": reverse(
                     "admin:revisions_revision_confirm", args=[obj.pk]
                 ),
+                "ready_url": (
+                    reverse(
+                        "admin:revisions_revision_mark_ready", args=[obj.pk]
+                    )
+                    if obj.status == "confirmed"
+                    else None
+                ),
             }
         return super().render_change_form(
             request, context, add, change, form_url, obj
+        )
+
+    def mark_ready_view(self, request, revision_id):
+        opts = self.opts
+        codename = get_permission_codename("change", opts)
+        if not request.user.has_perm(f"{opts.app_label}.{codename}"):
+            raise PermissionDenied
+        revision = (
+            Revision.objects.select_related("order")
+            .filter(pk=revision_id)
+            .first()
+        )
+        if revision is None:
+            raise Http404
+        return render(
+            request,
+            "admin/revisions/revision/mark_ready.html",
+            {
+                "title": "Mark revised files ready",
+                "revision": revision,
+                "order": revision.order,
+                "expected_version": revision.order.version,
+                "correlation_key": uuid4().hex,
+            },
         )
 
     def confirm_view(self, request, revision_id):

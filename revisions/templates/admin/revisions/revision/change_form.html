@@ -9,6 +9,11 @@
     <div>
       <a href="{{ confirm_url }}">Confirm Revision</a>
     </div>
+    {% if ready_url %}
+    <div>
+      <a href="{{ ready_url }}">Mark revised files ready</a>
+    </div>
+    {% endif %}
   </div>
 </fieldset>
 {% endif %}
