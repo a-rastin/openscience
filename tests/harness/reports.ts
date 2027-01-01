@@ -3,9 +3,14 @@ import { expect } from "vitest";
 import type { HarnessState } from "./state";
 
 export const externalStarsPath = "/admin/reports/external-stars/";
+export const settledValuePath = "/admin/reports/settled-value/";
 
 export function externalStarsRange(start: string, end = start): string {
   return `${externalStarsPath}?${new URLSearchParams({ start, end })}`;
+}
+
+export function settledValueRange(start: string, end = start): string {
+  return `${settledValuePath}?${new URLSearchParams({ start, end })}`;
 }
 
 export async function reportCustomer(client: pg.Client, telegramId: number) {
