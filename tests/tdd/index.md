@@ -365,3 +365,4 @@
 | `spec10-ticket03-test05` | Confirmed and delivered Revisions reject amendments including stale bot actions while preserving content and deadline |
 | `spec10-ticket04-test01` | Manager inspects current request and version history and opening a document is audited without contents |
 | `spec10-ticket04-test02` | Confirmation requires a free Revision or settled fee and keeps a timely free Amendment after the cutoff |
+| `spec10-ticket04-test03` | Racing a Revision amendment against confirmation preserves reviewed content or requires fresh review |
