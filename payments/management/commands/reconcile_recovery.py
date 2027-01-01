@@ -7,12 +7,12 @@ from django.db import connection, transaction
 
 from audit.models import ManagerAction
 from openscience.recovery_context import validated_recovery
+from outbox.recovery import reconcile_refunds
 from outbox.telegram import TelegramAdapter, TelegramError
 from payments.recovery import (
     IncompleteStarHistory,
     quarantine_unverified_updates,
     reconcile_charges,
-    reconcile_refunds,
     recovery_history,
     restored_payment_updates,
 )

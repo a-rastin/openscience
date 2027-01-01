@@ -915,7 +915,11 @@ def _process_refund(work, *, token, telegram, now):
     telegram_id = payload.get("telegram_id") or payload.get("user_id")
     portions = ensure_refund_portions(work)
     external = {
-        portion.telegram_payment_charge_id: portion
+        (
+            portion.payment_receipt.telegram_payment_charge_id
+            if portion.payment_receipt_id
+            else portion.telegram_payment_charge_id
+        ): portion
         for portion in portions
         if portion.wallet_allocation_id is None and portion.status != "completed"
     }
