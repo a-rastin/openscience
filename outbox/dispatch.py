@@ -5,7 +5,7 @@ from django.db import transaction
 from django.db.models import Q
 
 from outbox import clock
-from outbox.models import OutboxWork
+from outbox.models import RECOVERY_REFUND_HOLD, OutboxWork
 
 
 def lease_due_work(*, now=None, lease_seconds=None, limit=100):
@@ -22,6 +22,7 @@ def lease_due_work(*, now=None, lease_seconds=None, limit=100):
                 completed_at__isnull=True,
                 next_retry_at__lte=now,
             )
+            .exclude(failure_reason=RECOVERY_REFUND_HOLD)
             .filter(Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lte=now))
             .order_by("next_retry_at", "id")[:limit]
         )

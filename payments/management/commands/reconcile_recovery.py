@@ -11,7 +11,7 @@ from django.utils.dateparse import parse_datetime
 from audit.models import ManagerAction
 from orders.retention import _manager_can_manage
 from outbox.telegram import TelegramAdapter, TelegramError
-from payments.recovery import IncompleteStarHistory, reconcile_charges, recovery_history
+from payments.recovery import IncompleteStarHistory, reconcile_charges, reconcile_refunds, recovery_history
 
 
 class Command(BaseCommand):
@@ -47,6 +47,7 @@ class Command(BaseCommand):
                 with transaction.atomic():
                     transactions = recovery_history(TelegramAdapter())
                     decisions = reconcile_charges(transactions, point)
+                    decisions.extend(reconcile_refunds(transactions))
             except (IncompleteStarHistory, TelegramError):
                 result = {"history_complete": False, "decisions": []}
             else:

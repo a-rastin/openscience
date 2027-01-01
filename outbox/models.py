@@ -2,6 +2,8 @@ from django.db import models
 
 from outbox import clock
 
+RECOVERY_REFUND_HOLD = "recovery_refund_unresolved"
+
 
 class OutboxWork(models.Model):
     WORK_TYPES = (

@@ -112,6 +112,38 @@ def declared_refund_total(work):
     return total
 
 
+def telegram_refund_target(work, portion):
+    payload = work.payload if isinstance(work.payload, dict) else {}
+    if portion.payment_receipt_id is not None:
+        from payments.models import PaymentReceipt
+
+        receipt = (
+            PaymentReceipt.objects.select_related("customer")
+            .filter(pk=portion.payment_receipt_id)
+            .first()
+        )
+        if receipt is not None:
+            telegram_id = receipt.customer.telegram_id
+            if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+                raise ValueError("invalid telegram recipient")
+            charge_id = receipt.telegram_payment_charge_id
+            if not isinstance(charge_id, str) or not charge_id:
+                raise ValueError("invalid refund payload")
+            return telegram_id, charge_id, receipt.amount
+    telegram_id = payload.get("telegram_id") or payload.get("user_id")
+    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
+        raise ValueError("invalid telegram recipient")
+    charge_id = (
+        portion.telegram_payment_charge_id
+        or payload.get("telegram_payment_charge_id")
+        or payload.get("charge_id")
+    )
+    if not isinstance(charge_id, str) or not charge_id:
+        raise ValueError("invalid refund payload")
+    amount = portion.amount or payload.get("amount") or 0
+    return telegram_id, charge_id, amount
+
+
 def classify_refund_transactions(
     transactions, *, charge_id, amount, history_complete=True
 ):

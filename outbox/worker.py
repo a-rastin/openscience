@@ -20,13 +20,14 @@ from orders.delivery import (
 )
 from orders.models import DELIVERY_ARCHIVE_PURPOSES, FileReference, Order
 from outbox import clock
-from outbox.models import NotificationAttempt, OutboxWork, RefundPortion
+from outbox.models import RECOVERY_REFUND_HOLD, NotificationAttempt, OutboxWork, RefundPortion
 from outbox.refunds import (
     classify_refund_transactions,
     declared_refund_total,
     ensure_refund_portions,
     mark_refunded_obligation,
     record_refund_evidence,
+    telegram_refund_target,
 )
 from outbox.telegram import TelegramAdapter, TelegramError, fetch_star_transactions
 from orders.transfers import TransferRejected, default_transfer_gate
@@ -59,7 +60,11 @@ def claim_work(work_id, *, now=None, lease_seconds=None):
         } or (
             work.status == "uncertain" and work.work_type == "refund"
         )
-        if work.completed_at is not None or not claimable:
+        if (
+            work.completed_at is not None
+            or not claimable
+            or work.failure_reason == RECOVERY_REFUND_HOLD
+        ):
             return None, work
         if work.next_retry_at > now:
             return None, work
@@ -828,38 +833,6 @@ def _mark_portion_completed(
         return work
 
 
-def _telegram_refund_target(work, portion):
-    payload = work.payload if isinstance(work.payload, dict) else {}
-    if portion.payment_receipt_id is not None:
-        from payments.models import PaymentReceipt
-
-        receipt = (
-            PaymentReceipt.objects.select_related("customer")
-            .filter(pk=portion.payment_receipt_id)
-            .first()
-        )
-        if receipt is not None:
-            telegram_id = receipt.customer.telegram_id
-            if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
-                raise ValueError("invalid telegram recipient")
-            charge_id = receipt.telegram_payment_charge_id
-            if not isinstance(charge_id, str) or not charge_id:
-                raise ValueError("invalid refund payload")
-            return telegram_id, charge_id, receipt.amount
-    telegram_id = payload.get("telegram_id") or payload.get("user_id")
-    if isinstance(telegram_id, bool) or not isinstance(telegram_id, int):
-        raise ValueError("invalid telegram recipient")
-    charge_id = (
-        portion.telegram_payment_charge_id
-        or payload.get("telegram_payment_charge_id")
-        or payload.get("charge_id")
-    )
-    if not isinstance(charge_id, str) or not charge_id:
-        raise ValueError("invalid refund payload")
-    amount = portion.amount or payload.get("amount") or 0
-    return telegram_id, charge_id, amount
-
-
 def _complete_wallet_portion(work_id, *, token, portion_key):
     from wallet.services import reverse_allocation_credit
 
@@ -995,7 +968,7 @@ def _process_refund(work, *, token, telegram, now):
         return _release_refund_claim(work.id, token=token)
     last_response = None
     for portion in telegram_pending:
-        refund_telegram_id, charge_id, amount = _telegram_refund_target(
+        refund_telegram_id, charge_id, amount = telegram_refund_target(
             work, portion
         )
         if (
@@ -1108,7 +1081,7 @@ def _reconcile_uncertain_refund(work_id, *, token, telegram, now):
         return _finish_reconciliation(work_id, token=token, now=now)
     reopened = False
     for portion in targets:
-        _telegram_id, charge_id, amount = _telegram_refund_target(
+        _telegram_id, charge_id, amount = telegram_refund_target(
             work, portion
         )
         outcome, transaction = classify_refund_transactions(
