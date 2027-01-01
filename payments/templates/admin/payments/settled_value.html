@@ -22,9 +22,10 @@
     <section id="purpose-{{ purpose.purpose }}">
       <h2 class="font-semibold">{{ purpose.label }}</h2>
       <dl class="space-y-1">
-        <dt><a href="#purpose-{{ purpose.purpose }}" class="underline">Net {{ purpose.label }} (Stars)</a></dt>
+        <dt><a href="#purpose-{{ purpose.purpose }}-entries" class="underline">Net {{ purpose.label }} (Stars)</a></dt>
         <dd id="purpose-{{ purpose.purpose }}-net">{{ purpose.total|unlocalize }}</dd>
       </dl>
+      <div id="purpose-{{ purpose.purpose }}-entries" class="space-y-4">
       {% for source in purpose.sources %}
       <div id="source-{{ purpose.purpose }}-{{ source.source }}">
         <h3>{{ source.label }}</h3>
@@ -50,6 +51,7 @@
         </ul>
       </div>
       {% endfor %}
+      </div>
     </section>
     {% endfor %}
   </div>
