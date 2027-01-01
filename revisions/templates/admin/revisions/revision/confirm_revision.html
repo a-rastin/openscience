@@ -1,0 +1,29 @@
+{% extends "admin/base_site.html" %}
+
+{% block content %}
+<h1>Confirm Revision</h1>
+<p>Revision: {{ revision.reference }} - Version: {{ revision.version }}</p>
+<p>Order: {{ order.reference }} - State: {{ order.state }}</p>
+<p>Status: {{ revision.status }}</p>
+<p>Fee status: {{ fee_status }}</p>
+<h2>Current request</h2>
+<div>{{ current_request }}</div>
+<h2>Version history</h2>
+<div>{{ version_history }}</div>
+{% if deadline and deadline != "-" %}<p>Revision deadline: {{ deadline }}</p>{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+<form method="post" action="{{ request.path }}">
+  {% csrf_token %}
+  <p>
+    <label for="id_expected_version">Reviewed version</label>
+    <input id="id_expected_version" name="expected_version" value="{{ expected_version }}">
+  </p>
+  <p>
+    <label for="id_correlation_key">Retry key</label>
+    <input id="id_correlation_key" name="correlation_key" value="{{ correlation_key }}">
+  </p>
+  <input type="hidden" name="version" value="{{ expected_version }}">
+  <input type="hidden" name="retry_key" value="{{ correlation_key }}">
+  <button type="submit">Confirm Revision</button>
+</form>
+{% endblock %}

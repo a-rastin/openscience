@@ -21,6 +21,8 @@ class Revision(models.Model):
     fee_settled_at = models.DateTimeField(null=True, blank=True)
     version = models.PositiveIntegerField(default=1, db_default=1)
     submitted_at = models.DateTimeField(null=True, blank=True)
+    confirmed_at = models.DateTimeField(null=True, blank=True)
+    due_at = models.DateTimeField(null=True, blank=True)
     eligibility = models.CharField(
         max_length=16,
         choices=ELIGIBILITY_CHOICES,
