@@ -467,3 +467,4 @@
 | \spec12-ticket05-test02\ | Streaming transfer admission rejects low disk and memory limits, bounds concurrency, cleans interrupted partials and registers intact files |
 | \spec12-ticket05-test03\ | Transfer limits accept exact 20 MB Customer downloads and 50 MB outgoing ZIPs and reject above each limit without advancing intake or marking the Order ready |
 | \spec12-ticket05-test04\ | Telegram throttling honors retry delay, failed releases stay pending and back off, and exhausted sends surface to a Manager |
+| \spec12-ticket05-test05\ | Backlog scenario records workload, resource limits and metrics, adds workers to drain queues while checkout stays responsive and one poller remains |
