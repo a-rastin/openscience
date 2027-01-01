@@ -273,6 +273,7 @@ def order_detail(customer, reference):
                     "text": "ویرایش درخواست اصلاحیه",
                     "action": (
                         f"revision:amend:{order.reference}:"
+                        f"{open_revision.reference}:"
                         f"{open_revision.version}"
                     ),
                 }

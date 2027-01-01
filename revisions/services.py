@@ -189,7 +189,48 @@ def _prompt_view(order):
     }
 
 
-def begin_revision_prompt(customer, order_reference, version=None):
+def _resolve_revision_for_amend(order, expected_version, revision_reference):
+    if revision_reference is not None:
+        revision = (
+            Revision.objects.select_for_update()
+            .filter(order=order, reference=revision_reference)
+            .first()
+        )
+        if revision is None:
+            raise RevisionNotFound()
+        return revision
+    candidates = list(
+        Revision.objects.select_for_update()
+        .filter(order=order)
+        .filter(
+            Q(version=expected_version) | Q(versions__version=expected_version)
+        )
+        .distinct()
+    )
+    if len(candidates) > 1:
+        latest = (
+            Revision.objects.select_for_update()
+            .filter(order=order)
+            .order_by("-id")
+            .first()
+        )
+        raise RevisionLocked(latest or candidates[0], order)
+    if candidates:
+        return candidates[0]
+    revision = (
+        Revision.objects.select_for_update()
+        .filter(order=order)
+        .order_by("-id")
+        .first()
+    )
+    if revision is None:
+        raise RevisionIneligible()
+    return revision
+
+
+def begin_revision_prompt(
+    customer, order_reference, version=None, revision_reference=None
+):
     with transaction.atomic():
         order = (
             Order.objects.select_for_update()
@@ -209,14 +250,9 @@ def begin_revision_prompt(customer, order_reference, version=None):
                 raise RevisionAlreadyOpen()
             revision = None
         else:
-            revision = (
-                Revision.objects.select_for_update()
-                .filter(order=order)
-                .order_by("-id")
-                .first()
+            revision = _resolve_revision_for_amend(
+                order, version, revision_reference
             )
-            if revision is None:
-                raise RevisionIneligible()
             if revision.status not in {
                 "awaiting_fee",
                 "awaiting_confirmation",
@@ -517,6 +553,7 @@ def amend_revision(
     customer,
     order_reference,
     expected_version,
+    revision_reference=None,
     *,
     text="",
     file_reference=None,
@@ -526,13 +563,7 @@ def amend_revision(
 ):
     raw_text = text if isinstance(text, str) else ""
     normalized_text = raw_text.strip()
-    mutation_input = {
-        "order_reference": order_reference,
-        "expected_version": expected_version,
-        "text": normalized_text,
-        "file_reference": file_reference,
-        "telegram_document": telegram_document,
-    }
+    mutation_input = None
     try:
         with transaction.atomic():
             order = (
@@ -542,14 +573,17 @@ def amend_revision(
             )
             if order is None:
                 raise RevisionNotFound()
-            revision = (
-                Revision.objects.select_for_update()
-                .filter(order=order)
-                .order_by("-id")
-                .first()
+            revision = _resolve_revision_for_amend(
+                order, expected_version, revision_reference
             )
-            if revision is None:
-                raise RevisionIneligible()
+            mutation_input = {
+                "order_reference": order_reference,
+                "revision_reference": revision.reference,
+                "expected_version": expected_version,
+                "text": normalized_text,
+                "file_reference": file_reference,
+                "telegram_document": telegram_document,
+            }
             existing = MutationRetry.objects.filter(
                 customer=customer,
                 action="revision_amend",
@@ -643,9 +677,16 @@ def amend_revision(
             .first()
         )
         if order is not None:
-            revision = (
-                Revision.objects.filter(order=order).order_by("-id").first()
-            )
+            if revision_reference is not None:
+                revision = Revision.objects.filter(
+                    order=order, reference=revision_reference
+                ).first()
+            else:
+                revision = (
+                    Revision.objects.filter(order=order)
+                    .order_by("-id")
+                    .first()
+                )
             if revision is not None and expected_version != revision.version:
                 raise RevisionVersionConflict(revision, order)
         raise
@@ -954,7 +995,7 @@ def submit_revision_prompt(
     telegram_document=None,
 ):
     prompt = (
-        RevisionPrompt.objects.select_related("order")
+        RevisionPrompt.objects.select_related("order", "revision")
         .filter(customer=customer)
         .first()
     )
@@ -969,6 +1010,7 @@ def submit_revision_prompt(
                 customer,
                 existing.input.get("order_reference"),
                 existing.input.get("expected_version"),
+                existing.input.get("revision_reference"),
                 text=text,
                 file_reference=file_reference,
                 telegram_document=telegram_document,
@@ -997,6 +1039,7 @@ def submit_revision_prompt(
             customer,
             prompt.order.reference,
             prompt.version,
+            prompt.revision.reference if prompt.revision_id else None,
             text=text,
             file_reference=file_reference,
             telegram_document=telegram_document,

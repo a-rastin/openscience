@@ -222,6 +222,7 @@ def _order_history_response(customer, cursor):
                     "text": "ویرایش درخواست اصلاحیه",
                     "action": (
                         f"revision:amend:{order.reference}:"
+                        f"{open_revision.reference}:"
                         f"{open_revision.version}"
                     ),
                 }
@@ -737,6 +738,7 @@ def _revision_content_from(data):
 
 
 def _revision_callback(customer, action, referenced, data):
+    revision_reference = None
     if action == "request_revision":
         mode = "start"
         order_reference = referenced
@@ -746,8 +748,8 @@ def _revision_callback(customer, action, referenced, data):
             mode = "start"
             order_reference = referenced
         elif mode == "amend":
-            order_reference, version_separator, version_text = remainder.rpartition(
-                ":"
+            version_prefix, version_separator, version_text = (
+                remainder.rpartition(":")
             )
             if (
                 not version_separator
@@ -757,6 +759,14 @@ def _revision_callback(customer, action, referenced, data):
             ):
                 raise OrderNotFound()
             expected_version = int(version_text)
+            order_reference, revision_separator, revision_reference = (
+                version_prefix.rpartition(":")
+            )
+            if not revision_separator:
+                order_reference = version_prefix
+                revision_reference = None
+            elif not order_reference or not revision_reference:
+                raise OrderNotFound()
         elif mode in {
             "start",
             "request",
@@ -788,6 +798,7 @@ def _revision_callback(customer, action, referenced, data):
                     customer,
                     order_reference,
                     expected_version,
+                    revision_reference=revision_reference,
                     text=content["text"],
                     file_reference=content["file_reference"],
                     telegram_document=content["telegram_document"],
@@ -796,7 +807,10 @@ def _revision_callback(customer, action, referenced, data):
             )
         return _revision_response(
             lambda: revisions.begin_revision_prompt(
-                customer, order_reference, expected_version
+                customer,
+                order_reference,
+                expected_version,
+                revision_reference=revision_reference,
             )
         )
     if mode == "submit" or any(
