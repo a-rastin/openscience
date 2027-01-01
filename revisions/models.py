@@ -103,4 +103,12 @@ class RevisionPrompt(models.Model):
         on_delete=models.CASCADE,
         related_name="revision_prompts",
     )
+    revision = models.ForeignKey(
+        Revision,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="prompts",
+    )
+    version = models.PositiveIntegerField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

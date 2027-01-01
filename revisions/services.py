@@ -116,7 +116,7 @@ def _prompt_view(order):
     }
 
 
-def begin_revision_prompt(customer, order_reference):
+def begin_revision_prompt(customer, order_reference, version=None):
     with transaction.atomic():
         order = (
             Order.objects.select_for_update()
@@ -129,12 +129,33 @@ def begin_revision_prompt(customer, order_reference):
             order
         ) is None:
             raise RevisionIneligible()
-        if Revision.objects.filter(
-            order=order, status__in=OPEN_REVISION_STATUSES
-        ).exists():
-            raise RevisionAlreadyOpen()
+        if version is None:
+            if Revision.objects.filter(
+                order=order, status__in=OPEN_REVISION_STATUSES
+            ).exists():
+                raise RevisionAlreadyOpen()
+            revision = None
+        else:
+            revision = (
+                Revision.objects.select_for_update()
+                .filter(order=order)
+                .order_by("-id")
+                .first()
+            )
+            if revision is None:
+                raise RevisionIneligible()
+            if revision.status not in {
+                "awaiting_fee",
+                "awaiting_confirmation",
+            }:
+                raise RevisionAlreadyOpen()
         RevisionPrompt.objects.update_or_create(
-            customer=customer, defaults={"order": order}
+            customer=customer,
+            defaults={
+                "order": order,
+                "revision": revision,
+                "version": version,
+            },
         )
     return _prompt_view(order)
 
@@ -143,12 +164,15 @@ def _revision_result(revision, order):
     submitted_at = revision.submitted_at.astimezone(
         datetime_timezone.utc
     ).isoformat()
-    if revision.eligibility == "free":
-        next_action = "await_confirmation"
-        status_text = "در انتظار تأیید مدیر"
-    else:
+    if (
+        revision.eligibility == "paid"
+        and revision.status == "awaiting_fee"
+    ):
         next_action = f"pay:revision_fee:{revision.reference}"
         status_text = "در انتظار پرداخت هزینه"
+    else:
+        next_action = "await_confirmation"
+        status_text = "در انتظار تأیید مدیر"
     message = "\n".join(
         [
             "درخواست اصلاحیه ثبت شد.",
@@ -481,6 +505,7 @@ def amend_revision(
             document_reference=revision.document_reference,
             submitted_at=submitted_at,
         )
+        RevisionPrompt.objects.filter(customer=customer).delete()
         return _revision_amended_result(revision, order, submitted_at)
 
 
@@ -515,6 +540,16 @@ def submit_revision_prompt(
         return submit_revision(
             customer,
             order_reference,
+            text=text,
+            file_reference=file_reference,
+            telegram_document=telegram_document,
+            retry_key=retry_key,
+        )
+    if prompt.version is not None:
+        return amend_revision(
+            customer,
+            prompt.order.reference,
+            prompt.version,
             text=text,
             file_reference=file_reference,
             telegram_document=telegram_document,

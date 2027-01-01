@@ -26,8 +26,8 @@ from revisions.models import Revision, RevisionVersion  # noqa: E402
 
 FIRST_SEND_AT = datetime.datetime(2026, 8, 1, 8, 30, tzinfo=datetime.UTC)
 SUBMITTED_AT = datetime.datetime(2026, 10, 1, 12, 0, tzinfo=datetime.UTC)
-AMENDED_AT = datetime.datetime(2026, 10, 2, 12, 0, tzinfo=datetime.UTC)
-AFTER_PAYMENT_AT = datetime.datetime(2026, 10, 3, 12, 0, tzinfo=datetime.UTC)
+AMENDED_AT = datetime.datetime(2026, 10, 1, 12, 5, tzinfo=datetime.UTC)
+AFTER_PAYMENT_AT = datetime.datetime(2026, 10, 1, 12, 10, tzinfo=datetime.UTC)
 PERSIAN = re.compile(r"[\u0600-\u06FF]")
 
 
@@ -191,6 +191,20 @@ def test_paid_revision_amendment_preserves_fee_payment_and_settlement(
     assert PaymentAttempt.objects.filter(revision=revision).count() == 1
 
     now["value"] = AMENDED_AT
+    approved = post_update(
+        factory,
+        customer.telegram_id,
+        {
+            "kind": "pre_checkout_query",
+            "id": "pre-revision-amend-103002",
+            "currency": "XTR",
+            "total_amount": 350,
+            "invoice_payload": payload,
+        },
+        "spec10-03-paid-approve",
+    )
+    assert approved.status_code == 200
+    assert approved.data == {"ok": True}
     settled = post_update(
         factory,
         customer.telegram_id,

@@ -8,8 +8,8 @@ test("A paid Revision keeps its fee, payment reference and settlement through am
   const orderReference = "revision-paid-amend-103002";
   const firstSendAt = "2026-08-01T08:30:00Z";
   const submittedAt = "2026-10-01T12:00:00Z";
-  const amendedAt = "2026-10-02T12:00:00Z";
-  const afterPaymentAt = "2026-10-03T12:00:00Z";
+  const amendedAt = "2026-10-01T12:05:00Z";
+  const afterPaymentAt = "2026-10-01T12:10:00Z";
 
   const control = async (path: string, body: unknown) => {
     const response = await fetch(`${state.telegramApiBaseUrl}${path}`, {
@@ -163,7 +163,17 @@ test("A paid Revision keeps its fee, payment reference and settlement through am
     );
     expect(resumed.body.attempt.reference).toBe(attemptReference);
 
-    await control("/__control/clock", { now: amendedAt });
+    const approved = await sendUpdate(
+      {
+        kind: "pre_checkout_query",
+        id: "pre-revision-amend-103002",
+        currency: "XTR",
+        total_amount: 350,
+        invoice_payload: payload,
+      },
+      "s10-03-t2-approve",
+    );
+    expect(approved.status).toBe(200);
     const settled = await sendUpdate(
       {
         kind: "successful_payment",
