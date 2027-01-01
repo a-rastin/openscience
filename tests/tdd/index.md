@@ -414,3 +414,9 @@
 | `spec11-ticket08-test02` | Notification attempt history shows the intended recipient, attempt times, outcomes and safe failure details without exposing message contents or tokens |
 | `spec11-ticket08-test03` | Notification failure respects retry delay, exhaustion is visible and manual retry retains failure and success outcomes without changing policy |
 | `spec11-ticket08-test04` | Concurrent retry requests and worker restart produce a single successful send and no send after recorded completion |
+| `spec11-ticket08-test05` | Manual readiness retry records the initiating Manager and correlation key without changing installments, policy or delivery evidence |
+| `spec11-ticket09-test01` | Overdue Revision links to its exact Revision version with a Tehran Solar Hijri deadline |
+| `spec11-ticket09-test02` | Outstanding amounts separate purposes, show applied credit and remaining Stars, and omit settled amounts |
+| `spec11-ticket09-test03` | Pending refunds show only unresolved portions and link the original Deposit until complete |
+| `spec11-ticket09-test04` | Unfulfilled Orders, overdue Orders and overdue Revisions follow deadlines around the controlled clock |
+| `spec11-ticket09-test05` | Work lists filter mixed records by state and deadline and are backed by indexes |
