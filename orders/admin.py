@@ -1,8 +1,6 @@
-from contextlib import ExitStack
-from pathlib import Path
+from io import BytesIO
 from uuid import uuid4
 
-from django.conf import settings
 from django import forms
 from django.contrib import admin, messages
 from django.contrib.auth import get_permission_codename
@@ -33,8 +31,10 @@ from orders.delivery import (
 from orders.documents import (
     DeliveryArchiveError,
     DocumentStorageError,
+    DocumentUnavailable,
     MirrorRetryConflict,
     MirrorRetryNotFound,
+    load_authorized_document,
     mirror_retry_conflict_reason,
     register_delivery_archive,
     retry_document_mirror,
@@ -931,32 +931,24 @@ class OrderReviewAdmin(ModelAdmin):
         )
         if document is None:
             raise Http404
-
-        with ExitStack() as stack:
-            try:
-                root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
-                stored = Path(document.storage_path).resolve(strict=True)
-                if not stored.is_relative_to(root) or not stored.is_file():
-                    raise Http404
-                content = stack.enter_context(stored.open("rb"))
-            except OSError:
-                raise Http404 from None
-            ManagerAction.objects.create(
-                manager=request.user,
-                target_type="file_reference",
-                target_id=str(document.pk),
-                operation="download_order_document",
-                correlation_key=uuid4().hex,
-                after={"order_reference": order.reference},
-            )
-            response = FileResponse(
-                content,
-                as_attachment=True,
-                filename=document.purpose.replace("_", "-"),
-                content_type="application/octet-stream",
-            )
-            stack.pop_all()  # FileResponse closes the stream.
-            return response
+        try:
+            content = load_authorized_document(document)
+        except DocumentUnavailable:
+            raise Http404 from None
+        ManagerAction.objects.create(
+            manager=request.user,
+            target_type="file_reference",
+            target_id=str(document.pk),
+            operation="download_order_document",
+            correlation_key=uuid4().hex,
+            after={"order_reference": order.reference},
+        )
+        return FileResponse(
+            BytesIO(content),
+            as_attachment=True,
+            filename=document.purpose.replace("_", "-"),
+            content_type="application/octet-stream",
+        )
 
     @admin.display(description="Selected Quote")
     def selected_quote(self, obj):
@@ -1550,22 +1542,11 @@ class RetentionReviewAdmin(ModelAdmin):
             .filter(pk=file_id)
             .first()
         )
-        if (
-            document is None
-            or not document.available
-            or DocumentDeletion.objects.filter(
-                file_reference=document
-            ).exists()
-            or not document.storage_path
-        ):
+        if document is None:
             raise Http404
         try:
-            root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
-            stored = Path(document.storage_path).resolve(strict=True)
-            if not stored.is_relative_to(root) or not stored.is_file():
-                raise Http404
-            content = stored.open("rb")
-        except OSError:
+            content = load_authorized_document(document)
+        except DocumentUnavailable:
             raise Http404 from None
         ManagerAction.objects.create(
             manager=request.user,
@@ -1579,13 +1560,12 @@ class RetentionReviewAdmin(ModelAdmin):
                 "purpose": document.purpose,
             },
         )
-        response = FileResponse(
-            content,
+        return FileResponse(
+            BytesIO(content),
             as_attachment=True,
             filename=f"retained-{document.version}-{document.purpose or 'file'}",
             content_type="application/octet-stream",
         )
-        return response
 
     def retry_view(self, request, deletion_id):
         if not self._manager_allowed(request):

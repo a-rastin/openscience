@@ -15,6 +15,7 @@ from audit.models import ManagerAction
 from audit.redaction import normalize_reason
 from orders.models import (
     DELIVERY_ARCHIVE_PURPOSES,
+    DocumentDeletion,
     DocumentMirror,
     FileReference,
     Order,
@@ -101,6 +102,38 @@ class DocumentError(Exception):
 
 class DocumentStorageError(Exception):
     pass
+
+
+class DocumentUnavailable(Exception):
+    pass
+
+
+def load_authorized_document(document):
+    if (
+        document is None
+        or not document.reference
+        or not document.available
+        or not document.storage_path
+        or DocumentDeletion.objects.filter(file_reference=document).exists()
+    ):
+        raise DocumentUnavailable()
+    try:
+        root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
+        stored = Path(document.storage_path).resolve(strict=True)
+        if not stored.is_relative_to(root) or not stored.is_file():
+            raise DocumentUnavailable()
+        content = stored.read_bytes()
+    except OSError:
+        raise DocumentUnavailable() from None
+    if (
+        document.size is not None
+        and len(content) != document.size
+    ) or (
+        document.checksum
+        and hashlib.sha256(content).hexdigest() != document.checksum
+    ):
+        raise DocumentUnavailable()
+    return content
 
 
 class DeliveryArchiveError(Exception):

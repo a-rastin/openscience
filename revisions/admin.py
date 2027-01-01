@@ -1,9 +1,7 @@
 import logging
-from contextlib import ExitStack
-from pathlib import Path
+from io import BytesIO
 from uuid import uuid4
 
-from django.conf import settings
 from django.contrib import admin, messages
 from django.contrib.auth import get_permission_codename
 from django.core.exceptions import PermissionDenied
@@ -17,7 +15,8 @@ from django.views.decorators.http import require_GET
 from unfold.admin import ModelAdmin
 
 from audit.models import ManagerAction
-from orders.models import DeliverySend, DocumentDeletion, FileReference
+from orders.documents import DocumentUnavailable, load_authorized_document
+from orders.models import DeliverySend, FileReference
 from orders.services import format_tehran_datetime
 from revisions import services as revisions_services
 from revisions.models import Revision, RevisionVersion
@@ -494,51 +493,47 @@ class RevisionAdmin(ModelAdmin):
         document = FileReference.objects.filter(
             pk=document_id, order=revision.order
         ).first()
-        allowed_references = {revision.document_reference}
-        allowed_references.update(
-            RevisionVersion.objects.filter(revision=revision).values_list(
-                "document_reference", flat=True
-            )
-        )
+        allowed_versions = {}
+        if revision.document_reference:
+            allowed_versions.setdefault(
+                revision.document_reference, set()
+            ).add(revision.version)
+        for entry in RevisionVersion.objects.filter(revision=revision).exclude(
+            document_reference=""
+        ):
+            allowed_versions.setdefault(
+                entry.document_reference, set()
+            ).add(entry.version)
         if (
             document is None
             or not document.reference
-            or document.reference not in allowed_references
-            or not document.available
-            or DocumentDeletion.objects.filter(file_reference=document).exists()
-            or not document.storage_path
+            or document.version
+            not in allowed_versions.get(document.reference, set())
             or document.revision_id not in (None, revision.pk)
         ):
             raise Http404
-        with ExitStack() as stack:
-            try:
-                root = Path(settings.PRIVATE_DOCUMENT_ROOT).resolve()
-                stored = Path(document.storage_path).resolve(strict=True)
-                if not stored.is_relative_to(root) or not stored.is_file():
-                    raise Http404
-                content = stack.enter_context(stored.open("rb"))
-            except OSError:
-                raise Http404 from None
-            ManagerAction.objects.create(
-                manager=request.user,
-                target_type="file_reference",
-                target_id=str(document.pk),
-                operation="download_revision_document",
-                correlation_key=uuid4().hex,
-                after={
-                    "order_reference": revision.order.reference,
-                    "revision_reference": revision.reference,
-                    "version": document.version,
-                },
-            )
-            response = FileResponse(
-                content,
-                as_attachment=True,
-                filename=f"revision-v{document.version}.docx",
-                content_type="application/octet-stream",
-            )
-            stack.pop_all()
-            return response
+        try:
+            content = load_authorized_document(document)
+        except DocumentUnavailable:
+            raise Http404 from None
+        ManagerAction.objects.create(
+            manager=request.user,
+            target_type="file_reference",
+            target_id=str(document.pk),
+            operation="download_revision_document",
+            correlation_key=uuid4().hex,
+            after={
+                "order_reference": revision.order.reference,
+                "revision_reference": revision.reference,
+                "version": document.version,
+            },
+        )
+        return FileResponse(
+            BytesIO(content),
+            as_attachment=True,
+            filename=f"revision-v{document.version}.docx",
+            content_type="application/octet-stream",
+        )
 
     def has_add_permission(self, request):
         return False
